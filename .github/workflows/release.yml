@@ -68,6 +68,25 @@ jobs:
           echo "Версия: $VERSION"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
+      # Быстрая проверка до долгой сборки: если релиз этой версии уже вышел с другим содержимым,
+      # тег переставили зря — сообщаем сразу, а не через полчаса сборки всех платформ.
+      - name: Refuse to rebuild a published version
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.v.outputs.version }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if ! gh release view "v$VERSION" --json body --jq .body > existing.txt 2>/dev/null; then
+            echo "Релиза v$VERSION ещё нет — собираем впервые"
+            exit 0
+          fi
+          if ! grep -q "коммита $COMMIT" existing.txt; then
+            echo "::error::Релиз v$VERSION уже опубликован другим коммитом. Сборка остановлена: поднимите версию — иначе у людей перестанут совпадать контрольные суммы."
+            exit 1
+          fi
+          echo "Релиз v$VERSION собран из этого же коммита — это повторная попытка"
+
       # Подпись: одинаковый ключ у всех релизов, иначе Android не поставит APK поверх старого.
       - name: Restore signing key from cache
         id: keycache
