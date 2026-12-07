@@ -329,10 +329,12 @@ jobs:
           set -euo pipefail
           DEB="$(ls desktop/build/compose/binaries/main/deb/*.deb | head -1)"
           sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends "./$DEB"
+          # XDG_DATA_DIRS нужен postinst, иначе xdg-desktop-menu не знает, куда класть пункт меню.
+          sudo env XDG_DATA_DIRS=/usr/local/share:/usr/share \
+            apt-get install -y -qq --no-install-recommends "./$DEB"
           test -x /opt/nova/bin/Nova
+          test -f /usr/share/applications/nova-Nova.desktop
           dpkg -s nova | sed -n '1,10p'
-          dpkg -L nova | grep -E 'bin/Nova$|\.desktop$'
           sudo dpkg -r nova
 
       - name: Package assets
