@@ -49,15 +49,30 @@ for line in lines:
 with open(control, "w", encoding="utf-8") as handle:
     handle.write("\n".join(patched))
 
-# xdg-desktop-menu не критичен для работы приложения: ошибку печатаем, установку не срываем.
+# xdg-desktop-menu не критичен для работы приложения и падает там, где нет системы XDG
+# (контейнер, CI, минимальная установка). Тогда кладём пункт меню файлом — он там же, где его
+# ищут оболочки, — а установку в любом случае не срываем.
+MENU = "/usr/share/applications/nova-Nova.desktop"
+FALLBACK = {
+    "install": "mkdir -p /usr/share/applications && cp /opt/nova/lib/nova-Nova.desktop {}".format(MENU),
+    "uninstall": "rm -f {}".format(MENU),
+}
 for path in (postinst, prerm):
     if not os.path.exists(path):
         continue
     with open(path, encoding="utf-8") as handle:
         script = handle.read()
+
+    def replace(match):
+        command = match.group(0).strip()
+        action = match.group(1)
+        return '{} || {{ {} || echo "nova: не удалось обновить меню приложений" >&2; }}'.format(
+            command, FALLBACK[action]
+        )
+
     fixed = re.sub(
-        r"(?m)^(xdg-desktop-menu\s+(?:install|uninstall)\s+\S+)\s*$",
-        r'\1 || echo "nova: не удалось обновить меню приложений" >&2',
+        r"(?m)^xdg-desktop-menu\s+(install|uninstall)\s+(\S+)\s*$",
+        replace,
         script,
     )
     if fixed != script:
