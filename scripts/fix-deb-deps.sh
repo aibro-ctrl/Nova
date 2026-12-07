@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# Приводит зависимости deb-пакета к тем, что понимают и новые, и старые системы.
+#
+# Ubuntu 24.04 перешла на 64-битный time_t и переименовала часть библиотек: libasound2 → libasound2t64,
+# libpng16-16 → libpng16-16t64. jpackage берёт зависимости со сборочной машины, поэтому в deb попадают
+# имена *t64 — на Debian 12 и Ubuntu 22.04 таких пакетов нет, и установка падает на неразрешённых
+# зависимостях. Заменяем их на альтернативы: «libasound2t64 | libasound2» ставится везде.
+#
+# Использование: scripts/fix-deb-deps.sh path/to/nova-3.10.0-linux-x64.deb
+set -euo pipefail
+
+DEB="${1:?укажите путь к deb-пакету}"
+DEB="$(cd "$(dirname "$DEB")" && pwd)/$(basename "$DEB")"
+[ -f "$DEB" ] || { echo "Нет файла: $DEB" >&2; exit 1; }
+command -v dpkg-deb >/dev/null || { echo "Нужен dpkg-deb (Debian/Ubuntu)" >&2; exit 1; }
+
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+
+dpkg-deb -R "$DEB" "$WORK/root"
+CONTROL="$WORK/root/DEBIAN/control"
+[ -f "$CONTROL" ] || { echo "В пакете нет DEBIAN/control" >&2; exit 1; }
+
+if ! grep -q 't64' "$CONTROL"; then
+  echo "Зависимостей t64 нет — пакет не трогаю"
+  exit 0
+fi
+
+python3 - "$CONTROL" <<'PY'
+import re
+import sys
+
+path = sys.argv[1]
+lines = []
+with open(path, encoding="utf-8") as handle:
+    text = handle.read()
+for line in text.split("\n"):
+    if line.startswith("Depends:"):
+        deps = []
+        for dep in line[len("Depends:"):].split(","):
+            dep = dep.strip()
+            renamed = re.fullmatch(r"([a-z0-9][a-z0-9.+-]*?)t64", dep)
+            deps.append("{} | {}".format(dep, renamed.group(1)) if renamed else dep)
+        line = "Depends: " + ", ".join(deps)
+    lines.append(line)
+with open(path, "w", encoding="utf-8") as handle:
+    handle.write("\n".join(lines))
+PY
+
+# --root-owner-group: файлы принадлежат root, хотя сборка идёт без fakeroot.
+dpkg-deb --root-owner-group -b "$WORK/root" "$WORK/nova.deb" >/dev/null
+mv "$WORK/nova.deb" "$DEB"
+
+# Проверка, что пакет читается: dpkg-deb разбирает структуру и печатает поля.
+dpkg-deb -I "$DEB" | sed -n '1,12p'
+dpkg-deb -c "$DEB" >/dev/null
+echo "Пакет пересобран и проверен: $(basename "$DEB")"

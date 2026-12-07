@@ -223,7 +223,8 @@ compose.desktop {
                 // Имя пакета в deb и rpm — строчными: так требуют менеджеры пакетов.
                 packageName = "nova"
                 // Сопровождающий и тип лицензии: без них apt и dnf показывают пустые поля.
-                debMaintainer = "aibro <aibrogame@gmail.com>"
+                // jpackage сам добавляет издателя, поэтому здесь только адрес: «aibro <aibrogame@gmail.com>».
+                debMaintainer = "aibrogame@gmail.com"
                 rpmLicenseType = "Proprietary"
                 appCategory = "Utility"
                 menuGroup = "Utility"
