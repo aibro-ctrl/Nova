@@ -1,9 +1,14 @@
 name: Release APK
 
-# Автопубликация релиза: push тега v2.18.1 (или Run workflow) → тесты → подписанный APK →
-# GitHub Release с ассетом nova-<версия>-release.apk. Приложение проверяет именно этот релиз
+# Автопубликация релиза: push тега v2.18.1 (или Run workflow) → тесты → сборки всех платформ →
+# один общий GitHub Release. Приложение проверяет именно этот релиз
 # (GET /repos/{repo}/releases/latest) и ставит APK поверх себя.
-# Там же публикуется установщик для Windows: nova-<версия>-windows-x64.msi.
+#
+# Правило релиза: задачи apk/wear/linux/macos/windows только собирают пакеты и складывают их
+# артефактами, а сам релиз создаёт последняя задача publish. Пока не собрались все платформы,
+# релиза нет — значит, никому не может прийти обновление с половиной файлов. Ассеты публикуются
+# одним заходом вместе с общим SHA256SUMS.txt, а уже вышедший релиз нельзя перезаписать другим
+# коммитом: у людей на руках сборка, чья сумма обязана совпасть с релизом.
 on:
   push:
     tags: ["v*"]
@@ -119,15 +124,14 @@ jobs:
           done
 
       # Контрольная сумма самой сборки: в отличие от отпечатка ключа подписи она новая в каждом релизе.
-      # Именно её показывает приложение в «О приложении» и сверяет с опубликованной.
+      # Именно её показывает приложение в «О приложении» и сверяет с общей суммой релиза.
       - name: Checksums
-        id: sums
         run: |
           set -euo pipefail
           cd dist
-          sha256sum "nova-${{ steps.v.outputs.version }}-release.apk" > SHA256SUMS.txt
-          cat SHA256SUMS.txt
-          echo "apk_sha256=$(cut -d' ' -f1 SHA256SUMS.txt)" >> "$GITHUB_OUTPUT"
+          sha256sum "nova-${{ steps.v.outputs.version }}-release.apk" \
+            | sed 's/  / /' > "nova-${{ steps.v.outputs.version }}-release.apk.sha256"
+          cat "nova-${{ steps.v.outputs.version }}-release.apk.sha256"
 
       # Подпись проверяется до публикации: APK с debug-ключом или чужим сертификатом не должен попасть в релиз.
       - name: Verify signing certificate
@@ -144,53 +148,16 @@ jobs:
           retention-days: 1
           compression-level: 0
 
-      - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
+      # Релиз создаёт отдельная задача publish, когда собраны все платформы: до этого обновления
+      # никто не увидит, и ассеты не могут разъехаться с контрольными суммами.
+      - name: Upload APK as artifact
+        uses: actions/upload-artifact@v4
         with:
-          tag_name: v${{ steps.v.outputs.version }}
-          name: Нова ${{ steps.v.outputs.version }}
-          files: |
-            dist/nova-${{ steps.v.outputs.version }}-release.apk
-            dist/SHA256SUMS.txt
-          draft: false
-          prerelease: ${{ inputs.prerelease == true || contains(steps.v.outputs.version, '-') }}
-          make_latest: ${{ (inputs.prerelease == true || contains(steps.v.outputs.version, '-')) && 'false' || 'true' }}
-          generate_release_notes: true
-          body: |
-            Сборка из коммита ${{ github.sha }}.
-
-            **Контрольные суммы SHA-256 (свои у каждого релиза):**
-
-            - `nova-${{ steps.v.outputs.version }}-release.apk` — `${{ steps.sums.outputs.apk_sha256 }}`
-            - установщик Windows и остальные файлы — в приложенном `SHA256SUMS.txt`
-
-            Эти суммы меняются в каждом релизе: приложение показывает их в «Настройки → О приложении →
-            Контрольная сумма сборки» и умеет сверить с этим релизом само.
-
-            Отпечаток ключа подписи (SHA-256) — в [docs/SIGNING.md](https://github.com/${{ github.repository }}/blob/main/docs/SIGNING.md).
-            Он один и тот же во всех релизах — так и должно быть: Android ставит обновление только поверх сборки,
-            подписанной тем же ключом. Сверьте его с тем, что показывает «Настройки → О приложении → Подпись приложения»:
-            не совпало — это не официальная сборка.
-
-            Установка: скачайте APK ниже или дождитесь предложения обновиться в самом приложении
-            («Настройки → О приложении → Проверить обновления»).
-
-            Что изменилось в этой версии — в приложении: «Настройки → О приложении → Что нового»
-            (на телефоне) и «Настройки → О программе → Что нового» (в Windows-версии).
-
-            Компьютерная версия для компьютера — в ассетах этого же релиза:
-
-            - Windows: `nova-${{ steps.v.outputs.version }}-windows-x64.msi`
-            - macOS: `nova-${{ steps.v.outputs.version }}-macos-arm64.dmg`
-            - Linux: `nova-${{ steps.v.outputs.version }}-linux-x64.deb` (Debian, Ubuntu) и
-              `nova-${{ steps.v.outputs.version }}-linux-x64.rpm` (Fedora, RHEL, openSUSE)
-
-            Установка на Linux: `sudo apt install ./nova-…-linux-x64.deb` или
-            `sudo dnf install ./nova-…-linux-x64.rpm`. Рядом с каждым пакетом лежит `.sha256`.
-
-            Если после установки в «Настройки → О программе» осталась прежняя версия — на компьютере
-            живёт старая копия Нова другой установки. Удалите её в «Программы и компоненты» и запустите
-            новую: записи и настройки сохраняются в папке данных.
+          name: apk
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
 
   # Часы: отдельный APK на том же ключе подписи, что и телефон, — иначе Wear не поставит обновление поверх.
   wear:
@@ -258,10 +225,14 @@ jobs:
           sha256sum "nova-${{ steps.v.outputs.version }}-wear.apk" > "nova-${{ steps.v.outputs.version }}-wear.apk.sha256"
           ls -la
 
-      - name: Attach watch APK to release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release upload "v${{ steps.v.outputs.version }}" dist/*.apk dist/*.apk.sha256 --clobber
+      - name: Upload watch APK as artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: wear
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
 
   # Компьютерная версия для Linux: jpackage собирает deb и rpm только на Linux.
   linux:
@@ -349,11 +320,14 @@ jobs:
           cat *.sha256
           ls -la
 
-      - name: Attach packages to release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        shell: bash
-        run: gh release upload "v${{ steps.v.outputs.version }}" dist/linux/*.deb dist/linux/*.rpm dist/linux/*.sha256 --clobber
+      - name: Upload Linux packages as artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: dist/linux/*
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
 
   # Компьютерная версия для macOS: jpackage делает DMG только на Mac, поэтому отдельная задача.
   macos:
@@ -399,10 +373,14 @@ jobs:
           shasum -a 256 "$ASSET" | sed 's/  / /' > "$ASSET.sha256"
           ls -la
 
-      - name: Attach DMG to release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release upload "v${{ steps.v.outputs.version }}" dist/*.dmg dist/*.dmg.sha256 --clobber
+      - name: Upload DMG as artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
 
   # Компьютерная версия: jpackage собирает MSI только на Windows, поэтому отдельная задача после APK.
   windows:
@@ -493,24 +471,141 @@ jobs:
           if ($map["commit"] -notmatch "^[0-9a-f]{7,}$") { throw "В установщике нет коммита сборки: '$($map['commit'])'" }
           Write-Host "Версия и коммит совпадают с релизом"
 
-      # Установщик попадает в общий SHA256SUMS.txt: приложение на Windows сверяет сумму перед установкой.
+      # Сумма рядом с установщиком. Общий SHA256SUMS.txt по всем платформам собирает задача publish.
       - name: Checksums for installer
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: bash
         run: |
           set -euo pipefail
           cd dist/windows
-          sha256sum "nova-${{ steps.v.outputs.version }}-windows-x64.msi" > msi.sha256
-          cd ../..
-          mkdir -p dist/sums
-          gh release download "v${{ steps.v.outputs.version }}" --pattern SHA256SUMS.txt --dir dist/sums --clobber || true
-          cat "dist/sums/SHA256SUMS.txt" dist/windows/msi.sha256 > "dist/windows/SHA256SUMS.txt" 2>/dev/null || cp dist/windows/msi.sha256 dist/windows/SHA256SUMS.txt
-          cat dist/windows/SHA256SUMS.txt
+          sha256sum "nova-${{ steps.v.outputs.version }}-windows-x64.msi" | sed 's/  / /' > "nova-${{ steps.v.outputs.version }}-windows-x64.msi.sha256"
+          cat "nova-${{ steps.v.outputs.version }}-windows-x64.msi.sha256"
 
-      # Релиз уже создан задачей apk: установщик и общий список сумм дописываются в ассеты.
-      - name: Attach installer to release
+      - name: Upload installer as artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: dist/windows/*
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  # Публикация — отдельная задача, и это главное правило релиза: пока хоть одна платформа не собрана,
+  # релиза в GitHub нет, значит и предложить обновление некому. Ассеты всех платформ поставляются
+  # одним заходом и с одним общим SHA256SUMS.txt: сумма сборки и файл в релизе не могут разъехаться.
+  publish:
+    name: Publish release
+    needs: [apk, wear, linux, macos, windows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve version
+        id: v
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "push" ]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          elif [ -n "${{ inputs.version }}" ]; then
+            VERSION="${{ inputs.version }}"
+          else
+            VERSION="$(sed -nE 's/^val APP_VERSION = "([^"]+)".*/\1/p' app/build.gradle.kts | head -1)"
+          fi
+          case "$VERSION" in
+            [0-9]*.[0-9]*.[0-9]*) ;;
+            *) echo "::error::Не удалось разобрать версию '$VERSION'"; exit 1 ;;
+          esac
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      # Один список сумм на весь релиз: по нему приложение сверяет свою сборку и скачанный установщик.
+      - name: Checksums for every package
+        run: |
+          set -euo pipefail
+          cd dist
+          ls -la
+          : > SHA256SUMS.txt
+          for file in *; do
+            case "$file" in
+              *.sha256|SHA256SUMS.txt) continue ;;
+            esac
+            sha256sum "$file" | sed 's/  / /' >> SHA256SUMS.txt
+          done
+          sort -k2 -o SHA256SUMS.txt SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          for file in nova-*.apk nova-*.dmg nova-*.deb nova-*.rpm nova-*.msi; do
+            [ -f "$file" ] || { echo "::error::В релизе нет $file"; exit 1; }
+            grep -q " $file$" SHA256SUMS.txt || { echo "::error::В SHA256SUMS.txt нет $file"; exit 1; }
+          done
+
+      # Публикация повторяется только для того же коммита. Если релиз уже вышел с другим содержимым,
+      # перезапись запрещена: у людей на руках сборка, чья сумма перестанет совпадать. Нужна новая версия.
+      - name: Refuse to replace a published release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        shell: bash
-        run: gh release upload "v${{ steps.v.outputs.version }}" dist/windows/*.msi dist/windows/SHA256SUMS.txt --clobber
+          VERSION: ${{ steps.v.outputs.version }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if ! gh release view "v$VERSION" --json body --jq .body > existing.txt 2>/dev/null; then
+            echo "Релиза v$VERSION ещё нет — публикуем впервые"
+            exit 0
+          fi
+          cat existing.txt
+          if ! grep -q "коммита $COMMIT" existing.txt; then
+            echo "::error::Релиз v$VERSION уже опубликован другим коммитом. Ассеты не перезаписываем — поднимите версию."
+            exit 1
+          fi
+          echo "Релиз v$VERSION собран из этого же коммита — обновляем ассеты"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.v.outputs.version }}
+          name: Нова ${{ steps.v.outputs.version }}
+          files: dist/*
+          draft: false
+          prerelease: ${{ inputs.prerelease == true || contains(steps.v.outputs.version, '-') }}
+          make_latest: ${{ (inputs.prerelease == true || contains(steps.v.outputs.version, '-')) && 'false' || 'true' }}
+          generate_release_notes: true
+          body: |
+            Сборка из коммита ${{ github.sha }}.
+
+            Релиз публикуется только после того, как собрались все платформы, — поэтому файлы в нём
+            и контрольные суммы всегда соответствуют друг другу.
+
+            **Контрольные суммы SHA-256** всех файлов релиза — в приложенном `SHA256SUMS.txt`.
+
+            Приложение показывает сумму своей сборки в «Настройки → О приложении →
+            Контрольная сумма сборки» и умеет сверить её с этим релизом само.
+
+            Отпечаток ключа подписи (SHA-256) — в [docs/SIGNING.md](https://github.com/${{ github.repository }}/blob/main/docs/SIGNING.md).
+            Он один и тот же во всех релизах — так и должно быть: Android ставит обновление только поверх сборки,
+            подписанной тем же ключом. Сверьте его с тем, что показывает «Настройки → О приложении → Подпись приложения»:
+            не совпало — это не официальная сборка.
+
+            Установка: скачайте APK ниже или дождитесь предложения обновиться в самом приложении
+            («Настройки → О приложении → Проверить обновления»).
+
+            Что изменилось в этой версии — в приложении: «Настройки → О приложении → Что нового»
+            (на телефоне) и «Настройки → О программе → Что нового» (в Windows-версии).
+
+            Компьютерная версия — в ассетах этого же релиза:
+
+            - Windows: `nova-${{ steps.v.outputs.version }}-windows-x64.msi`
+            - macOS: `nova-${{ steps.v.outputs.version }}-macos-arm64.dmg`
+            - Linux: `nova-${{ steps.v.outputs.version }}-linux-x64.deb` (Debian, Ubuntu) и
+              `nova-${{ steps.v.outputs.version }}-linux-x64.rpm` (Fedora, RHEL, openSUSE)
+
+            Установка на Linux: `sudo apt install ./nova-…-linux-x64.deb` или
+            `sudo dnf install ./nova-…-linux-x64.rpm`. Рядом с каждым пакетом лежит `.sha256`.
+
+            Если после установки в «Настройки → О программе» осталась прежняя версия — на компьютере
+            живёт старая копия Нова другой установки. Удалите её в «Программы и компоненты» и запустите
+            новую: записи и настройки сохраняются в папке данных.
