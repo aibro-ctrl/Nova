@@ -8,6 +8,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -238,15 +239,13 @@ fun CalendarPage(c: AppContainer, onBack: () -> Unit) {
                 SectionLabel("Синхронизация")
                 Group {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            PrimaryButton("Синхронизировать сейчас", {
-                                scope.launch {
-                                    busy = true
-                                    report(c.calendarMirror.reconcile())
-                                    linked = c.calendarMirror.count()
-                                }
-                            }, enabled = !busy && s.calendarMirror)
-                        }
+                        PrimaryButton("Синхронизировать сейчас", {
+                            scope.launch {
+                                busy = true
+                                report(c.calendarMirror.reconcile())
+                                linked = c.calendarMirror.count()
+                            }
+                        }, modifier = Modifier.fillMaxWidth(), enabled = !busy && s.calendarMirror)
                         Text(
                             if (linked > 0) "Напоминаний в календаре: $linked" else "Связанных событий пока нет",
                             style = MaterialTheme.typography.bodyMedium,

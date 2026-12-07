@@ -321,3 +321,74 @@ class EndpointSecurityTest {
         }
     }
 }
+
+/** Картинка с фото: её понимают только те модели, которые видят изображения. */
+class VisionTest {
+    private val json = headersOf(HttpHeaders.ContentType, "application/json")
+    private val photo = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0x01, 0x02)
+
+    private fun request() = AIRequest(
+        "система",
+        listOf(ChatMessage(ChatMessage.Role.USER, "выпиши текст")),
+        jsonMode = false,
+        imageJpeg = photo,
+    )
+
+    @Test fun openAiSendsImageAsContentPart() = runTest {
+        var captured: HttpRequestData? = null
+        val http = HttpClient(MockEngine { r ->
+            captured = r
+            respond("""{"choices":[{"message":{"content":"Текст"},"finish_reason":"stop"}]}""", HttpStatusCode.OK, json)
+        })
+        val provider = OpenAiCompatibleProvider(http, AIConfig(AIProviderType.OPENAI, null, "gpt-4.1-mini", "sk-test-123456789"))
+        assertTrue(provider.supportsVision)
+        provider.complete(request())
+        val body = (captured!!.body as TextContent).text
+        assertTrue(body.contains("\"type\":\"image_url\""), body)
+        assertTrue(body.contains("data:image/jpeg;base64,/9j/AQI="), body)
+        assertTrue(body.contains("\"type\":\"text\""), body)
+    }
+
+    @Test fun anthropicSendsBase64Block() = runTest {
+        var captured: HttpRequestData? = null
+        val http = HttpClient(MockEngine { r ->
+            captured = r
+            respond("""{"content":[{"type":"text","text":"Текст"}],"model":"claude","stop_reason":"end_turn"}""", HttpStatusCode.OK, json)
+        })
+        val provider = AnthropicProvider(http, AIConfig(AIProviderType.ANTHROPIC, null, "claude-sonnet-5-5", "sk-ant-123456789"))
+        provider.complete(request())
+        val body = (captured!!.body as TextContent).text
+        assertTrue(body.contains("\"type\":\"image\""), body)
+        assertTrue(body.contains("\"media_type\":\"image/jpeg\""), body)
+        assertTrue(body.contains("\"data\":\"/9j/AQI=\""), body)
+    }
+
+    /** Локальная модель картинок не видит — вместо выдумки человек получает понятный отказ. */
+    @Test fun chainRefusesWhenNoProviderSeesImages() = runTest {
+        val local = object : AIProvider {
+            override val type = AIProviderType.CUSTOM
+            override val model = "local"
+            override suspend fun complete(request: AIRequest) = AIResponse("не должно случиться", model, "stop")
+        }
+        val chain = ChainAIProvider(listOf(local))
+        assertFalse(chain.supportsVision)
+        assertFailsWith<AIException.NoVision> { chain.complete(request()) }
+    }
+
+    /** Провайдер без зрения пропускается, запрос уходит тому, кто картинки понимает. */
+    @Test fun chainSkipsBlindProviders() = runTest {
+        val calls = ArrayList<String>()
+        fun provider(id: String, vision: Boolean) = object : AIProvider {
+            override val type = AIProviderType.CUSTOM
+            override val model = id
+            override val supportsVision = vision
+            override suspend fun complete(request: AIRequest): AIResponse {
+                calls += id
+                return AIResponse("текст с фото", id, "stop")
+            }
+        }
+        val chain = ChainAIProvider(listOf(provider("blind", false), provider("sighted", true)))
+        assertEquals("текст с фото", chain.complete(request()).text)
+        assertEquals(listOf("sighted"), calls)
+    }
+}

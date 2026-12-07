@@ -38,6 +38,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ai.nova.app.AppContainer
+import ai.nova.app.ui.components.ActionRow
 import ai.nova.app.ui.components.ConfirmDialog
 import ai.nova.app.ui.components.EditorSheet
 import ai.nova.app.ui.components.EmptyState
@@ -117,6 +118,8 @@ fun PlansScreen(c: AppContainer, segment: Int, onSegment: (Int) -> Unit) {
                         RowItem(
                             title = t.title,
                             subtitle = listOfNotNull(due, t.details.takeIf { it.isNotBlank() }).joinToString(" · "),
+                            // Подробности задачи могут быть длинными: в списке хватает начала, всё видно в карточке.
+                            maxSubtitleLines = 2,
                             titleColor = if (t.done) MaterialTheme.colorScheme.onSurfaceVariant else if (overdue) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
                             onClick = { editTask = t },
                             leading = {
@@ -220,17 +223,18 @@ fun PlansScreen(c: AppContainer, segment: Int, onSegment: (Int) -> Unit) {
                     (r.recurrence?.let { ", ${it.describeRu()}" } ?: ""),
                 style = bodySecondaryStyle(),
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
-                SecondaryButton("Удалить", { askDelete = true }, danger = true)
+            // Действия одной ширины, главное — отдельной строкой: «Удалить», «В календарь»
+            // и «Отключить» в один ряд не влезали и разъезжались по высоте.
+            ActionRow(Modifier.padding(top = 8.dp)) {
+                SecondaryButton("Удалить", { askDelete = true }, modifier = Modifier.weight(1f), danger = true)
                 if (r.active && r.recurrence == null) SecondaryButton("В календарь", {
                     addToCalendar(c, context, r.text, r.triggerAt, allDay = false, scope = scope)
-                })
-                Spacer(Modifier.weight(1f))
-                if (r.active) PrimaryButton("Отключить", {
-                    scope.launch { c.reminderScheduler.cancel(r.id); c.store.reminders.cancel(r.id) }
-                    editReminder = null
-                })
+                }, modifier = Modifier.weight(1f))
             }
+            if (r.active) PrimaryButton("Отключить", {
+                scope.launch { c.reminderScheduler.cancel(r.id); c.store.reminders.cancel(r.id) }
+                editReminder = null
+            }, modifier = Modifier.fillMaxWidth())
         }
         if (askDelete) ConfirmDialog("Удалить напоминание?", "«${r.text}» будет удалено.", "Удалить", onConfirm = {
             scope.launch { c.reminderScheduler.cancel(r.id); c.store.reminders.delete(r.id) }
@@ -258,8 +262,8 @@ private fun TaskEditor(c: AppContainer, task: TaskItem?, onDismiss: () -> Unit) 
                 else -> "Срок можно написать словами: «завтра в 15:00 отправить отчёт»"
             })
         NovaField(details, { details = it }, "Подробности", singleLine = false, minLines = 2)
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-            if (task != null) SecondaryButton("Удалить", { askDelete = true }, danger = true)
+        ActionRow {
+            if (task != null) SecondaryButton("Удалить", { askDelete = true }, modifier = Modifier.weight(1f), danger = true)
             val date = task?.dueDate ?: dueDate
             if (date != null) SecondaryButton("В календарь", {
                 val zone = c.time.zone()
@@ -267,22 +271,21 @@ private fun TaskEditor(c: AppContainer, task: TaskItem?, onDismiss: () -> Unit) 
                 else if (task == null && parsed.spec.time != null) date.atTime(parsed.spec.time).atZone(zone).toInstant()
                 else date.atStartOfDay(zone).toInstant()
                 addToCalendar(c, context, (task?.title ?: title).ifBlank { "План" }, at, task?.dueTime == null && parsed.spec.time == null, scope)
-            })
-            Spacer(Modifier.weight(1f))
-            PrimaryButton(if (task == null) "Добавить" else "Сохранить", {
-                scope.launch {
-                    if (task == null) {
-                        val clean = parsed.remainder.ifBlank { title }.trim().replaceFirstChar { it.uppercase() }
-                        val created = c.store.tasks.create(clean, details.trim(), dueDate, parsed.spec.time)
-                        // Задача со временем — напоминание к сроку.
-                        ai.nova.core.assistant.TaskReminders.schedule(created, c.store.reminders, c.reminderScheduler, c.time.zone(), c.time.now())
-                    } else {
-                        c.store.tasks.update(task.copy(title = title.trim(), details = details.trim()))
-                    }
-                }
-                onDismiss()
-            }, enabled = title.isNotBlank())
+            }, modifier = Modifier.weight(1f))
         }
+        PrimaryButton(if (task == null) "Добавить" else "Сохранить", {
+            scope.launch {
+                if (task == null) {
+                    val clean = parsed.remainder.ifBlank { title }.trim().replaceFirstChar { it.uppercase() }
+                    val created = c.store.tasks.create(clean, details.trim(), dueDate, parsed.spec.time)
+                    // Задача со временем — напоминание к сроку.
+                    ai.nova.core.assistant.TaskReminders.schedule(created, c.store.reminders, c.reminderScheduler, c.time.zone(), c.time.now())
+                } else {
+                    c.store.tasks.update(task.copy(title = title.trim(), details = details.trim()))
+                }
+            }
+            onDismiss()
+        }, modifier = Modifier.fillMaxWidth(), enabled = title.isNotBlank())
     }
     if (askDelete && task != null) ConfirmDialog("Удалить задачу?", "«${task.title}» будет удалена.", "Удалить",
         onConfirm = {

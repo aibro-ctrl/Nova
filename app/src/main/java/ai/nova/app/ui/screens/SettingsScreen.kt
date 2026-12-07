@@ -896,7 +896,6 @@ private fun AboutPage(c: AppContainer, onBack: () -> Unit) {
                     subtitle = fingerprint?.let { "SHA-256 ключа: $it. Сверьте с docs/SIGNING.md в репозитории — у сборки из другого источника отпечаток другой" }
                         ?: "Не удалось прочитать подпись",
                     icon = Icons.Rounded.Shield,
-                    maxSubtitleLines = 4,
                     trailing = {
                         if (fingerprint != null) TextButton(onClick = {
                             val cm = appContext.getSystemService(android.content.ClipboardManager::class.java)
@@ -917,7 +916,6 @@ private fun AboutPage(c: AppContainer, onBack: () -> Unit) {
                         else -> "SHA-256: $checksum. Меняется в каждом релизе — сверьте с SHA256SUMS.txt в релизе на GitHub"
                     },
                     icon = Icons.Rounded.Fingerprint,
-                    maxSubtitleLines = 5,
                     trailing = {
                         if (checksum != null) TextButton(onClick = {
                             val cm = appContext.getSystemService(android.content.ClipboardManager::class.java)
@@ -937,7 +935,6 @@ private fun AboutPage(c: AppContainer, onBack: () -> Unit) {
                         is CheckState.Failed -> c.message
                     },
                     icon = Icons.Rounded.VerifiedUser,
-                    maxSubtitleLines = 4,
                     onClick = {
                         if (check == CheckState.Running) return@RowItem
                         check = CheckState.Running

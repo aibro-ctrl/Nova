@@ -148,6 +148,50 @@ class SpeechInput(private val dataDir: File) {
         return text.toString().trim()
     }
 
+    /**
+     * Диктовка: слушает долго и отдаёт каждый готовый кусок текста отдельно — его сразу вставляем
+     * в чужое окно, чтобы человек видел текст по мере речи, а не в конце.
+     *
+     * Заканчивается повторным нажатием ([stop]), после [endSilenceMs] тишины (человек договорил)
+     * или по [maxMs] — диктовка не может длиться бесконечно.
+     */
+    fun dictate(
+        onPhrase: (String) -> Unit,
+        onState: (level: Float, partial: String) -> Unit,
+        endSilenceMs: Int = 2_400,
+        maxMs: Int = 15 * 60_000,
+    ) {
+        val m = loadModel() ?: throw IllegalStateException("Модель речи не установлена")
+        stopRequested = false
+        val line = AudioDevices.openCapture(deviceId, FORMAT)
+        Recognizer(m, RATE.toFloat()).use { rec ->
+            line.start()
+            try {
+                val buf = ByteArray(RATE / 10 * 2) // 100 мс
+                var silentMs = 0
+                var spoke = false
+                var totalMs = 0
+                while (!stopRequested) {
+                    val n = line.read(buf, 0, buf.size)
+                    if (n <= 0) continue
+                    totalMs += 100
+                    val level = rms(buf, n)
+                    if (level > SPEECH_LEVEL) { spoke = true; silentMs = 0 } else silentMs += 100
+                    if (rec.acceptWaveForm(buf, n)) {
+                        json(rec.result, "text").takeIf { it.isNotEmpty() }?.let(onPhrase)
+                    }
+                    onState((level / 5000f).coerceIn(0f, 1f), json(rec.partialResult, "partial"))
+                    if (spoke && silentMs >= endSilenceMs) break
+                    if (!spoke && totalMs >= NO_SPEECH_MS) break
+                    if (totalMs >= maxMs) break
+                }
+            } finally {
+                runCatching { line.stop(); line.close() }
+            }
+            json(rec.finalResult, "text").takeIf { it.isNotEmpty() }?.let(onPhrase)
+        }
+    }
+
     private fun json(s: String?, key: String): String = Mojibake.repair(
         runCatching { NovaJson.parseToJsonElement(s ?: "").jsonObject[key]?.jsonPrimitive?.contentOrNull.orEmpty() }.getOrDefault("").trim(),
     )

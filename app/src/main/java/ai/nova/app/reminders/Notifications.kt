@@ -34,6 +34,8 @@ object Notifications {
     const val BANK_BASE_ID = 400_000
     const val BANK_DONE_BASE_ID = 420_000
     const val EVENING_ID = 1014
+    /** Подсказка по здоровью вечером. */
+    const val HEALTH_ID = 1017
     const val AUTO_BACKUP_ID = 1015
     const val WEEKLY_ID = 1016
     const val RADIO_ID = 1011

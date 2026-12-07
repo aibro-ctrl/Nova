@@ -207,8 +207,9 @@ fun BackupPage(c: AppContainer, onBack: () -> Unit) {
         item(key = "last") {
             val last = BackupNudge.lastBackupAt(context)
             if (last > 0) Text(
-                "Последняя копия с этого телефона: " + java.time.format.DateTimeFormatter.ofPattern("d MMMM yyyy, HH:mm", java.util.Locale("ru"))
-                    .withZone(java.time.ZoneId.systemDefault()).format(java.time.Instant.ofEpochMilli(last)),
+                "Последняя копия с этого телефона: " + ai.nova.core.assistant.RuFormat.stamp(
+                    java.time.Instant.ofEpochMilli(last), java.time.ZoneId.systemDefault(), java.time.LocalDate.now(),
+                ),
                 style = captionStyle(),
                 modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
             )

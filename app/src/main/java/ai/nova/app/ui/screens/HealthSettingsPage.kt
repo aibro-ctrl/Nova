@@ -107,6 +107,17 @@ fun HealthSettingsPage(c: AppContainer, onBack: () -> Unit) {
                     }
                 }
                 GroupDivider(inset = 66.dp)
+                SwitchItem(
+                    "Подсказывать по здоровью",
+                    "Вечером, если цель по шагам не закрыта, сон был коротким или пульс выше обычного",
+                    checked = s.healthNudges,
+                ) { on ->
+                    scope.launch {
+                        c.settings.setHealthNudges(on)
+                        ai.nova.app.reminders.HealthNudge.schedule(context, on, replace = true)
+                    }
+                }
+                GroupDivider(inset = 66.dp)
                 RowItem(
                     title = "Health Connect",
                     subtitle = when {

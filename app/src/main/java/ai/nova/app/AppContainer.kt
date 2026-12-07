@@ -16,6 +16,9 @@ import ai.nova.app.voice.VoskEngine
 import ai.nova.app.voice.VoskModelManager
 import ai.nova.app.voice.VoskSpeechProvider
 import ai.nova.core.ai.AIConfig
+import ai.nova.core.ai.AIRequest
+import ai.nova.core.ai.AIResponse
+import ai.nova.core.ai.ChatMessage
 import ai.nova.core.ai.AIProvider
 import ai.nova.core.ai.AIProviderFactory
 import ai.nova.core.ai.AIProviderType
@@ -302,6 +305,47 @@ class AppContainer(private val context: Context) {
     fun cloudActive(): Boolean = settings.settings.value.novaCloud && auth.state.value is AuthState.SignedIn && supabaseConfig().isConfigured
 
     /** Облако Нова идёт первым (без ключа пользователя), затем провайдеры пользователя. */
+    /**
+     * Распознать текст с фотографии. Идёт через модель, которая видит изображения: локальная модель
+     * и провайдеры без поддержки картинок честно откажут ([ai.nova.core.ai.AIException.NoVision]).
+     */
+    suspend fun readPhotoText(jpeg: ByteArray): Result<String> = try {
+        val reply = aiProvider().complete(
+            AIRequest(
+                system = "Ты распознаёшь текст на фотографиях и возвращаешь только сам текст.",
+                messages = listOf(
+                    ChatMessage(
+                        ChatMessage.Role.USER,
+                        "Выпиши весь текст с фотографии, сохраняя порядок строк и переносы. Договоры, чеки, " +
+                            "вывески, экраны — всё подряд. Не добавляй пояснений и не переводи. " +
+                            "Если текста нет, ответь: Текст не найден.",
+                    ),
+                ),
+                jsonMode = false,
+                maxTokens = 1500,
+                imageJpeg = jpeg,
+            ),
+        )
+        val text = reply.text.trim().trim('"')
+        if (text.isBlank() || text.equals("Текст не найден", ignoreCase = true) || text.equals("Текст не найден.", ignoreCase = true)) {
+            Result.failure(IllegalStateException("На фото не нашлось текста. Снимите ближе и ровнее."))
+        } else {
+            Result.success(text)
+        }
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: ai.nova.core.ai.AIException.NotConfigured) {
+        Result.failure(IllegalStateException("Чтобы читать текст с фото, подключите модель, которая видит изображения (OpenAI, Gemini, Claude): Настройки → Искусственный интеллект."))
+    } catch (e: Exception) {
+        Result.failure(e)
+    }
+
+    /** Сохранить распознанный текст заметкой: пригодится, чтобы не перепечатывать документ. */
+    suspend fun savePhotoText(text: String): Boolean = runCatching {
+        store.notes.create(ai.nova.core.model.NoteKind.NOTE, "Текст с фото", text, listOf("фото", "текст"))
+        true
+    }.getOrDefault(false)
+
     private suspend fun aiProvider(): AIProvider {
         val cloud = if (cloudActive()) auth.accessToken()?.let { token ->
             AIConfig(AIProviderType.NOVA_CLOUD, supabaseConfig().url.trimEnd('/') + "/functions/v1/ai-proxy", "auto", token, embeddingsEnabled = false)
@@ -570,6 +614,8 @@ class AppContainer(private val context: Context) {
         )
         // Новые цифры — повод тихо отправить их на компьютер, если он рядом.
         healthAuto.requestSoon()
+        // И повод обновить виджет «Здоровье»: на рабочем столе те же цифры, что на экране.
+        runCatching { ai.nova.app.widget.NovaHealthWidget.refreshAll(context) }
     }
 
     /** Сегодняшние шаги из журнала здоровья: одна цифра на день, какую бы запись ни обновил источник. */
@@ -806,6 +852,7 @@ class AppContainer(private val context: Context) {
             ai.nova.app.reminders.MorningBrief.schedule(context, settings.current().morningBrief)
             ai.nova.app.reminders.EveningBrief.schedule(context, settings.current().eveningBrief)
             ai.nova.app.reminders.WeeklyReview.schedule(context, settings.current().weeklyReview)
+            ai.nova.app.reminders.HealthNudge.schedule(context, settings.current().healthNudges)
             ai.nova.app.backup.AutoBackup.schedule(context)
             ai.nova.app.reminders.ReminderWatchdog.schedule(context)
             ai.nova.app.quick.QuickInput.sync(context, settings.current().quickInput)

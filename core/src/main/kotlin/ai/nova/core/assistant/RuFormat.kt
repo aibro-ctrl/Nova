@@ -39,6 +39,13 @@ object RuFormat {
 
     fun time(t: LocalTime): String = "%02d:%02d".format(t.hour, t.minute)
 
+    /** «7 декабря, 15:15» — дата и время записи. Месяц берём из списка: локаль прошивки даёт «7 декабрь». */
+    fun stamp(instant: Instant, zone: ZoneId, now: LocalDate): String {
+        val z = instant.atZone(zone)
+        val day = if (z.year == now.year) dayMonth(z.toLocalDate()) else dayMonthYear(z.toLocalDate())
+        return "$day, ${time(z.toLocalTime())}"
+    }
+
     fun dateTime(instant: Instant, zone: ZoneId, now: Instant): String {
         val z = instant.atZone(zone)
         val today = now.atZone(zone).toLocalDate()

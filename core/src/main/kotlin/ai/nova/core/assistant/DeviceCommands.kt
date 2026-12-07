@@ -52,7 +52,7 @@ sealed interface DeviceCommand {
     data class AlarmSnooze(val minutes: Int) : DeviceCommand
     /** «Стоп», «замолчи» — выключить звучащий сейчас сигнал (будильник или таймер). */
     data object Silence : DeviceCommand
-    data class Camera(val video: Boolean = false, val selfie: Boolean = false) : DeviceCommand
+    data class Camera(val video: Boolean = false, val selfie: Boolean = false, val ocr: Boolean = false) : DeviceCommand
     data class OpenUrl(val url: String) : DeviceCommand
     /** Музыка/видео по запросу: «включи Queen», «найди на ютубе рецепт пиццы». */
     data class Play(val query: String, val youtube: Boolean = false, val platform: VideoPlatform? = null) : DeviceCommand
@@ -294,6 +294,8 @@ object DevicePhrases {
 
         // Камера.
         when {
+            // «Прочитай текст» — снимок и распознавание: документ, чек, вывеска, экран.
+            re("""^(?:прочитай|распознай)\s+(?:текст|надпись|документ|чек|вывеску)|^(?:что|сколько)\s+(?:тут\s+|здесь\s+|там\s+)?написано|^прочитай\s+(?:что\s+)?написано|^текст\s+с\s+(?:фото|камеры)|^(?:прочитай|распознай)\s+(?:с|на)\s+фото""").containsMatchIn(t) -> return cmd(DeviceCommand.Camera(ocr = true))
             re("""^(?:сделай|сними)\s+селфи|^(?:открой|включи)\s+(?:фронтальную|переднюю|селфи)\s*камеру""").containsMatchIn(t) -> return cmd(DeviceCommand.Camera(selfie = true))
             re("""^(?:сделай|сними)\s+(?:фото|фотографию|снимок)|^(?:открой|включи|запусти)\s+камеру$|^сфотографируй|^сфоткай""").containsMatchIn(t) -> return cmd(DeviceCommand.Camera())
             re("""^(?:отмени|верни)\s+(?:свое\s+|своё\s+)?(?:последн\w+\s+)?(?:действие|команду|как\s+было)$|^верни\s+как\s+было$|^отмени\s+что\s+(?:ты\s+)?сделал\w*$""").containsMatchIn(t) -> return cmd(DeviceCommand.UndoDevice)

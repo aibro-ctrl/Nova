@@ -30,6 +30,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
@@ -115,6 +116,7 @@ class MainActivity : ComponentActivity() {
     private val quickRequest = MutableStateFlow(0)
     /** Уведомление со сводкой по расписанию: открыть чат, где лежит весь текст сводки. */
     private val openChatRequest = MutableStateFlow(0)
+    private val openHealthRequest = MutableStateFlow(0)
 
     /**
      * Только в превью-сборке: прислать реплику из терминала (`am broadcast`). Русский текст
@@ -165,7 +167,7 @@ class MainActivity : ComponentActivity() {
                         // Фон всей программы: тёплая подложка в тон выбранному цвету. Формы приглушены
                         // до 0.6 — они дают глубину, но не спорят с содержимым экранов.
                         ai.nova.app.ui.components.OrganicBackground(intensity = 0.6f)
-                        NovaRoot(container, listenRequest, openSettingsRequest, openBackupRequest, quickRequest, openChatRequest)
+                        NovaRoot(container, listenRequest, openSettingsRequest, openBackupRequest, quickRequest, openChatRequest, openHealthRequest)
                         ai.nova.app.ui.components.VoiceMemoOverlay(container)
                         // Звенит будильник или таймер — «Стоп» всегда под рукой, без шторки уведомлений.
                         ai.nova.app.ui.components.RingOverlay(container)
@@ -217,6 +219,8 @@ class MainActivity : ComponentActivity() {
             ACTION_VOICE_MEMO -> container.voiceMemo.start()
             // Уведомление со сводкой (утро, вечер, итоги недели, сценарий): сразу в чат, где вся сводка.
             ACTION_OPEN_CHAT -> openChatRequest.value = openChatRequest.value + 1
+            // Виджет «Здоровье»: сразу открываем вкладку, а не главную.
+            ACTION_OPEN_HEALTH -> openHealthRequest.value = openHealthRequest.value + 1
             ACTION_QUICK -> {
                 container.quickDraft.value = when (intent.getStringExtra("kind")) {
                     "expense" -> "Запиши расход "
@@ -236,6 +240,7 @@ class MainActivity : ComponentActivity() {
         const val ACTION_QUICK = "ai.nova.action.QUICK"
         const val ACTION_VOICE_MEMO = "ai.nova.action.VOICE_MEMO"
         const val ACTION_OPEN_CHAT = "ai.nova.action.OPEN_CHAT"
+        const val ACTION_OPEN_HEALTH = "ai.nova.action.OPEN_HEALTH"
         /** Превью-сборка: текст для ассистента из терминала (см. [debugSay]). */
         const val ACTION_SAY = "ai.nova.debug.SAY"
         const val EXTRA_TOKEN = "ai.nova.token"
@@ -356,7 +361,7 @@ private fun MicDeniedDialog() {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun NovaRoot(c: AppContainer, listenRequest: MutableStateFlow<Int>, openSettingsRequest: MutableStateFlow<Int>, openBackupRequest: MutableStateFlow<Int>, quickRequest: MutableStateFlow<Int>, openChatRequest: MutableStateFlow<Int>) {
+private fun NovaRoot(c: AppContainer, listenRequest: MutableStateFlow<Int>, openSettingsRequest: MutableStateFlow<Int>, openBackupRequest: MutableStateFlow<Int>, quickRequest: MutableStateFlow<Int>, openChatRequest: MutableStateFlow<Int>, openHealthRequest: MutableStateFlow<Int>) {
     val settings by c.settings.settings.collectAsStateWithLifecycle()
     var showAuth by rememberSaveable { mutableStateOf(false) }
     val context = LocalContext.current
@@ -451,6 +456,13 @@ private fun NovaRoot(c: AppContainer, listenRequest: MutableStateFlow<Int>, open
             openChatRequest.value = 0
             nav.showRoot(Tab.HOME)
             nav.open("chat")
+        }
+    }
+    val healthRequest by openHealthRequest.collectAsStateWithLifecycle()
+    LaunchedEffect(healthRequest) {
+        if (healthRequest > 0) {
+            openHealthRequest.value = 0
+            nav.showRoot(Tab.HEALTH)
         }
     }
     val backupRequest by openBackupRequest.collectAsStateWithLifecycle()
@@ -585,39 +597,50 @@ private fun BottomBar(nav: Navigator) {
     val c = MaterialTheme.colorScheme
     Column(Modifier.fillMaxWidth().background(ai.nova.app.ui.components.organicPanel(0.94f))) {
         HorizontalDivider(thickness = 0.6.dp, color = c.outlineVariant)
-        Row(
-            Modifier.fillMaxWidth().navigationBarsPadding().height(NovaSize.navBar),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Tab.entries.forEach { tab ->
-                val selected = nav.tab == tab
-                val tint by animateColorAsState(if (selected) c.primary else c.onSurfaceVariant, label = "tab-tint")
-                val interaction = remember { MutableInteractionSource() }
-                Column(
-                    Modifier.weight(1f).fillMaxHeight()
-                        .selectable(
-                            selected = selected,
-                            role = Role.Tab,
-                            interactionSource = interaction,
-                            indication = null,
-                            onClick = { nav.select(tab) },
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            // Шесть разделов на узком экране не оставляют места прежней подписи: «Настройки»
+            // обрезалось последней буквой. Кегль подбирается по ширине ячейки, а не угадывается.
+            val cell = maxWidth / Tab.entries.size
+            val labelSize = when {
+                cell >= 66.dp -> 12.5.sp
+                cell >= 62.dp -> 12.sp
+                else -> 11.sp
+            }
+            Row(
+                Modifier.fillMaxWidth().navigationBarsPadding().height(NovaSize.navBar),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Tab.entries.forEach { tab ->
+                    val selected = nav.tab == tab
+                    val tint by animateColorAsState(if (selected) c.primary else c.onSurfaceVariant, label = "tab-tint")
+                    val interaction = remember { MutableInteractionSource() }
+                    Column(
+                        Modifier.weight(1f).fillMaxHeight()
+                            .selectable(
+                                selected = selected,
+                                role = Role.Tab,
+                                interactionSource = interaction,
+                                indication = null,
+                                onClick = { nav.select(tab) },
+                            )
+                            .pressScale(interaction),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        Icon(tab.icon, contentDescription = null, tint = tint, modifier = Modifier.size(26.dp))
+                        Text(
+                            tab.title,
+                            maxLines = 1,
+                            softWrap = false,
+                            style = MaterialTheme.typography.labelMedium.copy(fontSize = labelSize, letterSpacing = 0.1.sp),
+                            color = tint,
+                            modifier = Modifier.padding(top = 3.dp),
                         )
-                        .pressScale(interaction),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
-                ) {
-                    Icon(tab.icon, contentDescription = null, tint = tint, modifier = Modifier.size(26.dp))
-                    Text(
-                        tab.title,
-                        maxLines = 1,
-                        style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.5.sp, letterSpacing = 0.1.sp),
-                        color = tint,
-                        modifier = Modifier.padding(top = 3.dp),
-                    )
-                    Box(
-                        Modifier.padding(top = 4.dp).size(width = 18.dp, height = 2.5.dp).clip(CircleShape)
-                            .background(if (selected) c.primary else Color.Transparent),
-                    )
+                        Box(
+                            Modifier.padding(top = 4.dp).size(width = 18.dp, height = 2.5.dp).clip(CircleShape)
+                                .background(if (selected) c.primary else Color.Transparent),
+                        )
+                    }
                 }
             }
         }

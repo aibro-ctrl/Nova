@@ -55,6 +55,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.async
 import ai.nova.app.AppContainer
 import ai.nova.app.security.KeystoreSecretStore
+import ai.nova.app.ui.components.ActionRow
 import ai.nova.app.ui.components.Group
 import ai.nova.app.ui.components.GroupDivider
 import ai.nova.app.ui.components.Hint
@@ -213,7 +214,7 @@ fun ProviderScreen(c: AppContainer, type: AIProviderType, onBack: () -> Unit) {
                     }
                     NovaField(key, { key = it }, if (hasKey) "Новый ключ" else "Вставьте ключ", keyboardType = KeyboardType.Password,
                         visualTransformation = PasswordVisualTransformation())
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    ActionRow {
                         PrimaryButton("Сохранить", {
                             c.secrets.put(KeystoreSecretStore.aiKey(type.id), ai.nova.core.ai.AIConfig.cleanApiKey(key)); key = ""; keyVersion++; result = null
                             testing = true
@@ -229,11 +230,11 @@ fun ProviderScreen(c: AppContainer, type: AIProviderType, onBack: () -> Unit) {
                                 result = testAiConnection(c, type).fold({ it }, { "Ошибка: ${it.message}" })
                                 testing = false
                             }
-                        }, enabled = key.isNotBlank())
+                        }, modifier = Modifier.weight(1f), enabled = key.isNotBlank())
                         if (hasKey) SecondaryButton("Удалить", {
                             c.secrets.put(KeystoreSecretStore.aiKey(type.id), null); keyVersion++
                             scope.launch { c.settings.setProviderEnabled(type, false) }
-                        }, danger = true)
+                        }, modifier = Modifier.weight(1f), danger = true)
                     }
                 }
             }
@@ -357,7 +358,7 @@ private fun ModelPicker(c: AppContainer, type: AIProviderType, current: String, 
                         Column(Modifier.weight(1f)) {
                             Text(m.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             when {
-                                m.name != m.id -> Text(m.id, style = captionStyle(), maxLines = 1)
+                                m.name != m.id -> Text(m.id, style = captionStyle(), maxLines = 2, overflow = TextOverflow.Ellipsis)
                                 m.id == type.defaultModel -> Text("по умолчанию", style = captionStyle(), maxLines = 1)
                             }
                         }
@@ -734,7 +735,6 @@ private fun OfflineModelPicker(c: AppContainer, onDismiss: () -> Unit) {
                                         ai.nova.core.ai.LocalModels.quantNote(f.quant).takeIf { it.isNotBlank() },
                                         f.fileName,
                                     ).joinToString(" · "),
-                                    maxSubtitleLines = 2,
                                     trailing = { TextButton(onClick = { start(f) }) { Text("Скачать") } },
                                 )
                             }

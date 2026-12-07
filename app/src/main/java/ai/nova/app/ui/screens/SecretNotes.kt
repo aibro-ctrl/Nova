@@ -72,29 +72,25 @@ private fun SecretNotesSheet(c: AppContainer, notes: List<SecretNote>, onDismiss
             NovaField(title, { title = it }, "Название")
             NovaField(content, { content = it }, "Текст", singleLine = false, minLines = 4)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
-                if (note != null) SecondaryButton("Удалить", { scope.launch { c.store.secrets.delete(note.id) }; editing = null }, danger = true)
-                Spacer(Modifier.weight(1f))
+                if (note != null) SecondaryButton("Удалить", { scope.launch { c.store.secrets.delete(note.id) }; editing = null }, modifier = Modifier.weight(1f), danger = true)
                 PrimaryButton("Сохранить", {
                     scope.launch { c.store.secrets.save(title.ifBlank { content.take(40) }, content, note?.id) }
                     editing = null; creating = false
-                }, enabled = title.isNotBlank() || content.isNotBlank())
+                }, modifier = Modifier.weight(1f), enabled = title.isNotBlank() || content.isNotBlank())
             }
         } else {
             if (notes.isEmpty()) Hint("Пока пусто. Скажите: «Нова, запиши секретную заметку …» или нажмите «Новая».")
             else Group {
                 notes.forEachIndexed { i, n ->
                     if (i > 0) GroupDivider()
-                    RowItem(title = n.title, subtitle = n.content.take(120), onClick = { editing = n })
+                    RowItem(title = n.title, subtitle = n.content.take(120), maxSubtitleLines = 2, onClick = { editing = n })
                 }
             }
             Text(
                 "Хранятся только в зашифрованной базе этого телефона: не синхронизируются, не попадают в поиск и не отправляются в AI.",
                 style = captionStyle(),
             )
-            Row(Modifier.fillMaxWidth().padding(top = 8.dp)) {
-                Spacer(Modifier.weight(1f))
-                PrimaryButton("Новая", { creating = true })
-            }
+            PrimaryButton("Новая", { creating = true }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
         }
     }
 }

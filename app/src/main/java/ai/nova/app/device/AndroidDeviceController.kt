@@ -373,13 +373,16 @@ class AndroidDeviceController(
                 // Фото делает сама: своя камера открывается сразу на нужной стороне и снимает по отсчёту —
                 // нажимать кнопку не нужно (это важно, когда руки заняты или человек плохо видит).
                 if (!c.video) {
-                    val intent = ai.nova.app.camera.PhotoSnapActivity.intent(context, front = c.selfie)
+                    val intent = ai.nova.app.camera.PhotoSnapActivity.intent(context, front = c.selfie, ocr = c.ocr)
                     val started = runCatching { launcher.launch(intent) }.getOrDefault(false) ||
                         runCatching { context.startActivity(intent) }.isSuccess
                     if (started) {
                         return DeviceResult(
-                            if (c.selfie) "Делаю селфи фронтальной камерой — снимок сам окажется в галерее."
-                            else "Фотографирую — снимок сам окажется в галерее.",
+                            when {
+                                c.ocr -> "Снимаю и читаю текст — покажу его на экране."
+                                c.selfie -> "Делаю селфи фронтальной камерой — снимок сам окажется в галерее."
+                                else -> "Фотографирую — снимок сам окажется в галерее."
+                            },
                         )
                     }
                 }

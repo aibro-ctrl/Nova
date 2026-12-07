@@ -1,6 +1,7 @@
 package ai.nova.desktop
 
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -32,8 +33,13 @@ import ai.nova.desktop.ui.ReminderPopups
 import ai.nova.desktop.ui.NovaTheme
 import ai.nova.desktop.ui.MainWindow
 import ai.nova.desktop.ui.DesktopWidget
+import ai.nova.desktop.ui.QuickAsk
+import ai.nova.desktop.ui.DictationBar
+import ai.nova.desktop.ui.MeetingNotesWindow
 import ai.nova.desktop.ui.Section
 import ai.nova.desktop.ui.WhatsNewAutoShow
+import ai.nova.desktop.GlobalHotkey
+import ai.nova.desktop.SystemPaste
 import ai.nova.desktop.voice.VoiceController
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -92,6 +98,31 @@ fun main(args: Array<String>) {
     application {
         var visible by remember { mutableStateOf(!startHidden) }
         var section by remember { mutableStateOf(Section.HOME) }
+        // Быстрое окно поверх всех программ: Ctrl+Alt+Пробел из любой программы.
+        var quickOpen by remember { mutableStateOf(false) }
+        var quickSeed by remember { mutableStateOf<String?>(null) }
+        // Окно, которое было активным до вызова Новы: туда вернётся ответ при «Вставить в окно».
+        var quickTarget by remember { mutableStateOf<Long?>(null) }
+        fun openQuick(seed: String? = null) {
+            quickTarget = SystemPaste.foregroundWindow()
+            quickSeed = seed
+            quickOpen = true
+        }
+        // Глобальные сочетания работают на Windows; в остальных системах те же действия есть в трее.
+        val hotkey = remember {
+            GlobalHotkey(
+                listOf(
+                    GlobalHotkey.ask { openQuick() },
+                    GlobalHotkey.dictate { c.dictation.toggle() },
+                ),
+            )
+        }
+        DisposableEffect(hotkey) {
+            hotkey.start()
+            onDispose { hotkey.stop() }
+        }
+        // Окно заметок встречи открывается по требованию: в фоне оно не нужно.
+        var notesOpen by remember { mutableStateOf(false) }
         // Тема системы читается внутри окна; окно напоминаний берёт её отсюда.
         var systemDarkNow by remember { mutableStateOf(true) }
         val tray = rememberTrayState()
@@ -166,6 +197,10 @@ fun main(args: Array<String>) {
                     "Значок на рабочем столе", checked = settings.widgetOn,
                     onCheckedChange = { on -> c.settings.update { it.copy(widgetOn = on) } },
                 )
+                Item("Спросить…  Ctrl+Alt+Пробел", onClick = { openQuick() })
+                Item("Спросить про буфер…", onClick = { openQuick(SystemPaste.read()) })
+                Item("Надиктовать в окно  Ctrl+Alt+D", onClick = { c.dictation.toggle() })
+                Item("Заметки встречи…", onClick = { notesOpen = true })
                 Item("Новая заметка", onClick = { visible = true; windowState.isMinimized = false; section = Section.RECORDS })
                 Item("Планы", onClick = { visible = true; windowState.isMinimized = false; section = Section.PLANS })
                 Separator()
@@ -210,10 +245,32 @@ fun main(args: Array<String>) {
                 WhatsNewAutoShow(c)
             }
         }
+        // Быстрое окно: спросить и сразу вставить ответ в открытое письмо или документ.
+        QuickAsk(
+            c = c,
+            dark = settings.darkTheme ?: systemDarkNow,
+            accent = Accent.of(settings.accent),
+            open = quickOpen,
+            seed = quickSeed,
+            targetWindow = quickTarget,
+            onClose = { quickOpen = false },
+            onOpenApp = { quickOpen = false; visible = true; windowState.isMinimized = false },
+        )
         // Плавающий значок на рабочем столе: поговорить, не открывая программу.
         DesktopWidget(c, dark = settings.darkTheme ?: systemDarkNow, accent = Accent.of(settings.accent)) {
             visible = true; windowState.isMinimized = false; section = Section.HOME
         }
+        // Диктовка в чужое окно: полоска поверх всех окон, фокус остаётся в письме или документе.
+        DictationBar(c, dark = settings.darkTheme ?: systemDarkNow, accent = Accent.of(settings.accent))
+        // Заметки встречи: запись, расшифровка и сохранение в заметки.
+        MeetingNotesWindow(
+            c = c,
+            dark = settings.darkTheme ?: systemDarkNow,
+            accent = Accent.of(settings.accent),
+            open = notesOpen || c.meeting.active,
+            onClose = { notesOpen = false },
+            onOpenNotes = { notesOpen = false; visible = true; windowState.isMinimized = false; section = Section.RECORDS },
+        )
         ReminderPopups(c, dark = settings.darkTheme ?: systemDarkNow, accent = Accent.of(settings.accent)) {
             visible = true; windowState.isMinimized = false; section = Section.PLANS
         }

@@ -320,7 +320,13 @@ fun IconTile(icon: ImageVector, tint: Color = MaterialTheme.colorScheme.primary,
     ) { Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(size * 0.56f)) }
 }
 
-/** Строка списка: иконка, заголовок, подзаголовок, элемент справа. */
+/**
+ * Строка списка: иконка, заголовок, подзаголовок, элемент справа.
+ *
+ * Подзаголовок по умолчанию показывается целиком: в настройках он объясняет, что делает пункт,
+ * и обрезанное многоточием пояснение прочитать было негде. Списки-превью (заметки, история)
+ * ограничивают его сами через [maxSubtitleLines].
+ */
 @Composable
 fun RowItem(
     title: String,
@@ -328,7 +334,7 @@ fun RowItem(
     icon: ImageVector? = null,
     iconTint: Color = MaterialTheme.colorScheme.primary,
     titleColor: Color = MaterialTheme.colorScheme.onSurface,
-    maxSubtitleLines: Int = 2,
+    maxSubtitleLines: Int = Int.MAX_VALUE,
     chevron: Boolean = false,
     onClick: (() -> Unit)? = null,
     leading: (@Composable () -> Unit)? = null,
@@ -374,9 +380,31 @@ fun SwitchItem(title: String, subtitle: String? = null, checked: Boolean, enable
 
 @Composable
 fun ValueItem(title: String, value: String, icon: ImageVector? = null, onClick: (() -> Unit)? = null) {
+    // Длинное значение (адрес почты, список мест, текст ошибки) в одну строку справа не влезает
+    // и обрезалось многоточием. Такое показываем второй строкой целиком — прочитать важнее компактности.
+    if (value.length > 22 || '\n' in value) {
+        RowItem(title = title, subtitle = value, icon = icon, chevron = onClick != null, onClick = onClick)
+        return
+    }
     RowItem(title = title, icon = icon, onClick = onClick, chevron = onClick != null, trailing = {
         Text(value, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
     })
+}
+
+/**
+ * Ряд действий в нижней панели листа: кнопки одинаковой высоты и — если их несколько — одинаковой ширины.
+ *
+ * Раньше каждая кнопка занимала свою ширину по тексту, поэтому «Удалить» и «Сохранить» рядом
+ * выглядели как кнопки из разных приложений. Здесь вес задаётся снаружи ([androidx.compose.foundation.layout.RowScope.weight]).
+ */
+@Composable
+fun ActionRow(modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
+    Row(
+        modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(NovaSpace.m),
+        verticalAlignment = Alignment.CenterVertically,
+        content = content,
+    )
 }
 
 /** Лёгкое «вдавливание» при нажатии — отклик для карточек и кнопок. */

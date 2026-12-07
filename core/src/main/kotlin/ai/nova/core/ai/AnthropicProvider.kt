@@ -13,6 +13,7 @@ import io.ktor.http.contentType
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
+import kotlin.io.encoding.Base64
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -32,6 +33,10 @@ class AnthropicProvider(
     override val model: String get() = config.model
     override val supportsTools: Boolean get() = true
 
+    /** Claude видит картинки во всех актуальных моделях. */
+    override val supportsVision: Boolean get() = true
+
+    @OptIn(kotlin.io.encoding.ExperimentalEncodingApi::class)
     override suspend fun complete(request: AIRequest): AIResponse = aiCall {
         val officialApi = config.endpoint.contains("api.anthropic.com")
         val useFallbacks = officialApi && supportsServerFallback(config.model)
@@ -41,10 +46,28 @@ class AnthropicProvider(
             put("system", request.system)
             put("messages", buildJsonArray {
                 // Messages API требует, чтобы диалог начинался с реплики пользователя.
-                request.messages.dropWhile { it.role != ChatMessage.Role.USER }.forEach { m ->
+                val user = request.messages.dropWhile { it.role != ChatMessage.Role.USER }
+                val image = request.imageJpeg
+                user.forEachIndexed { i, m ->
+                    val withImage = image != null && m.role == ChatMessage.Role.USER && i == user.lastIndex
                     add(buildJsonObject {
                         put("role", if (m.role == ChatMessage.Role.USER) "user" else "assistant")
-                        put("content", m.content)
+                        if (withImage) {
+                            // Claude ждёт картинку отдельным блоком content — base64 без data-префикса.
+                            put("content", buildJsonArray {
+                                add(buildJsonObject {
+                                    put("type", "image")
+                                    put("source", buildJsonObject {
+                                        put("type", "base64")
+                                        put("media_type", "image/jpeg")
+                                        put("data", Base64.encode(image!!))
+                                    })
+                                })
+                                add(buildJsonObject { put("type", "text"); put("text", m.content) })
+                            })
+                        } else {
+                            put("content", m.content)
+                        }
                     })
                 }
             })

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- «Здоровье»: ячейка 4×2 — шаги с целью, сон и пульс за сегодня. -->
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:description="@string/widget_health_description"
+    android:initialLayout="@layout/widget_health"
+    android:minWidth="250dp"
+    android:minHeight="110dp"
+    android:maxResizeWidth="420dp"
+    android:maxResizeHeight="200dp"
+    android:resizeMode="horizontal|vertical"
+    android:targetCellWidth="4"
+    android:targetCellHeight="2"
+    android:updatePeriodMillis="1800000"
+    android:widgetCategory="home_screen" />

@@ -21,10 +21,15 @@ class ChainAIProvider(val providers: List<AIProvider>) : AIProvider {
     override val type: AIProviderType get() = (lastUsed ?: providers.first()).type
     override val model: String get() = (lastUsed ?: providers.first()).model
     override val supportsTools: Boolean get() = providers.any { it.supportsTools }
+    override val supportsVision: Boolean get() = providers.any { it.supportsVision }
 
     override suspend fun complete(request: AIRequest): AIResponse {
+        // Картинку отправляем только тем, кто её понимает: иначе локальная модель получит мусор
+        // и ответит выдумкой вместо честной ошибки.
+        val targets = if (request.imageJpeg != null) providers.filter { it.supportsVision } else providers
+        if (targets.isEmpty()) throw AIException.NoVision()
         var firstError: AIException? = null
-        for (provider in providers) {
+        for (provider in targets) {
             var attempt = 0
             while (true) {
                 try {

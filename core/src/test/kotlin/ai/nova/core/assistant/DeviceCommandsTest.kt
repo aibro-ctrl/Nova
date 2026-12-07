@@ -156,6 +156,12 @@ class DeviceCommandsTest {
         assertEquals(DeviceCommand.Global(GlobalAction.NOTIFICATIONS), device("открой уведомления"))
         assertEquals(DeviceCommand.Camera(selfie = true), device("сделай селфи"))
         assertEquals(DeviceCommand.Camera(video = true), device("сними видео"))
+        // «Прочитай текст» — съёмка с распознаванием, а не обычное фото.
+        assertEquals(DeviceCommand.Camera(ocr = true), device("прочитай текст"))
+        assertEquals(DeviceCommand.Camera(ocr = true), device("что здесь написано"))
+        assertEquals(DeviceCommand.Camera(ocr = true), device("распознай текст с фото"))
+        // Обычное фото и перевод текста распознаванием не считаются.
+        assertEquals(DeviceCommand.Camera(), device("сделай фото"))
         assertEquals(DeviceCommand.OpenUrl("https://habr.com"), device("открой сайт habr.com"))
         assertEquals(DeviceCommand.Play("рецепт пиццы", youtube = true), device("найди на ютубе рецепт пиццы"))
         // Просьба про видео без платформы — ищем видео, а не заметку.

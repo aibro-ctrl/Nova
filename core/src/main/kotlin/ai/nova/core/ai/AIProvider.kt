@@ -14,6 +14,9 @@ interface AIProvider {
 
     /** Провайдер умеет tool-calling: можно описать инструменты вместо «верни JSON». */
     val supportsTools: Boolean get() = false
+
+    /** Провайдер (и выбранная модель) умеет смотреть картинки: распознать текст с фото. */
+    val supportsVision: Boolean get() = false
 }
 
 /** Модель провайдера: [id] передаётся в API, [name] — для показа человеку. */
@@ -44,7 +47,16 @@ data class AIRequest(
     val maxTokens: Int = 4096,
     /** Инструменты, доступные модели (пусто — работаем как раньше, через JSON-план). */
     val tools: List<ToolDef> = emptyList(),
-)
+    /**
+     * JPEG-снимок к последнему сообщению пользователя: «что написано на фото», перевод вывески.
+     * Отправляется только провайдерам, которые видят изображения ([AIProvider.supportsVision]).
+     */
+    val imageJpeg: ByteArray? = null,
+) {
+    // Байтовый массив в data-классе сравнивается по ссылке; для логов и тестов важнее размер.
+    override fun equals(other: Any?): Boolean = this === other
+    override fun hashCode(): Int = System.identityHashCode(this)
+}
 
 data class AIResponse(val text: String, val model: String?, val stopReason: String?)
 
@@ -57,6 +69,10 @@ sealed class AIException(message: String, cause: Throwable? = null) : Exception(
     class Server(val code: Int, detail: String) : AIException("AI-сервис вернул ошибку $code: $detail")
     class InvalidResponse(detail: String) : AIException("AI вернул ответ в неожиданном формате: $detail")
     class Refused : AIException("Модель отказалась отвечать на этот запрос.")
+    class NoVision : AIException(
+        "Для распознавания текста с фото нужна модель, которая видит изображения: OpenAI, Google Gemini, " +
+            "OpenRouter или Claude. Локальная модель картинки не читает.",
+    )
     class InsecureEndpoint : AIException("Незашифрованный адрес (http://) разрешён только для серверов в локальной сети. Используйте https://.")
 }
 

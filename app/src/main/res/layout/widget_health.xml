@@ -1,0 +1,108 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Виджет «Здоровье»: шаги с целью, сон и пульс за сегодня — без открытия приложения. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_background_card"
+    android:orientation="vertical"
+    android:padding="16dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal">
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:fontFamily="@font/manrope_semibold"
+            android:includeFontPadding="false"
+            android:text="@string/widget_health_title"
+            android:textColor="#FF22282A"
+            android:textSize="15sp" />
+
+        <TextView
+            android:id="@+id/widget_health_percent"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:fontFamily="@font/manrope_medium"
+            android:includeFontPadding="false"
+            android:text=""
+            android:textColor="#FF2E7D6B"
+            android:textSize="15sp" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="10dp"
+        android:orientation="horizontal"
+        android:gravity="bottom">
+
+        <TextView
+            android:id="@+id/widget_health_steps"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:fontFamily="@font/manrope_semibold"
+            android:includeFontPadding="false"
+            android:text="—"
+            android:textColor="#FF22282A"
+            android:textSize="30sp" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="6dp"
+            android:layout_marginBottom="3dp"
+            android:fontFamily="@font/manrope_medium"
+            android:includeFontPadding="false"
+            android:text="@string/widget_health_steps_unit"
+            android:textColor="#FF6B7472"
+            android:textSize="12sp" />
+    </LinearLayout>
+
+    <ProgressBar
+        android:id="@+id/widget_health_progress"
+        style="?android:attr/progressBarStyleHorizontal"
+        android:layout_width="match_parent"
+        android:layout_height="6dp"
+        android:layout_marginTop="8dp"
+        android:max="6000"
+        android:progress="0"
+        android:progressTint="#FF2E7D6B"
+        android:progressBackgroundTint="#1F2E7D6B" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_marginTop="10dp"
+        android:layout_weight="1"
+        android:orientation="horizontal"
+        android:gravity="center_vertical">
+
+        <TextView
+            android:id="@+id/widget_health_sleep"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:fontFamily="@font/manrope_medium"
+            android:includeFontPadding="false"
+            android:text="@string/widget_health_sleep_empty"
+            android:textColor="#FF6B7472"
+            android:textSize="12sp" />
+
+        <TextView
+            android:id="@+id/widget_health_pulse"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:fontFamily="@font/manrope_medium"
+            android:includeFontPadding="false"
+            android:gravity="end"
+            android:text="@string/widget_health_pulse_empty"
+            android:textColor="#FF6B7472"
+            android:textSize="12sp" />
+    </LinearLayout>
+</LinearLayout>

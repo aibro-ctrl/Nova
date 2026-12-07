@@ -152,6 +152,34 @@ class DesktopContainer(val dataDir: File = defaultDataDir()) {
 
     val aiReady: Boolean get() = llm.ready || (settings.value.aiEnabled && aiConfig().isComplete)
 
+    /**
+     * Короткое резюме длинного текста (расшифровка встречи). Отдельный запрос, а не диалог:
+     * транскрипт не должен попадать в историю чата и мешать разговору.
+     */
+    suspend fun summarize(text: String): String? = try {
+        val provider = aiProvider() ?: return null
+        val r = provider.complete(
+            AIRequest(
+                system = "Ты помощник, который делает короткие деловые резюме на русском языке.",
+                messages = listOf(
+                    ChatMessage(
+                        ChatMessage.Role.USER,
+                        "Сделай резюме встречи: 3–7 пунктов о главном, затем блок «Договорились:» с задачами и сроками, " +
+                            "если они звучали. Только текст, без вступлений.\n\n$text",
+                    ),
+                ),
+                jsonMode = false,
+                maxTokens = 900,
+            ),
+        )
+        r.text.trim().ifBlank { null }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Logger.w("Desktop", "Резюме встречи не получилось", e)
+        null
+    }
+
     /** «Проверить подключение»: короткий запрос к модели. null — всё хорошо, иначе понятная причина. */
     suspend fun testAi(cfg: AIConfig): String? = try {
         val p = AIProviderFactory.create(http, cfg)
@@ -299,6 +327,12 @@ class DesktopContainer(val dataDir: File = defaultDataDir()) {
     }
 
     val voice = VoiceController(this)
+
+    /** Диктовка в чужое окно: сказал — текст появился в письме или документе. */
+    val dictation = Dictation(this)
+
+    /** Заметки встречи: слушает разговор и сохраняет расшифровку с резюме. */
+    val meeting = MeetingNotes(this)
 
     /** Сработавшие напоминания на экране (окно поверх всех программ). */
     val alerts = ReminderAlerts(this)

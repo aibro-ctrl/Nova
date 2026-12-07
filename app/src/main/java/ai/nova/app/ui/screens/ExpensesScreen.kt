@@ -40,6 +40,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ai.nova.app.AppContainer
 import ai.nova.app.settings.BankPushMode
 import ai.nova.app.notify.NovaNotificationListener
+import ai.nova.app.ui.components.ActionRow
 import ai.nova.app.ui.components.ConfirmDialog
 import ai.nova.app.ui.components.EditorSheet
 import ai.nova.app.ui.components.EmptyState
@@ -234,15 +235,19 @@ private fun ExpenseEditor(
             Pills(listOf("Сегодня", "Вчера", "Позавчера"), dayOffset, { dayOffset = it })
         }
         Spacer(Modifier.height(4.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-            if (initial != null) SecondaryButton("Удалить", { askDelete = true }, danger = true)
-            Spacer(Modifier.weight(1f))
-            // Кнопка сразу называет сумму: видно, что именно запишется.
+        val save = {
+            val cat = category.ifBlank { ExpenseCategories.categorize(description) }
+            onSave(value ?: 0.0, cat, description.trim(), initial?.occurredOn ?: today.minusDays(dayOffset.toLong()))
+        }
+        if (initial == null) {
+            // Кнопка сразу называет сумму: видно, что именно запишется. Сумма бывает длинной — только во всю ширину.
             val label = value?.takeIf { it > 0 }?.let { "Записать ${Money.format(Money.toMinor(it), "RUB")}" } ?: "Записать"
-            PrimaryButton(label, {
-                val cat = category.ifBlank { ExpenseCategories.categorize(description) }
-                onSave(value ?: 0.0, cat, description.trim(), initial?.occurredOn ?: today.minusDays(dayOffset.toLong()))
-            }, enabled = value != null && value > 0)
+            PrimaryButton(label, { save() }, modifier = Modifier.fillMaxWidth(), enabled = value != null && value > 0)
+        } else {
+            ActionRow {
+                SecondaryButton("Удалить", { askDelete = true }, modifier = Modifier.weight(1f), danger = true)
+                PrimaryButton("Сохранить", { save() }, modifier = Modifier.weight(1f), enabled = value != null && value > 0)
+            }
         }
     }
     if (askDelete && initial != null) ConfirmDialog("Удалить расход?", "${Money.format(initial.amountMinor, initial.currency)} — ${initial.category}", "Удалить",

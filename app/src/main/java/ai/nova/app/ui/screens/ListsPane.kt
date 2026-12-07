@@ -136,13 +136,10 @@ fun ShoppingAdder(c: AppContainer, onDismiss: () -> Unit) {
     EditorSheet("В список", onDismiss = onDismiss) {
         NovaField(text, { text = it }, "Что добавить", placeholder = "Молоко, хлеб, яйца")
         NovaField(list, { list = it }, "Список", supporting = "Например: «Покупки», «В дорогу», «На дачу»")
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
-            Spacer(Modifier.weight(1f))
-            PrimaryButton("Добавить", {
-                val items = text.split(',', ';', '\n').map { it.trim() }.filter { it.isNotEmpty() }
-                if (items.isNotEmpty()) scope.launch { c.store.shopping.add(list.trim().ifEmpty { ShoppingItem.DEFAULT_LIST }, items) }
-                onDismiss()
-            }, enabled = text.isNotBlank())
-        }
+        PrimaryButton("Добавить", {
+            val items = text.split(',', ';', '\n').map { it.trim() }.filter { it.isNotEmpty() }
+            if (items.isNotEmpty()) scope.launch { c.store.shopping.add(list.trim().ifEmpty { ShoppingItem.DEFAULT_LIST }, items) }
+            onDismiss()
+        }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp), enabled = text.isNotBlank())
     }
 }

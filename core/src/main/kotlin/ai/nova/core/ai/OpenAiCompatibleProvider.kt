@@ -14,6 +14,8 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
+import kotlin.io.encoding.Base64
+import kotlin.io.encoding.ExperimentalEncodingApi
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.floatOrNull
 import kotlinx.serialization.json.jsonArray
@@ -35,6 +37,10 @@ class OpenAiCompatibleProvider(
     override val model: String get() = config.model
     override val embeddingModel: String = config.type.defaultEmbeddingModel.orEmpty()
     override val supportsTools: Boolean get() = true
+
+    /** Картинки понимают облачные модели; локальный сервер (CUSTOM) — как правило, нет. */
+    override val supportsVision: Boolean
+        get() = config.type in setOf(AIProviderType.OPENAI, AIProviderType.OPENROUTER, AIProviderType.GEMINI)
 
     override suspend fun complete(request: AIRequest): AIResponse = aiCall {
         try {
@@ -65,15 +71,29 @@ class OpenAiCompatibleProvider(
         return config.type in setOf(AIProviderType.OPENAI, AIProviderType.OPENROUTER) && reasoning
     }
 
+    @OptIn(ExperimentalEncodingApi::class)
     private suspend fun send(request: AIRequest, useJsonFormat: Boolean, extras: Boolean): AIResponse {
         val body = buildJsonObject {
             put("model", config.model)
             put("messages", buildJsonArray {
                 add(buildJsonObject { put("role", "system"); put("content", request.system) })
-                request.messages.forEach { m ->
+                val image = request.imageJpeg
+                request.messages.forEachIndexed { i, m ->
+                    val withImage = image != null && m.role == ChatMessage.Role.USER && i == request.messages.lastIndex
                     add(buildJsonObject {
                         put("role", if (m.role == ChatMessage.Role.USER) "user" else "assistant")
-                        put("content", m.content)
+                        if (withImage) {
+                            // Картинка идёт отдельной частью сообщения: так её принимают OpenAI, Gemini и OpenRouter.
+                            put("content", buildJsonArray {
+                                add(buildJsonObject { put("type", "text"); put("text", m.content) })
+                                add(buildJsonObject {
+                                    put("type", "image_url")
+                                    put("image_url", buildJsonObject { put("url", "data:image/jpeg;base64,${Base64.encode(image!!)}") })
+                                })
+                            })
+                        } else {
+                            put("content", m.content)
+                        }
                     })
                 }
             })

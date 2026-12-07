@@ -41,6 +41,12 @@
     <string name="widget_orb_description">Только фирменный круг с волной — одна ячейка</string>
     <string name="widget_card_label">Нова · Карточка</string>
     <string name="widget_card_description">Крупная карточка с орбом, подсказкой и кнопкой</string>
+    <string name="widget_health_label">Нова · Здоровье</string>
+    <string name="widget_health_description">Шаги с целью, сон и пульс за сегодня</string>
+    <string name="widget_health_title">Сегодня</string>
+    <string name="widget_health_steps_unit">из 6000 шагов</string>
+    <string name="widget_health_sleep_empty">Сон —</string>
+    <string name="widget_health_pulse_empty">Пульс —</string>
     <string name="widget_tasks_label">Задачи на сегодня</string>
     <string name="widget_tasks_description">Задачи на сегодня и просроченные</string>
     <string name="widget_shopping_label">Покупки</string>

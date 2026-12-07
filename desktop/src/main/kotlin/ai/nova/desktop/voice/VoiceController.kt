@@ -177,6 +177,9 @@ class VoiceController(private val c: DesktopContainer) {
 
     private fun begin(prefill: String?) {
         if (job?.isActive == true) return
+        // Микрофон один: диктовка в чужое окно и запись встречи уступают разговору.
+        if (c.dictation.active) c.dictation.stop()
+        if (c.meeting.active) c.meeting.stopAndSave()
         syncDevices()
         interrupted = false
         errorJob?.cancel()

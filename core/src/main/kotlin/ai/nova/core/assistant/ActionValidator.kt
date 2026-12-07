@@ -25,6 +25,7 @@ internal object ActionValidator {
         is AIException.Refused -> "модель отказалась отвечать"
         is AIException.Server -> "ошибка сервиса ${e.code}"
         is AIException.InvalidResponse -> "непонятный ответ модели"
+        is AIException.NoVision -> "модель не читает картинки"
     }
 
     /**

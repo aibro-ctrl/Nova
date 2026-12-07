@@ -228,7 +228,7 @@ fun SetupCard(c: AppContainer, name: String, onVisible: (Boolean) -> Unit = {}) 
                     enabled = !busy,
                 )
                 required.forEach { step ->
-                    RowItem(title = step.title, subtitle = step.hint, icon = step.icon, chevron = true, maxSubtitleLines = 3, onClick = step.action)
+                    RowItem(title = step.title, subtitle = step.hint, icon = step.icon, chevron = true, onClick = step.action)
                 }
                 if (optional.isNotEmpty()) {
                     RowItem(
@@ -237,7 +237,7 @@ fun SetupCard(c: AppContainer, name: String, onVisible: (Boolean) -> Unit = {}) 
                         onClick = { showOptional = !showOptional },
                     )
                     if (showOptional) optional.forEach { step ->
-                        RowItem(title = step.title, subtitle = step.hint, icon = step.icon, chevron = true, maxSubtitleLines = 3, onClick = step.action)
+                        RowItem(title = step.title, subtitle = step.hint, icon = step.icon, chevron = true, onClick = step.action)
                     }
                 }
             }

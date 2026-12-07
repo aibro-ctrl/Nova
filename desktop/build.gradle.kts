@@ -246,3 +246,18 @@ compose.desktop {
         }
     }
 }
+
+/**
+ * Портативный ZIP для тестов: папка приложения целиком, без установщика.
+ *
+ * Нужен, чтобы дать «просто запустить» тому, кто не хочет ставить MSI: распаковал и запустил.
+ * jpackage собирает образ только под текущую систему, поэтому имя файла содержит платформу сборки.
+ */
+tasks.register<Zip>("portableZip") {
+    group = "compose desktop"
+    description = "ZIP с приложением под текущую систему (для тестов без установщика)"
+    dependsOn("createDistributable")
+    from(layout.buildDirectory.dir("compose/binaries/main/app"))
+    archiveFileName.set("Nova-$desktopVersion-portable-$hostPlatform.zip")
+    destinationDirectory.set(rootProject.layout.projectDirectory.dir("dist"))
+}

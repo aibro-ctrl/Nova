@@ -37,6 +37,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ai.nova.app.AppContainer
+import ai.nova.app.ui.components.ActionRow
 import ai.nova.app.ui.components.ConfirmDialog
 import ai.nova.app.ui.components.EditorSheet
 import ai.nova.app.ui.components.EmptyState
@@ -133,6 +134,7 @@ fun RecordsScreen(c: AppContainer, segment: Int, onSegment: (Int) -> Unit, openH
                         RowItem(
                             title = h.doc.title,
                             subtitle = listOf(h.doc.type.titleRu, h.doc.body.take(120)).filter { it.isNotBlank() }.joinToString(" · "),
+                            maxSubtitleLines = 2,
                             chevron = open != null,
                             onClick = open,
                         )
@@ -254,12 +256,12 @@ private fun NoteEditor(initial: Note?, kind: NoteKind, onDismiss: () -> Unit, on
         val app = LocalContext.current.applicationContext as ai.nova.app.NovaApp
         if (audio != null && java.io.File(app.container.voiceMemo.dir, audio).exists()) {
             var playing by remember { mutableStateOf(false) }
-            SecondaryButton(if (playing) "Остановить" else "Прослушать запись", { playing = app.container.voiceMemo.toggle(java.io.File(app.container.voiceMemo.dir, audio)) })
+            SecondaryButton(if (playing) "Остановить" else "Прослушать запись", { playing = app.container.voiceMemo.toggle(java.io.File(app.container.voiceMemo.dir, audio)) }, modifier = Modifier.fillMaxWidth())
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-            if (initial != null) SecondaryButton("Удалить", { askDelete = true }, danger = true)
-            Spacer(Modifier.weight(1f))
-            PrimaryButton("Сохранить", { onSave(title.ifBlank { content.lineSequence().firstOrNull().orEmpty().take(60) }, content) }, enabled = title.isNotBlank() || content.isNotBlank())
+        // Кнопки одной ширины: рядом «Удалить» и «Сохранить» больше не выглядят разного размера.
+        ActionRow {
+            if (initial != null) SecondaryButton("Удалить", { askDelete = true }, modifier = Modifier.weight(1f), danger = true)
+            PrimaryButton("Сохранить", { onSave(title.ifBlank { content.lineSequence().firstOrNull().orEmpty().take(60) }, content) }, modifier = Modifier.weight(1f), enabled = title.isNotBlank() || content.isNotBlank())
         }
     }
     if (askDelete && initial != null) {
@@ -281,10 +283,9 @@ private fun MemoryEditor(initial: MemoryItem?, onDismiss: () -> Unit, onSave: (S
         NovaField(text, { text = it }, "Что запомнить", singleLine = false, minLines = 2)
         Pills(choices.map { it.second }, choices.indexOfFirst { it.first == category }.coerceAtLeast(0), { category = choices[it].first })
         Spacer(Modifier.height(4.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-            if (initial != null) SecondaryButton("Забыть", { askDelete = true }, danger = true)
-            Spacer(Modifier.weight(1f))
-            PrimaryButton("Сохранить", { onSave(text.trim(), category) }, enabled = text.isNotBlank())
+        ActionRow {
+            if (initial != null) SecondaryButton("Забыть", { askDelete = true }, modifier = Modifier.weight(1f), danger = true)
+            PrimaryButton("Сохранить", { onSave(text.trim(), category) }, modifier = Modifier.weight(1f), enabled = text.isNotBlank())
         }
     }
     if (askDelete) ConfirmDialog("Забыть?", "Ассистент забудет: «${initial?.content?.take(60)}».", "Забыть", onConfirm = onDelete, onDismiss = { askDelete = false })
@@ -295,7 +296,8 @@ fun HistoryScreen(c: AppContainer, onBack: () -> Unit) {
     val all by remember { c.store.conversations.observeRecent(300) }.collectAsStateWithLifecycle(emptyList())
     val uri = androidx.compose.ui.platform.LocalUriHandler.current
     val name = c.settings.settings.collectAsStateWithLifecycle().value.assistantName
-    val fmt = remember { DateTimeFormatter.ofPattern("d MMMM, HH:mm", Locale("ru")).withZone(ZoneId.systemDefault()) }
+    val zone = remember { ZoneId.systemDefault() }
+    val today = remember { java.time.LocalDate.now() }
     var query by rememberSaveable { mutableStateOf("") }
     // Поиск по своим разговорам: «маршрут», «аптека», «ремонт» — в любом месте сообщения.
     val messages = remember(all, query) {
@@ -321,7 +323,7 @@ fun HistoryScreen(c: AppContainer, onBack: () -> Unit) {
                         val link = if (m.role == MessageRole.USER) null else messageLink(m.content)
                         RowItem(
                             title = messageText(m.content),
-                            subtitle = (if (m.role == MessageRole.USER) "Вы" else name) + " · " + fmt.format(m.createdAt),
+                            subtitle = (if (m.role == MessageRole.USER) "Вы" else name) + " · " + ai.nova.core.assistant.RuFormat.stamp(m.createdAt, zone, today),
                             maxSubtitleLines = 1,
                             trailing = link?.let { url ->
                                 {

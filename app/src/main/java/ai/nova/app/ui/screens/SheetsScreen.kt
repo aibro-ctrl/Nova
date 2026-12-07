@@ -92,7 +92,7 @@ fun SheetsPage(c: AppContainer, onBack: () -> Unit) {
     val configured = SheetsSync.spreadsheetId(id) != null && url.isNotBlank() && savedToken.isNotBlank()
     val lastSync = remember(s.sheetsLastSyncAt) {
         s.sheetsLastSyncAt.takeIf { it > 0 }
-            ?.let { DateTimeFormatter.ofPattern("d MMMM, HH:mm").withZone(ZoneId.systemDefault()).format(Instant.ofEpochMilli(it)) }
+            ?.let { ai.nova.core.assistant.RuFormat.stamp(Instant.ofEpochMilli(it), ZoneId.systemDefault(), java.time.LocalDate.now()) }
     }
 
     fun done(text: String, error: Boolean) { message = text; failed = error; busy = false }
@@ -171,9 +171,7 @@ fun SheetsPage(c: AppContainer, onBack: () -> Unit) {
                         visualTransformation = PasswordVisualTransformation(),
                         supporting = "Придумайте сами и вставьте тот же код в скрипт — без него таблица не примет записи",
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        PrimaryButton("Сохранить и синхронизировать", { save(thenSync = true) }, enabled = !busy)
-                    }
+                    PrimaryButton("Сохранить и синхронизировать", { save(thenSync = true) }, modifier = Modifier.fillMaxWidth(), enabled = !busy)
                 }
             }
         }
@@ -186,23 +184,22 @@ fun SheetsPage(c: AppContainer, onBack: () -> Unit) {
                         if (lastSync != null) "Последняя синхронизация: $lastSync" else "Ещё не синхронизировались",
                         style = MaterialTheme.typography.bodyMedium,
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        PrimaryButton("Синхронизировать", {
-                            scope.launch {
-                                busy = true
-                                val report = c.sheetsSync.sync()
-                                if (report.pulled > 0) c.rescheduleReminders()
-                                done(reportText(report), !report.ok)
-                            }
-                        }, enabled = !busy && configured)
-                        SecondaryButton("Проверить связь", {
-                            scope.launch {
-                                busy = true
-                                val report = c.sheetsSync.test()
-                                done(if (report.ok) "Связь есть: скрипт отвечает." else reportText(report), !report.ok)
-                            }
-                        }, enabled = !busy && configured)
-                    }
+                    // Две кнопки — одна под другой и во всю ширину: рядом они были разного размера.
+                    PrimaryButton("Синхронизировать", {
+                        scope.launch {
+                            busy = true
+                            val report = c.sheetsSync.sync()
+                            if (report.pulled > 0) c.rescheduleReminders()
+                            done(reportText(report), !report.ok)
+                        }
+                    }, modifier = Modifier.fillMaxWidth(), enabled = !busy && configured)
+                    SecondaryButton("Проверить связь", {
+                        scope.launch {
+                            busy = true
+                            val report = c.sheetsSync.test()
+                            done(if (report.ok) "Связь есть: скрипт отвечает." else reportText(report), !report.ok)
+                        }
+                    }, modifier = Modifier.fillMaxWidth(), enabled = !busy && configured)
                     GroupDivider()
                     SwitchItem(
                         "Синхронизировать сама",
