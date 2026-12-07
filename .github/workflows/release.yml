@@ -322,6 +322,19 @@ jobs:
       - name: Debian dependencies for older systems
         run: ./scripts/fix-deb-deps.sh "$(ls desktop/build/compose/binaries/main/deb/*.deb | head -1)"
 
+      # Проверяем, что пакет действительно ставится: apt раскрывает Depends и запускает postinst,
+      # который регистрирует пункт меню через xdg-desktop-menu.
+      - name: Install check (deb)
+        run: |
+          set -euo pipefail
+          DEB="$(ls desktop/build/compose/binaries/main/deb/*.deb | head -1)"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends "./$DEB"
+          test -x /opt/nova/bin/Nova
+          dpkg -s nova | sed -n '1,10p'
+          dpkg -L nova | grep -E 'bin/Nova$|\.desktop$'
+          sudo dpkg -r nova
+
       - name: Package assets
         run: |
           set -euo pipefail
