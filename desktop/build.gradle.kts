@@ -80,13 +80,34 @@ kotlin {
     compilerOptions { jvmTarget.set(JvmTarget.JVM_17) }
 }
 
+/**
+ * Система, для которой собирается установщик: набор нативных библиотек нужен ровно один — под неё.
+ * jpackage не умеет собирать пакет для чужой системы, поэтому же признаку выбирается формат установщика.
+ */
+val hostOs: String = System.getProperty("os.name").orEmpty()
+val hostArch: String = System.getProperty("os.arch").orEmpty()
+val hostPlatform: String = when {
+    hostOs.startsWith("Windows") -> if (hostArch.contains("aarch64")) "win-arm64" else "win-x64"
+    hostOs.startsWith("Mac") -> if (hostArch.contains("aarch64")) "osx-aarch64" else "osx-x64"
+    else -> if (hostArch.contains("aarch64")) "linux-aarch64" else "linux-x64"
+}
+
 // Встроенный «Голос Нова»: офлайн-синтез sherpa-onnx (Apache-2.0) — тот же движок и те же голоса, что на телефоне.
-// Java API и библиотеки для Windows x64 берутся из официального релиза sherpa-onnx один раз и лежат в desktop/libs.
+// Java API и нативная библиотека под систему сборки берутся из официального релиза sherpa-onnx один раз
+// и лежат в desktop/libs: без своей нативной библиотеки голос в установщике молчит.
 val sherpaVersion = "1.13.8"
 // Контрольные суммы закреплены: подменённый или повреждённый файл сборка не примет.
-val sherpaChecksums = mapOf(
+val sherpaNativeChecksums = mapOf(
+    "win-x64" to "33fbdbd5410e9ba9bdda94aa164ec8f7825bb49246420d8ce9bdd88219d97039",
+    "win-arm64" to "986660bef51f0ca4f5635b763c172c64bb056eabebcd319f42185d7b23337fb8",
+    "linux-x64" to "30c93b59381113f9c20aedbbf9fc1ad399158f6bc03dddc0f8934a6e28e069ba",
+    "linux-aarch64" to "5123d2e48ae1a7ce82ba89ce153906c651bf418a63db2f7dff82265e6d49c104",
+    "osx-aarch64" to "42e272180c8836127f024f3335d7afcdfb30fe0164b78330d5d449034e34ce34",
+    "osx-x64" to "9190c28951d85efdbd376bae6b6dff12993311ad605945289e8459bf9c886a96",
+)
+val sherpaChecksums = linkedMapOf(
     "sherpa-onnx-jvm-$sherpaVersion.jar" to "77b7b047fade4eadada96b568eb92615049aaf1dc317c7244e46c1ea38b9a63b",
-    "sherpa-onnx-native-lib-win-x64-$sherpaVersion.jar" to "33fbdbd5410e9ba9bdda94aa164ec8f7825bb49246420d8ce9bdd88219d97039",
+    "sherpa-onnx-native-lib-$hostPlatform-$sherpaVersion.jar" to sherpaNativeChecksums.getValue(hostPlatform),
 )
 val sherpaJars = sherpaChecksums.keys.toList()
 val sherpaDir: File = file("libs")
@@ -96,8 +117,15 @@ sherpaJars.forEach { name ->
         sherpaDir.mkdirs()
         val tmp = File(jar.path + ".part")
         logger.lifecycle("Скачиваю $name…")
-        URI("https://github.com/k2-fsa/sherpa-onnx/releases/download/v$sherpaVersion/$name").toURL().openStream().use { input ->
-            tmp.outputStream().use { input.copyTo(it) }
+        val url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/v$sherpaVersion/$name"
+        val viaJava = runCatching {
+            URI(url).toURL().openStream().use { input -> tmp.outputStream().use { input.copyTo(it) } }
+        }.isSuccess
+        // За прокси Java может не доверять сертификату сайта: тогда тот же файл качает системный curl.
+        if (!viaJava) {
+            logger.lifecycle("Java не смогла скачать $name — пробую curl")
+            val code = ProcessBuilder("curl", "-fsSL", "--retry", "3", "-o", tmp.path, url).inheritIO().start().waitFor()
+            if (code != 0) throw GradleException("$name: скачать не удалось (curl вернул $code)")
         }
         val digest = MessageDigest.getInstance("SHA-256").digest(tmp.readBytes()).joinToString("") { "%02x".format(it) }
         if (digest != sherpaChecksums.getValue(name)) {
@@ -158,14 +186,13 @@ compose.desktop {
     application {
         mainClass = "ai.nova.desktop.MainKt"
         nativeDistributions {
-            // Формат установщика зависит от системы: на Windows — MSI, на macOS — DMG.
-            // jpackage не умеет собирать чужой формат, поэтому список выбирается по хосту.
-            val hostOs = System.getProperty("os.name").orEmpty()
+            // Формат установщика зависит от системы: на Windows — MSI и EXE, на macOS — DMG,
+            // на Linux — deb и rpm. jpackage не умеет собирать чужой формат, поэтому список по хосту.
             targetFormats(
                 *when {
                     hostOs.startsWith("Windows") -> arrayOf(TargetFormat.Msi, TargetFormat.Exe)
                     hostOs.startsWith("Mac") -> arrayOf(TargetFormat.Dmg)
-                    else -> arrayOf(TargetFormat.Deb)
+                    else -> arrayOf(TargetFormat.Deb, TargetFormat.Rpm)
                 },
             )
             packageName = "Nova"
@@ -191,6 +218,18 @@ compose.desktop {
                 val icns = project.file("src/main/resources/icons/nova.icns")
                 if (icns.exists()) iconFile.set(icns)
                 bundleID = "ai.nova.desktop"
+            }
+            linux {
+                // Имя пакета в deb и rpm — строчными: так требуют менеджеры пакетов.
+                packageName = "nova"
+                // Сопровождающий и тип лицензии: без них apt и dnf показывают пустые поля.
+                debMaintainer = "aibro <aibrogame@gmail.com>"
+                rpmLicenseType = "Proprietary"
+                appCategory = "Utility"
+                menuGroup = "Utility"
+                // Ярлык в меню приложений — чтобы Нова запускалась как обычная программа, а не из консоли.
+                shortcut = true
+                iconFile.set(project.file("src/main/resources/icons/nova.png"))
             }
             windows {
                 // Значок программы, ярлыка и «Установка и удаление программ» — тот же, что на телефоне.

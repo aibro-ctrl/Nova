@@ -27,6 +27,17 @@ class DesktopInfraTest {
 
     @AfterTest fun cleanup() { dir.deleteRecursively() }
 
+    @Test fun installerAssetMatchesTheSystem() {
+        // Обновление должно предлагать пакет своей системы, а не чужой установщик.
+        assertEquals("-windows-x64.msi", UpdateChecker.installerSuffix("Windows 11", "amd64", rpmBased = false))
+        assertEquals("-windows-arm64.msi", UpdateChecker.installerSuffix("Windows 11", "aarch64", rpmBased = false))
+        assertEquals("-macos-arm64.dmg", UpdateChecker.installerSuffix("Mac OS X", "aarch64", rpmBased = false))
+        assertEquals("-macos-x64.dmg", UpdateChecker.installerSuffix("Mac OS X", "x86_64", rpmBased = false))
+        assertEquals("-linux-x64.deb", UpdateChecker.installerSuffix("Linux", "amd64", rpmBased = false))
+        assertEquals("-linux-x64.rpm", UpdateChecker.installerSuffix("Linux", "amd64", rpmBased = true))
+        assertEquals("-linux-arm64.deb", UpdateChecker.installerSuffix("Linux", "aarch64", rpmBased = false))
+    }
+
     @Test fun settingsSurviveRestart() {
         val file = File(dir, "settings.properties")
         val s = DesktopSettings(file)

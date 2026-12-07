@@ -3,6 +3,7 @@ package ai.nova.desktop
 import ai.nova.core.backup.BackupExtras
 import ai.nova.core.data.NovaJson
 import ai.nova.core.util.Logger
+import java.io.File
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
 import io.ktor.client.request.header
@@ -49,14 +50,17 @@ class UpdateChecker(private val http: HttpClient) {
             val tag = json["tag_name"]?.jsonPrimitive?.contentOrNull?.removePrefix("v") ?: error("нет версии в ответе")
             val assets = json["assets"]?.jsonArray?.map { it.jsonObject }.orEmpty()
             fun asset(suffix: String) = assets.firstOrNull { it["name"]?.jsonPrimitive?.contentOrNull?.endsWith(suffix) == true }
-            val installer = asset("-windows-x64.msi") ?: asset("-windows.msi")
-            val msi = installer?.get("browser_download_url")?.jsonPrimitive?.contentOrNull
+            // Установщик своей системы: на Windows — MSI, на macOS — DMG, на Linux — deb или rpm.
+            val suffix = installerSuffix()
+            val installer = asset(suffix)
+            val file = installer?.get("browser_download_url")?.jsonPrimitive?.contentOrNull
             // GitHub сам считает SHA-256 каждого ассета — он и есть «отпечаток релиза».
             val digest = installer?.get("digest")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
-                ?: sumsDigest(asset("SHA256SUMS.txt")?.get("browser_download_url")?.jsonPrimitive?.contentOrNull, "-windows-x64.msi")
+                ?: sumsDigest(asset("SHA256SUMS.txt")?.get("browser_download_url")?.jsonPrimitive?.contentOrNull, suffix)
             val page = json["html_url"]?.jsonPrimitive?.contentOrNull ?: "https://github.com/aibro-ctrl/Nova/releases/latest"
             if (current != "dev" && newer(tag, current)) {
-                State.Available(tag, msi ?: page, json["body"]?.jsonPrimitive?.contentOrNull.orEmpty().take(600), digest)
+                // Нет пакета под эту систему — отправляем на страницу релиза, а не на чужой установщик.
+                State.Available(tag, file ?: page, json["body"]?.jsonPrimitive?.contentOrNull.orEmpty().take(600), digest)
             } else {
                 State.UpToDate
             }
@@ -109,6 +113,34 @@ class UpdateChecker(private val http: HttpClient) {
     }
 
     companion object {
+        /**
+         * Какой пакет ставить этой системе. Имена ассетов в релизе: `-windows-x64.msi`,
+         * `-macos-arm64.dmg`, `-linux-x64.deb`, `-linux-x64.rpm`.
+         * На Linux deb и rpm различаются менеджером пакетов: apt понимает deb, dnf — rpm.
+         */
+        fun installerSuffix(
+            os: String = System.getProperty("os.name").orEmpty(),
+            arch: String = System.getProperty("os.arch").orEmpty(),
+            rpmBased: Boolean = rpmBasedLinux(),
+        ): String {
+            val a = when {
+                arch.contains("aarch64") || arch.contains("arm64") -> "arm64"
+                else -> "x64"
+            }
+            return when {
+                os.startsWith("Windows", ignoreCase = true) -> "-windows-$a.msi"
+                os.startsWith("Mac", ignoreCase = true) -> "-macos-$a.dmg"
+                rpmBased -> "-linux-$a.rpm"
+                else -> "-linux-$a.deb"
+            }
+        }
+
+        /** Fedora, RHEL, CentOS, openSUSE и родственные: там ставится rpm, а не deb. */
+        private fun rpmBasedLinux(): Boolean = runCatching {
+            val release = File("/etc/os-release").takeIf { it.isFile }?.readText().orEmpty()
+            Regex("""(?im)^(ID|ID_LIKE)=.*\b(rhel|fedora|centos|suse|rocky|alma|oracle)\b""").containsMatchIn(release)
+        }.getOrDefault(false)
+
         /** «2.12.0» новее «2.11.3»: сравнение по числам, хвосты вроде «-beta.1» не учитываются. */
         fun newer(candidate: String, installed: String): Boolean {
             fun parts(v: String) = v.substringBefore('-').split('.').map { it.toIntOrNull() ?: 0 }

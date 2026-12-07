@@ -89,7 +89,7 @@
 - **Разбор команд**: правила на устройстве понимают команды сразу и без сети; если фраза им не поддалась и это не разговор, офлайн-модель переписывает её в короткую команду («надо не забыть позвонить маме» → «напомни позвонить маме»), а выполняет её тот же разбор — модель не выполняет действий в обход проверок и подтверждений.
 - Вместо «сырых» репозиториев Hugging Face показываются понятные варианты с размером и рекомендацией; для нестандартных случаев есть поле «свой `.gguf`» с мини-инструкцией.
 - Реализация: llama.cpp 0.5.0 (JNI, [app/src/main/cpp/nova_llm.cpp](app/src/main/cpp/nova_llm.cpp)), каталог и загрузка — [ModelCatalog.kt](app/src/main/java/ai/nova/app/llm/ModelCatalog.kt) и [OfflineLlm.kt](app/src/main/java/ai/nova/app/llm/OfflineLlm.kt).
-- **В клиенте для Windows** — та же идея без JNI: «Настройки → AI → Локальная модель» скачивает готовую сборку llama.cpp и файл модели (Gemma 3 1B или Qwen 2.5 3B), запускает её отдельным процессом `llama-server` на `127.0.0.1` и говорит с ней по OpenAI-совместимому протоколу ([LocalLlm.kt](desktop/src/main/kotlin/ai/nova/desktop/llm/LocalLlm.kt), [LocalModels.kt](desktop/src/main/kotlin/ai/nova/desktop/llm/LocalModels.kt)). Компилятор не нужен, версия сборки и sha256 файлов закреплены; при включённой модели она в приоритете перед облаком и останавливается вместе с программой.
+- **В клиенте для компьютера** — та же идея без JNI: «Настройки → AI → Локальная модель» скачивает готовую сборку llama.cpp и файл модели (Gemma 3 1B или Qwen 2.5 3B), запускает её отдельным процессом `llama-server` на `127.0.0.1` и говорит с ней по OpenAI-совместимому протоколу ([LocalLlm.kt](desktop/src/main/kotlin/ai/nova/desktop/llm/LocalLlm.kt), [LocalModels.kt](desktop/src/main/kotlin/ai/nova/desktop/llm/LocalModels.kt)). Компилятор не нужен, версия сборки и sha256 файлов закреплены; при включённой модели она в приоритете перед облаком и останавливается вместе с программой.
 ---
 
 ## Данные и приватность
@@ -140,10 +140,10 @@ core/    Kotlin/JVM-ядро без платформенных зависимо�
   model/ записи домена (заметки, задачи, напоминания, расходы, повторения) — без зависимостей
   qr/    QR-коды: рисуем код связки и читаем кадр камеры одинаково на всех устройствах
 app/     Android-клиент: Compose UI, голос, уведомления, виджеты, обновления
-desktop/ Клиент для Windows (Compose Desktop) на том же ядре
+desktop/ Клиент для компьютера (Compose Desktop): Windows, macOS, Linux
 wear/    Приложение для часов (Wear OS), отдельный APK
 supabase/ SQL-схема, функции (device-link, ai-proxy) и тесты проекта Supabase
-scripts/ fetch-vosk-model.sh, signing-key.sh, prepare-desktop-resources.ps1
+scripts/ fetch-vosk-model.sh, signing-key.sh, prepare-desktop-resources.ps1/.sh
 docs/    SIGNING.md, agent-core.md, ai-proxy.md
 ```
 
@@ -177,9 +177,28 @@ NOVA_VERSION_NAME=X.XX.X ./gradlew :app:assembleRelease
 ./gradlew -Pnova.skipAndroid=true :desktop:packageMsi
 # То же с русскими окнами установщика: MSI собирается отдельным вызовом jpackage с переводами
 ./gradlew -Pnova.skipAndroid=true :desktop:packageMsiRu
+
+# Клиент для macOS (DMG) — только на macOS
+./gradlew -Pnova.skipAndroid=true :desktop:packageDmg
+
+# Клиент для Linux (deb и rpm) — только на Linux; нужны fakeroot и rpm (rpmbuild)
+./scripts/prepare-desktop-resources.sh
+./gradlew -Pnova.skipAndroid=true :desktop:packageDeb :desktop:packageRpm
 ```
 
-Версия Windows-клиента берётся из `APP_VERSION` в `app/build.gradle.kts` (общая с Android);
+Установщик собирается только для той системы, на которой запущена сборка: jpackage не умеет
+делать пакет для чужой ОС (MSI — на Windows, DMG — на macOS, deb и rpm — на Linux), поэтому
+формат выбирается сам. Все пакеты публикуются в одном релизе: `nova-X.Y.Z-windows-x64.msi`,
+`nova-X.Y.Z-macos-arm64.dmg`, `nova-X.Y.Z-linux-x64.deb` и `nova-X.Y.Z-linux-x64.rpm`.
+
+Установка на Linux:
+
+```bash
+sudo apt install ./nova-X.Y.Z-linux-x64.deb     # Debian, Ubuntu
+sudo dnf install ./nova-X.Y.Z-linux-x64.rpm     # Fedora, RHEL, openSUSE
+```
+
+Версия клиента для компьютера берётся из `APP_VERSION` в `app/build.gradle.kts` (общая с Android);
 номер релиза можно переопределить свойством `-Pnova.desktopVersion=X.Y.Z`.
 
 Полезные свойства Gradle: `-Pnova.skipAndroid=true` (не собирать Android), `-Pnova.skipDesktop=true`
