@@ -7,6 +7,7 @@ import ai.nova.core.domain.NoteRepository
 import ai.nova.core.domain.ReminderRepository
 import ai.nova.core.domain.TaskRepository
 import ai.nova.core.model.NoteKind
+import ai.nova.core.model.userVisibleReminders
 import ai.nova.core.model.RecordType
 import ai.nova.core.nlp.Synonyms
 import ai.nova.core.nlp.TextAnalysis
@@ -46,7 +47,7 @@ class SearchService(
             }
         }
         if (want(RecordType.TASK)) tasks.all().forEach { docs += SearchDoc(RecordType.TASK, it.id, it.title, it.details, it.updatedAt) }
-        if (want(RecordType.REMINDER)) reminders.all().forEach { docs += SearchDoc(RecordType.REMINDER, it.id, it.text, "", it.updatedAt) }
+        if (want(RecordType.REMINDER)) reminders.all().userVisibleReminders().forEach { docs += SearchDoc(RecordType.REMINDER, it.id, it.text, "", it.updatedAt) }
         // Память покупок старых версий хранилась служебной строкой: в поиске показываем её по-русски.
         if (want(RecordType.MEMORY)) memories.all().forEach {
             docs += SearchDoc(RecordType.MEMORY, it.id, ai.nova.core.shopping.ShoppingFact.readable(it.content), it.category, it.updatedAt)

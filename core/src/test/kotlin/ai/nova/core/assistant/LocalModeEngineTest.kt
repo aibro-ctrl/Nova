@@ -96,7 +96,7 @@ class LocalModeEngineTest {
         val env = env()
         val reply = env.engine.handle("у Пети отличный вкус на книги")
         assertFalse(reply.text.contains("Сохранить это как заметку"), reply.text)
-        assertTrue(reply.text.contains("Включите модель на телефоне"), reply.text)
+        assertTrue(reply.text.contains("Что умеет Нова"), reply.text)
         assertFalse(reply.awaitingAnswer)
         assertTrue(env.store.notes.all().isEmpty())
     }

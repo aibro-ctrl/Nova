@@ -7,7 +7,14 @@ import ai.nova.core.domain.ReminderRepository
 import ai.nova.core.domain.TaskRepository
 import ai.nova.core.finance.ExpenseAnalytics
 import ai.nova.core.finance.PeriodPreset
+import ai.nova.core.data.jsonOf
+import ai.nova.core.data.instant
+import ai.nova.core.data.long
+import ai.nova.core.data.str
+import ai.nova.core.data.strList
 import ai.nova.core.model.NoteKind
+import ai.nova.core.model.Recurrence
+import ai.nova.core.model.userVisibleReminders
 import ai.nova.core.model.RecordType
 import ai.nova.core.model.TaskItem
 import ai.nova.core.nlp.ExpenseCategories
@@ -70,6 +77,10 @@ class ActionExecutor(
     private val videoPlatform: () -> VideoPlatform? = { null },
     /** Выбор платформы запомнен: приложение сохраняет его в настройках. */
     private val onVideoPlatform: (VideoPlatform) -> Unit = {},
+    /** Что Нова сделала последним: для «отмени» и «верни как было». */
+    private val journal: ActionJournal = ActionJournal(),
+    /** Имя, город и сохранённые места: в executor их нет, их даёт приложение из настроек. */
+    private val userFacts: () -> List<String> = { emptyList() },
 ) {
     /** Видео и маршруты: своё состояние ожидания, свой файл — см. [RouteFlows]. */
     private val routes = RouteFlows(device, videoPlatform, onVideoPlatform)
@@ -136,6 +147,7 @@ class ActionExecutor(
             ) {
                 step.created?.let { context.lastCreated = it; context.lastListAdded = emptyList() } ?: step.record?.let { context.lastCreated = it }
             }
+            remember(action, step)
             step.confirm?.let { confirmOps += it.operations; confirmQuestions += it.question }
             if (step.choice != null) {
                 // Остальные действия подождут ответа пользователя — выполнять их вслепую нельзя.
@@ -160,6 +172,8 @@ class ActionExecutor(
     suspend fun applyConfirmed(pending: PendingConfirmation, context: ConversationContext): ExecutionResult {
         var done = 0
         for (op in pending.operations) {
+            // Снимаем копию до удаления: «верни» должно восстанавливать запись, а не сообщать, что её нет.
+            val snapshot = snapshotOf(op)
             val ok = when (op.type) {
                 RecordType.NOTE, RecordType.IDEA -> notes.delete(op.id)
                 RecordType.EXPENSE -> expenses.delete(op.id)
@@ -172,7 +186,11 @@ class ActionExecutor(
                 }
                 RecordType.MEMORY -> memories.delete(op.id)
             }
-            if (ok) { done++; context.forgetRecord(op.id) }
+            if (ok) {
+                done++
+                context.forgetRecord(op.id)
+                rememberDeletion(op, snapshot)
+            }
         }
         val text = when {
             done == 0 -> "Ничего не изменилось: записи уже удалены."
@@ -233,6 +251,199 @@ class ActionExecutor(
     private fun question(text: String) = Step(listOf(Outcome(text, Outcome.Kind.QUESTION)))
     private fun error(text: String) = Step(listOf(Outcome(text, Outcome.Kind.ERROR)))
 
+    /**
+     * Запоминаем обратимое изменение: созданную запись или отметку «сделано».
+     * Всё остальное (правки, дописывание, удаления) в журнал не идёт — их откат
+     * требует хранения прошлой версии и отдельного подтверждения.
+     */
+    private fun remember(action: AssistantAction, step: Step) {
+        val ref = step.record ?: step.created ?: return
+        when {
+            action is AssistantAction.CompleteTask -> journal.record(ActionJournal.Toggle(ref.type, ref.id, ref.title, action.done))
+            action is AssistantAction.CreateNote || action is AssistantAction.CreateExpense || action is AssistantAction.CreateTask ||
+                action is AssistantAction.CreateReminder || action is AssistantAction.Remember ->
+                journal.record(ActionJournal.Created(ref.type, ref.id, ref.title))
+        }
+    }
+
+    /** Снимок заметки для отмены правки или удаления. */
+    private fun noteSnapshot(note: ai.nova.core.model.Note): kotlinx.serialization.json.JsonObject =
+        jsonOf("kind" to note.kind.name, "title" to note.title, "content" to note.content, "tags" to note.tags)
+
+    /** Содержимое записи перед удалением — чтобы отмена могла её воссоздать. */
+    private suspend fun snapshotOf(op: DestructiveOp): kotlinx.serialization.json.JsonObject? = when (op.type) {
+        RecordType.NOTE, RecordType.IDEA -> notes.get(op.id)?.let(::noteSnapshot)
+        RecordType.TASK -> tasks.get(op.id)?.let {
+            jsonOf(
+                "title" to it.title, "details" to it.details,
+                "dueDate" to it.dueDate?.toString(), "dueTime" to it.dueTime?.toString(),
+            )
+        }
+        RecordType.EXPENSE -> expenses.get(op.id)?.let {
+            jsonOf(
+                "amountMinor" to it.amountMinor, "currency" to it.currency, "category" to it.category,
+                "description" to it.description, "occurredOn" to it.occurredOn.toString(),
+            )
+        }
+        RecordType.REMINDER -> reminders.get(op.id)?.let {
+            jsonOf(
+                "text" to it.text, "triggerAt" to it.triggerAt.toString(),
+                "timeZone" to it.timeZone, "recurrence" to it.recurrence?.encode(),
+            )
+        }
+        RecordType.MEMORY -> memories.get(op.id)?.let {
+            jsonOf("content" to it.content, "category" to it.category)
+        }
+    }
+
+    private fun rememberDeletion(op: DestructiveOp, snapshot: kotlinx.serialization.json.JsonObject?) {
+        val data = snapshot ?: return
+        // Запись удалена: её прежнее «создано» отменять уже бессмысленно.
+        journal.forget(op.id)
+        val entry: ActionJournal.Entry = if (op.cancelOnly && op.type == RecordType.REMINDER) {
+            ActionJournal.Cancelled(op.type, op.id, op.title)
+        } else {
+            ActionJournal.Deleted(op.type, op.id, op.title, data)
+        }
+        journal.record(entry)
+    }
+
+    /** Восстанавливает удалённую запись из снимка. Новый id: важнее вернуть содержимое, чем прежний идентификатор. */
+    private suspend fun restore(entry: ActionJournal.Deleted): RecordRef? {
+        val d = entry.data
+        return when (entry.type) {
+            RecordType.NOTE, RecordType.IDEA -> {
+                val kind = runCatching { NoteKind.valueOf(d.str("kind").orEmpty()) }.getOrDefault(NoteKind.NOTE)
+                val note = notes.create(kind, d.str("title").orEmpty(), d.str("content").orEmpty(), d.strList("tags"))
+                RecordRef(RecordType.NOTE, note.id, note.title)
+            }
+            RecordType.TASK -> {
+                val task = tasks.create(
+                    d.str("title").orEmpty(), d.str("details").orEmpty(),
+                    d.str("dueDate")?.let { runCatching { java.time.LocalDate.parse(it) }.getOrNull() },
+                    d.str("dueTime")?.let { runCatching { java.time.LocalTime.parse(it) }.getOrNull() },
+                )
+                TaskReminders.schedule(task, reminders, scheduler, time.zone(), time.now())
+                RecordRef(RecordType.TASK, task.id, task.title)
+            }
+            RecordType.EXPENSE -> {
+                val expense = expenses.create(
+                    d.long("amountMinor") ?: 0L, d.str("currency") ?: "RUB", d.str("category").orEmpty(),
+                    d.str("description").orEmpty(),
+                    d.str("occurredOn")?.let { runCatching { java.time.LocalDate.parse(it) }.getOrNull() } ?: time.today(),
+                )
+                RecordRef(RecordType.EXPENSE, expense.id, expense.description.ifBlank { expense.category })
+            }
+            RecordType.REMINDER -> {
+                val at = d.instant("triggerAt") ?: return null
+                val reminder = reminders.create(
+                    d.str("text").orEmpty(), at,
+                    d.str("recurrence")?.let { Recurrence.decode(it) },
+                    d.str("timeZone") ?: time.zone().id,
+                )
+                scheduler.schedule(reminder)
+                RecordRef(RecordType.REMINDER, reminder.id, reminder.text)
+            }
+            RecordType.MEMORY -> {
+                val memory = memories.create(d.str("content").orEmpty(), d.str("category") ?: "Общее")
+                RecordRef(RecordType.MEMORY, memory.id, memory.content)
+            }
+        }
+    }
+
+    /** «Отмени», «верни как было»: откат последнего изменения Новы. */
+    private suspend fun undoLast(ctx: ConversationContext): Step {
+        val entry = journal.pop() ?: return query("Пока нечего возвращать: я ничего не меняла.")
+        val title = RuFormat.quote(entry.title)
+        when (entry) {
+            is ActionJournal.Edited -> {
+                val restored = notes.get(entry.id) ?: return query("Запись уже удалена: вернуть прежний текст некуда.")
+                val d = entry.data
+                val back = notes.update(
+                    restored.copy(
+                        title = d.str("title") ?: restored.title,
+                        content = d.str("content") ?: restored.content,
+                        tags = d.strList("tags").ifEmpty { restored.tags },
+                    ),
+                )
+                ctx.lastCreated = null
+                return changed("Вернула как было: ${accusative(entry.type)} $title.", RecordRef(entry.type, back.id, back.title))
+            }
+            is ActionJournal.Deleted -> {
+                val ref = restore(entry) ?: return query("Не смогла восстановить $title: в копии не хватило данных.")
+                ctx.lastCreated = ref
+                return changed("Вернула: ${accusative(ref.type)} $title.", ref)
+            }
+            is ActionJournal.Cancelled -> {
+                val reminder = reminders.get(entry.id)
+                    ?: return query("Напоминание уже удалено: вернуть его нельзя.")
+                val back = reminders.update(reminder.copy(active = true))
+                if (back.recurrence != null || back.triggerAt.isAfter(time.now())) {
+                    scheduler.schedule(back)
+                }
+                ctx.lastCreated = RecordRef(RecordType.REMINDER, back.id, back.text)
+                return changed("Вернула: напоминание $title снова действует.", RecordRef(RecordType.REMINDER, back.id, back.text))
+            }
+            else -> Unit
+        }
+        if (entry is ActionJournal.Toggle) {
+            if (entry.type != RecordType.TASK) return query("Это изменение вернуть нельзя.")
+            val task = tasks.setDone(entry.id, !entry.done)
+                ?: return query("Задача уже не та: возможно, её изменили вручную.")
+            if (!entry.done) TaskReminders.schedule(task, reminders, scheduler, time.zone(), time.now())
+            ctx.lastCreated = null
+            return changed(
+                if (entry.done) "Вернула как было: задача $title снова в работе." else "Вернула как было: задача $title снова выполнена.",
+                RecordRef(RecordType.TASK, task.id, task.title),
+            )
+        }
+        val removed = when (entry.type) {
+            RecordType.NOTE, RecordType.IDEA -> notes.delete(entry.id)
+            RecordType.EXPENSE -> expenses.delete(entry.id)
+            RecordType.TASK -> {
+                tasks.get(entry.id)?.let { TaskReminders.cancel(it.title, reminders, scheduler) }
+                tasks.delete(entry.id)
+            }
+            RecordType.REMINDER -> {
+                scheduler.cancel(entry.id)
+                onReminderCancelled(entry.id)
+                reminders.delete(entry.id)
+            }
+            RecordType.MEMORY -> memories.delete(entry.id)
+        }
+        if (!removed) return query("Не нашла, что вернуть: запись уже удалена.")
+        ctx.lastCreated = null
+        ctx.lastListAdded = emptyList()
+        return changed("Отменила: $title.")
+    }
+
+    /** «Мой профиль»: имя, город, места, что помню, сколько всего и траты за месяц — одной карточкой. */
+    private suspend fun profileText(): String {
+        val lines = ArrayList<String>()
+        userFacts().forEach { if (it.isNotBlank()) lines += "• $it" }
+        val facts = memories.all().map { ai.nova.core.shopping.ShoppingFact.readable(it.content) }.filter { it.isNotBlank() }
+        if (facts.isNotEmpty()) {
+            val categories = memories.all().map { it.category }.filter { it.isNotBlank() }.distinct().take(4)
+            lines += "• Помню ${RuFormat.count(facts.size, "факт", "факта", "фактов")}" +
+                (if (categories.isEmpty()) "" else " (${categories.joinToString(", ")})")
+        }
+        val open = tasks.all().count { !it.done }
+        val parts = ArrayList<String>()
+        if (notes.all().isNotEmpty()) parts += RuFormat.count(notes.all().size, "заметка", "заметки", "заметок")
+        if (open > 0) parts += RuFormat.count(open, "задача", "задачи", "задач") + " в работе"
+        if (reminders.active().isNotEmpty()) parts += RuFormat.count(reminders.active().size, "напоминание", "напоминания", "напоминаний")
+        val routineCount = runCatching { routines?.all()?.size ?: 0 }.getOrDefault(0)
+        if (routineCount > 0) parts += RuFormat.count(routineCount, "сценарий", "сценария", "сценариев")
+        if (parts.isNotEmpty()) lines += "• Всего: " + parts.joinToString(", ")
+        val today = time.today()
+        val month = expenses.between(today.withDayOfMonth(1), today)
+        if (month.isNotEmpty()) {
+            lines += "• Трат в этом месяце: " + ai.nova.core.nlp.Money.format(month.sumOf { it.amountMinor }, month.first().currency)
+        }
+        if (lines.isEmpty()) return "Пока ничего о вас не знаю. Скажите «называй меня …», «я живу в …» или «запомни, что…»."
+        return "Вот что я о вас знаю:\n" + lines.joinToString("\n")
+    }
+
     private fun ambiguous(options: List<RecordRef>, verb: String, action: AssistantAction): Step {
         val list = options.mapIndexed { i, o -> "${i + 1}) ${o.type.titleRu.lowercase()} ${RuFormat.quote(o.title)}" }.joinToString(", ")
         val question = "Нашла несколько подходящих записей: $list. Какую $verb?"
@@ -250,7 +461,9 @@ class ActionExecutor(
         val today = time.today()
         return when (action) {
             is AssistantAction.CreateNote -> {
-                val note = notes.create(action.kind, action.title, action.content, action.tags)
+                // Текст из распознавания речи приходит «одной строкой» — приводим его в читаемый вид.
+                val content = ai.nova.core.nlp.DictationText.polishRaw(action.content)
+                val note = notes.create(action.kind, action.title, content, action.tags)
                 val ref = RecordRef(action.kind.recordType, note.id, note.title)
                 changed(if (action.kind == NoteKind.IDEA) "Записала идею ${RuFormat.quote(note.title)}." else "Создала заметку ${RuFormat.quote(note.title)}.", ref)
             }
@@ -260,6 +473,7 @@ class ActionExecutor(
             is AssistantAction.UpdateNote -> when (val r = resolver.resolve(action.target, ctx.focus, ctx.recent)) {
                 is Resolution.Found -> {
                     val note = notes.get(r.ref.id) ?: return error("Запись не найдена.")
+                    journal.record(ActionJournal.Edited(RecordType.NOTE, note.id, note.title, noteSnapshot(note)))
                     val updated = notes.update(note.copy(title = action.title ?: note.title, content = action.content ?: note.content))
                     changed("Обновила ${RuFormat.quote(updated.title)}.", r.ref.copy(title = updated.title))
                 }
@@ -396,7 +610,7 @@ class ActionExecutor(
 
             is AssistantAction.DeleteAll -> {
                 val (ops, name) = when (action.type) {
-                    RecordType.REMINDER -> reminders.active().map { DestructiveOp(RecordType.REMINDER, it.id, it.text, cancelOnly = true) } to
+                    RecordType.REMINDER -> reminders.active().userVisibleReminders().map { DestructiveOp(RecordType.REMINDER, it.id, it.text, cancelOnly = true) } to
                         Triple("активное напоминание", "активных напоминания", "активных напоминаний")
                     RecordType.TASK -> tasks.all().filter { !it.done }.map { DestructiveOp(RecordType.TASK, it.id, it.title) } to
                         Triple("задачу в работе", "задачи в работе", "задач в работе")
@@ -453,7 +667,7 @@ class ActionExecutor(
             }
 
             AssistantAction.QueryReminders -> {
-                val active = reminders.active()
+                val active = reminders.active().userVisibleReminders()
                 query(
                     if (active.isEmpty()) "Активных напоминаний нет."
                     else "Напоминания:\n" + active.take(15).joinToString("\n") { r ->
@@ -474,6 +688,8 @@ class ActionExecutor(
                 is Resolution.Ambiguous -> ambiguous(r.options, "забыть", action)
                 Resolution.NotFound -> error("Такого в памяти нет.")
             }
+
+            is AssistantAction.ShowProfile -> query(profileText())
 
             is AssistantAction.QueryMemories -> {
                 if (action.query.isNullOrBlank()) {
@@ -518,6 +734,8 @@ class ActionExecutor(
             is AssistantAction.Agenda -> query(agenda(action.date))
 
             is AssistantAction.DeleteLast -> {
+                // «Отмени последнее» после отметки «сделано» — это возврат статуса, а не удаление задачи.
+                if (action.type == null && journal.last() is ActionJournal.Toggle) return undoLast(ctx)
                 // Последним добавляли в список — убираем это (без подтверждения: пункт списка легко вернуть).
                 if (action.type == null && ctx.lastListAdded.isNotEmpty() && shopping != null) {
                     val items = shopping.all().filter { it.id in ctx.lastListAdded }
@@ -531,6 +749,8 @@ class ActionExecutor(
                     listOf(DestructiveOp(target.type, target.id, target.title, cancelOnly = false)),
                 ))
             }
+
+            is AssistantAction.UndoLast -> undoLast(ctx)
 
             is AssistantAction.Device -> {
                 val command = action.command
@@ -815,17 +1035,43 @@ class ActionExecutor(
 
             is AssistantAction.Export -> {
                 val zone = time.zone()
-                val (csv, count, what) = when (action.kind) {
-                    "tasks" -> tasks.all().let { Triple(ai.nova.core.export.CsvExport.tasks(it, zone), it.size, "задач") }
-                    "debts" -> debts.all().let { l -> Triple(ai.nova.core.export.CsvExport.debts(l.map { it.person to it.amount }), l.size, "долгов") }
-                    "notes" -> notes.all().let { l -> Triple(ai.nova.core.export.CsvExport.notes(l, zone), l.size, "заметок и идей") }
-                    else -> (if (action.from != null && action.to != null) expenses.between(action.from, action.to) else expenses.all())
-                        .let { Triple(ai.nova.core.export.CsvExport.expenses(it), it.size, "расходов") }
+                val format = action.format
+                // Что именно выгружаем и в каком виде: таблица, текст для чтения, календарь или всё сразу.
+                val (content, count, what) = when (format) {
+                    ai.nova.core.export.ExportFormat.MARKDOWN -> when (action.kind) {
+                        "tasks" -> tasks.all().let { Triple(ai.nova.core.export.MarkdownExport.tasks(it, today), it.size, "задач") }
+                        else -> notes.all().let { Triple(ai.nova.core.export.MarkdownExport.notes(it, zone), it.size, "заметок и идей") }
+                    }
+                    ai.nova.core.export.ExportFormat.ICS -> {
+                        val list = reminders.all().userVisibleReminders()
+                        Triple(ai.nova.core.export.IcsExport.calendar(list, tasks.all(), now, zone), list.size + tasks.all().count { !it.done && it.dueDate != null }, "событий")
+                    }
+                    ai.nova.core.export.ExportFormat.JSON -> {
+                        val n = notes.all(); val t = tasks.all(); val e = expenses.all(); val r = reminders.all().userVisibleReminders(); val m = memories.all()
+                        Triple(
+                            ai.nova.core.export.JsonExport.all(n, t, e, r, m, now),
+                            n.size + t.size + e.size + r.size + m.size,
+                            "записей",
+                        )
+                    }
+                    ai.nova.core.export.ExportFormat.CSV -> when (action.kind) {
+                        "tasks" -> tasks.all().let { Triple(ai.nova.core.export.CsvExport.tasks(it, zone), it.size, "задач") }
+                        "debts" -> debts.all().let { l -> Triple(ai.nova.core.export.CsvExport.debts(l.map { it.person to it.amount }), l.size, "долгов") }
+                        "notes" -> notes.all().let { l -> Triple(ai.nova.core.export.CsvExport.notes(l, zone), l.size, "заметок и идей") }
+                        else -> (if (action.from != null && action.to != null) expenses.between(action.from, action.to) else expenses.all())
+                            .let { Triple(ai.nova.core.export.CsvExport.expenses(it), it.size, "расходов") }
+                    }
                 }
                 if (count == 0) return query("Выгружать нечего: $what ${if (action.from != null) "за этот период " else ""}нет.")
-                val name = ai.nova.core.export.CsvExport.fileName(action.kind, action.from, action.to)
-                val r = device.perform(DeviceCommand.ShareFile(name, "text/csv", csv))
-                if (r.ok) query("Готова таблица: ${RuFormat.count(count, "строка", "строки", "строк")}. ${r.text}") else error(r.text)
+                val name = ai.nova.core.export.ExportFiles.name(action.kind, format, today, action.from, action.to)
+                val r = device.perform(DeviceCommand.ShareFile(name, format.mime, content))
+                val done = when (format) {
+                    ai.nova.core.export.ExportFormat.MARKDOWN -> "Готов файл Markdown"
+                    ai.nova.core.export.ExportFormat.ICS -> "Готов календарь"
+                    ai.nova.core.export.ExportFormat.JSON -> "Готова выгрузка JSON"
+                    ai.nova.core.export.ExportFormat.CSV -> "Готова таблица"
+                }
+                if (r.ok) query("$done: ${RuFormat.count(count, "строка", "строки", "строк")}. ${r.text}") else error(r.text)
             }
 
             is AssistantAction.SendList -> {
@@ -969,7 +1215,8 @@ class ActionExecutor(
         }
         return when (val r = resolver.resolve(target, ctx.focus, ctx.recent)) {
             is Resolution.Found -> {
-                val note = notes.append(r.ref.id, content) ?: return error("Запись не найдена.")
+                notes.get(r.ref.id)?.let { journal.record(ActionJournal.Edited(RecordType.NOTE, it.id, it.title, noteSnapshot(it))) }
+                val note = notes.append(r.ref.id, ai.nova.core.nlp.DictationText.polishRaw(content)) ?: return error("Запись не найдена.")
                 changed("Добавила в ${RuFormat.quote(note.title)}: $content", r.ref.copy(title = note.title))
             }
             is Resolution.Ambiguous -> ambiguous(r.options, "дополнить", action.copy(target = target, content = content, splitQueryFromContent = false))
@@ -1027,7 +1274,7 @@ class ActionExecutor(
             RecordType.EXPENSE -> expenses.all().maxByOrNull { it.createdAt }?.let { RecordRef(type, it.id, "${Money.format(it.amountMinor, it.currency)} — ${it.category}") }
             RecordType.TASK -> tasks.all().maxByOrNull { it.createdAt }?.let { RecordRef(type, it.id, it.title) }
             RecordType.NOTE, RecordType.IDEA -> notes.all(if (type == RecordType.IDEA) NoteKind.IDEA else NoteKind.NOTE).maxByOrNull { it.createdAt }?.let { RecordRef(type, it.id, it.title) }
-            RecordType.REMINDER -> reminders.all().filter { it.active }.maxByOrNull { it.createdAt }?.let { RecordRef(type, it.id, it.text) }
+            RecordType.REMINDER -> reminders.all().filter { it.active }.userVisibleReminders().maxByOrNull { it.createdAt }?.let { RecordRef(type, it.id, it.text) }
             RecordType.MEMORY -> memories.all().maxByOrNull { it.createdAt }?.let { RecordRef(type, it.id, it.content) }
         }
     }
@@ -1049,7 +1296,8 @@ class ActionExecutor(
         val all = tasks.all()
         val dayTasks = all.filter { !it.done && it.dueDate == date }
         val overdue = if (date == today) all.filter { it.isOverdue(today, nowTime) && it.dueDate != today } else emptyList()
-        val dayReminders = reminders.active().filter { it.triggerAt.atZone(zone).toLocalDate() == date }
+        // Расписания сценариев в плане дня не показываем: сценарий — это не «дело на сегодня».
+        val dayReminders = reminders.active().userVisibleReminders().filter { it.triggerAt.atZone(zone).toLocalDate() == date }
         val spent = if (!date.isAfter(today)) expenses.between(date, date) else emptyList()
         val dayName = RuFormat.date(date, today).removePrefix("в ")
         val extras = try { agendaExtras(date) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { ai.nova.core.skills.AgendaExtras() }
@@ -1077,7 +1325,7 @@ class ActionExecutor(
         val (title, list) = when (filter) {
             TaskFilter.TODAY -> "Задачи на сегодня" to all.filter { !it.done && (it.dueDate == today || it.isOverdue(today, nowTime)) }
             TaskFilter.TOMORROW -> "Задачи на завтра" to all.filter { !it.done && it.dueDate == today.plusDays(1) }
-            TaskFilter.WEEK -> "Задачи на неделю" to all.filter { !it.done && it.dueDate != null && !it.dueDate.isAfter(today.plusDays(7)) }
+            TaskFilter.WEEK -> "Задачи на неделю" to all.filter { t -> !t.done && t.dueDate?.let { d -> !d.isAfter(today.plusDays(7)) } == true }
             TaskFilter.OVERDUE -> "Просроченные задачи" to all.filter { it.isOverdue(today, nowTime) }
             TaskFilter.ACTIVE -> "Активные задачи" to all.filter { !it.done }
             TaskFilter.COMPLETED -> "Выполненные задачи" to all.filter { it.done }

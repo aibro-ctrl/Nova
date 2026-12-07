@@ -41,6 +41,10 @@ class DesktopSettings(private val file: File) {
         val wakeWord: Boolean = false,
         /** Плавающий значок на рабочем столе: нажал — поговорил, не открывая окно. */
         val widgetOn: Boolean = false,
+        /** Здоровье: принимать данные с телефона — синхронизацией аккаунта и по домашней сети. */
+        val healthShare: Boolean = true,
+        /** Код приёма здоровья: один и тот же между запусками, чтобы телефон отправлял данные сам. */
+        val healthCode: String = "",
         /** Где стоит значок; null — правый нижний угол. */
         val widgetX: Int? = null,
         val widgetY: Int? = null,
@@ -144,6 +148,8 @@ class DesktopSettings(private val file: File) {
             p["dialogMode"] = v.dialogMode.toString()
             p["wakeWord"] = v.wakeWord.toString()
             p["widgetOn"] = v.widgetOn.toString()
+            p["healthShare"] = v.healthShare.toString()
+            if (v.healthCode.isNotBlank()) p["healthCode"] = v.healthCode
             v.widgetX?.let { p["widgetX"] = it.toString() }
             v.widgetY?.let { p["widgetY"] = it.toString() }
             p["webMode"] = v.webMode
@@ -196,6 +202,8 @@ class DesktopSettings(private val file: File) {
             dialogMode = p.getProperty("dialogMode")?.toBooleanStrictOrNull() ?: d.dialogMode,
             wakeWord = p.getProperty("wakeWord")?.toBooleanStrictOrNull() ?: d.wakeWord,
             widgetOn = p.getProperty("widgetOn")?.toBooleanStrictOrNull() ?: d.widgetOn,
+            healthShare = p.getProperty("healthShare")?.toBooleanStrictOrNull() ?: d.healthShare,
+            healthCode = p.getProperty("healthCode").orEmpty().filter { it.isDigit() }.take(6).takeIf { it.length == 6 }.orEmpty(),
             widgetX = p.getProperty("widgetX")?.toIntOrNull(),
             widgetY = p.getProperty("widgetY")?.toIntOrNull(),
             webMode = p.getProperty("webMode") ?: d.webMode,

@@ -8,8 +8,13 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-/** Состояние сети для индикатора на главном экране и запуска синхронизации при появлении связи. */
-class NetworkMonitor(context: Context, private val onOnline: () -> Unit) {
+/**
+ * Состояние сети для индикатора на главном экране и запуска синхронизации при появлении связи.
+ *
+ * [onNetwork] зовётся при каждой смене сети, даже если интернет не пропадал: пришли домой, подключились
+ * к домашнему Wi-Fi — это повод поискать компьютер для передачи здоровья.
+ */
+class NetworkMonitor(context: Context, private val onOnline: () -> Unit, private val onNetwork: () -> Unit = {}) {
     private val cm = context.getSystemService(ConnectivityManager::class.java)
     private val _online = MutableStateFlow(isOnlineNow())
     val online: StateFlow<Boolean> = _online.asStateFlow()
@@ -17,9 +22,9 @@ class NetworkMonitor(context: Context, private val onOnline: () -> Unit) {
     init {
         runCatching {
             cm.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
-                override fun onAvailable(network: Network) { update() }
+                override fun onAvailable(network: Network) { update(); onNetwork() }
                 override fun onLost(network: Network) { update() }
-                override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) { update() }
+                override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) { update(); onNetwork() }
             })
         }
     }

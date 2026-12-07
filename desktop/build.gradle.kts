@@ -158,7 +158,16 @@ compose.desktop {
     application {
         mainClass = "ai.nova.desktop.MainKt"
         nativeDistributions {
-            targetFormats(TargetFormat.Msi, TargetFormat.Exe)
+            // Формат установщика зависит от системы: на Windows — MSI, на macOS — DMG.
+            // jpackage не умеет собирать чужой формат, поэтому список выбирается по хосту.
+            val hostOs = System.getProperty("os.name").orEmpty()
+            targetFormats(
+                *when {
+                    hostOs.startsWith("Windows") -> arrayOf(TargetFormat.Msi, TargetFormat.Exe)
+                    hostOs.startsWith("Mac") -> arrayOf(TargetFormat.Dmg)
+                    else -> arrayOf(TargetFormat.Deb)
+                },
+            )
             packageName = "Nova"
             packageVersion = desktopVersion
             // Метаданные установщика — латиницей: WiX без настройки кодовой страницы не принимает кириллицу.
@@ -172,10 +181,17 @@ compose.desktop {
                 "-Dsun.stdout.encoding=UTF-8",
                 "-Dsun.stderr.encoding=UTF-8",
             )
-            // java.sql — SQLite, jdk.crypto.ec — HTTPS к AI, java.desktop — микрофон и трей, jdk.unsupported — JNA (Vosk, DPAPI).
-            modules("java.sql", "jdk.crypto.ec", "java.net.http", "java.desktop", "jdk.unsupported", "java.naming")
+            // java.sql — SQLite, jdk.crypto.ec — HTTPS к AI, java.desktop — микрофон и трей, jdk.unsupported — JNA (Vosk, DPAPI),
+            // jdk.httpserver — приём здоровья с телефона по домашней сети (без него приём молча не поднимается).
+            modules("java.sql", "jdk.crypto.ec", "java.net.http", "java.desktop", "jdk.unsupported", "java.naming", "jdk.httpserver")
             // Модель речи кладётся сюда в CI (scripts/fetch-vosk-model.sh) и попадает в установщик.
             appResourcesRootDir.set(project.layout.projectDirectory.dir("resources"))
+            macOS {
+                // Значок приложения в Dock и в образе установщика — тот же знак, что на телефоне.
+                val icns = project.file("src/main/resources/icons/nova.icns")
+                if (icns.exists()) iconFile.set(icns)
+                bundleID = "ai.nova.desktop"
+            }
             windows {
                 // Значок программы, ярлыка и «Установка и удаление программ» — тот же, что на телефоне.
                 iconFile.set(project.file("src/main/resources/icons/nova.ico"))

@@ -20,6 +20,7 @@ class ChainAIProvider(val providers: List<AIProvider>) : AIProvider {
 
     override val type: AIProviderType get() = (lastUsed ?: providers.first()).type
     override val model: String get() = (lastUsed ?: providers.first()).model
+    override val supportsTools: Boolean get() = providers.any { it.supportsTools }
 
     override suspend fun complete(request: AIRequest): AIResponse {
         var firstError: AIException? = null

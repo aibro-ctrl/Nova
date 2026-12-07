@@ -109,18 +109,6 @@ class ReminderReceiver : BroadcastReceiver() {
         private const val ROUTINE_TIMEOUT_MS = 90_000L
         private const val SPEAK_TIMEOUT_MS = 30_000L
 
-        /** «45 минут», «2 часа 10 минут»: опоздание сценария человеку понятнее в часах и минутах. */
-        private fun delayText(d: Duration): String {
-            val minutes = d.toMinutes().coerceAtLeast(0)
-            val hours = minutes / 60
-            val rest = minutes % 60
-            return when {
-                hours == 0L -> RuFormat.count(minutes.toInt(), "минуту", "минуты", "минут")
-                rest == 0L -> RuFormat.count(hours.toInt(), "час", "часа", "часов")
-                else -> RuFormat.count(hours.toInt(), "час", "часа", "часов") + " " +
-                    RuFormat.count(rest.toInt(), "минуту", "минуты", "минут")
-            }
-        }
         fun notificationId(id: String) = 5000 + (id.hashCode() and 0x0fffffff) % 100000
 
         /** Android 14+ выдаёт полный экран только при разрешении USE_FULL_SCREEN_INTENT; ниже — всегда можно. */
@@ -287,7 +275,7 @@ class ReminderReceiver : BroadcastReceiver() {
             c.awaitReady()
             val title = text.removePrefix(Routine.SCHEDULE_PREFIX)
             // Опоздали, но не сильно (телефон включили через полчаса): выполняем и честно говорим, что поздно.
-            val suffix = if (late != null && late > LATE_NOTE_AFTER) " · опоздала на " + delayText(late) else ""
+            val suffix = if (late != null && late > LATE_NOTE_AFTER) " · опоздала на " + RuFormat.delay(late) else ""
             val reply = withTimeoutOrNull(ROUTINE_TIMEOUT_MS) { c.engine.runScheduledRoutine(text) }
             if (reply == null) {
                 // Молчать нельзя: раз напоминание сработало, человек ждёт сценарий, а не тишину.
@@ -308,12 +296,12 @@ class ReminderReceiver : BroadcastReceiver() {
             val title = text.removePrefix(Routine.SCHEDULE_PREFIX)
             val zone = ZoneId.systemDefault()
             val at = java.time.Instant.now().minus(late).atZone(zone).toLocalTime()
-            Logger.w(TAG, "Сценарий пропущен: опоздал на " + delayText(late))
+            Logger.w(TAG, "Сценарий пропущен: опоздал на " + RuFormat.delay(late))
             SummaryDelivery.deliver(
                 context, c, notificationId(id),
                 title = "Сценарий: $title",
                 text = "Пропущен: должен был сработать в " + RuFormat.time(at) + ", а телефон проснулся через " +
-                    delayText(late) + ". Скажите «$title», чтобы выполнить сейчас.",
+                    RuFormat.delay(late) + ". Скажите «$title», чтобы выполнить сейчас.",
             )
         }
 

@@ -26,7 +26,7 @@ fun String.asBuildConfigString(): String =
     "\"" + replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 
 /** Текущая версия приложения (релиз может передать свою через NOVA_VERSION_NAME). */
-val APP_VERSION = "3.9.1"
+val APP_VERSION = "3.10.0"
 
 // Офлайн-модель для разговора: llama.cpp (MIT), фиксированная версия. Исходники скачиваются при сборке
 // и проверяются по sha256 — в репозиторий они не попадают.
@@ -246,6 +246,12 @@ dependencies {
 
     implementation(libs.vosk.android)
     // Системный доступ через Shizuku (отладка по Wi-Fi): ассистент по умолчанию и спецвозможности на прошивках с ограничениями.
+    // Health Connect и связь с часами Wear OS: здоровье собирается на устройстве, наружу не уходит.
+    implementation(libs.health.connect)
+    implementation(libs.play.services.wearable)
+    // Health Connect приносит guava только в рантайме, а CameraX объявляет ListenableFuture через пустой
+    // артефакт: для компиляции класса хватает compileOnly, вес приложения не меняется.
+    compileOnly(libs.guava)
     implementation(libs.shizuku.api)
     implementation(libs.shizuku.provider)
     implementation(libs.jna) { artifact { type = "aar" } }

@@ -39,6 +39,18 @@ class PersonaVoiceTest {
         assertTrue(expense.getValue(Persona.CARING).startsWith("Записала"), expense.toString())
     }
 
+    @Test fun playfulVocativeKeepsSentenceCase() = runTest {
+        val env = env(Persona.PLAYFUL)
+        env.engine.handle("начни зарядку")
+        env.engine.handle("дальше")
+        val text = env.engine.handle("хватит").text
+        // Обращение отдельной запятой, а дальше обычное предложение: «Золотце, закончили…».
+        listOf("Золотце", "Солнце моё", "Так-так", "Оп-ля", "Ага").forEach { address ->
+            assertFalse(text.contains("$address, Закончили"), text)
+        }
+        assertTrue(text.contains("закончили"), text)
+    }
+
     @Test fun businessIsDryAndShort() = runTest {
         val business = env(Persona.BUSINESS)
         listOf("потратил 500 на продукты", "добавь задачу купить хлеб", "запиши заметку где ключи", "включи фонарик")
@@ -48,19 +60,22 @@ class PersonaVoiceTest {
                 assertFalse(text.contains("…"), "$phrase → $text")
                 assertFalse(text.contains("пожалуйста", ignoreCase = true), "$phrase → $text")
             }
-        // Непонятная фраза без модели — не список примеров команд, а короткое объяснение, чего не хватает.
+        // Непонятная фраза без модели — короткий ответ в своём тоне с отсылкой к разделу «Что умеет Нова»,
+        // без технических отчётов о модели.
         val hint = business.engine.handle("абракадабра фывапролд").text
-        assertTrue(hint.contains("Модель не включена"), hint)
-        assertTrue(hint.contains("настройк"), hint)
+        assertTrue(hint.contains("Что умеет Нова"), hint)
+        assertFalse(hint.contains("Модель"), hint)
     }
 
     @Test fun errorsAreInCharacter() = runTest {
         val caring = env(Persona.CARING).engine.handle("абракадабра фывапролд").text
         val business = env(Persona.BUSINESS).engine.handle("абракадабра фывапролд").text
         val playful = env(Persona.PLAYFUL).engine.handle("абракадабра фывапролд").text
-        assertTrue(caring.startsWith("Извините"), caring)
-        assertTrue(business.startsWith("Модель не включена"), business)
-        assertTrue(playful.startsWith("Ой"), playful)
+        assertTrue(caring.contains("Что умеет Нова"), caring)
+        assertTrue(business.contains("Что умеет Нова"), business)
+        assertTrue(playful.contains("Что умеет Нова"), playful)
+        // Одинаковая по смыслу фраза, но своим голосом у каждого характера.
+        assertEquals(3, setOf(caring, business, playful).size)
         // Отказ устройства тоже в своём тоне.
         assertEquals("Так не умею.", env(Persona.BUSINESS).engine.handle("включи фонарик").text)
         assertTrue(env(Persona.CARING).engine.handle("включи фонарик").text.startsWith("Извините"))

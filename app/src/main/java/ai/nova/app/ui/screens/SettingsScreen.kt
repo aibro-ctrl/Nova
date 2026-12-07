@@ -1,6 +1,7 @@
 package ai.nova.app.ui.screens
 
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.foundation.rememberScrollState
@@ -145,6 +146,7 @@ enum class SettingsPage(val route: String, val title: String, val subtitle: Stri
     // Сценарии и Действия — сразу после AI: это тоже «как Нова понимает и что делает», а не безопасность.
     ROUTINES("settings/routines", "Сценарии", "Свои фразы-команды, разговор и сводки", Icons.Rounded.Bolt),
     ACTIONS("settings/actions", "Действия", "Куда открывать ссылки, музыка и видео, траты из уведомлений", Icons.Rounded.OpenInNew),
+    HEALTH("settings/health", "Здоровье", "Шаги, сон, пульс: телефон, часы, Health Connect", Icons.Rounded.FavoriteBorder),
     ACCESS("settings/access", "Безопасность и разрешения", "Экран блокировки, вход по отпечатку, доступы", Icons.Rounded.Shield),
     ACCOUNT("settings/account", "Аккаунт", "Синхронизация между устройствами", Icons.Rounded.Cloud),
     SHEETS("settings/sheets", "Google Таблицы", "Напоминания и заметки в вашей таблице", Icons.Rounded.TableChart),
@@ -180,6 +182,7 @@ fun SettingsScreen(
         SettingsPage.ROUTINES -> RoutinesPage(c, onBack)
         SettingsPage.ACTIONS -> ActionsPage(c, onBack)
         SettingsPage.CLOCK -> ClockPage(onBack)
+        SettingsPage.HEALTH -> HealthSettingsPage(c, onBack)
     }
 }
 

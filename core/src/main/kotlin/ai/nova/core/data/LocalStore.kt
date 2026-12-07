@@ -34,15 +34,16 @@ class LocalStore(
     val shopping = SqlShoppingRepository(db, stamp, changes, dispatcher)
     val routines = SqlRoutineRepository(db, stamp, changes, dispatcher)
     val secrets = SecretNoteStore(db, dispatcher) { time.now() }
-    /** Вода, лекарства, привычки — только на телефоне. */
-    val habits = ai.nova.core.health.HabitStore(db, dispatcher)
+    /** Вода, лекарства, привычки, шаги и сон: собираются на телефоне, синхронизируются между устройствами. */
+    val habits = ai.nova.core.health.HabitStore(db, stamp, changes, dispatcher)
     /** Состояние агента: многошаговые задачи, шаги и контекст. */
     val agent = ai.nova.core.agent.AgentStore(db, dispatcher)
     /** Сохранённые рецепты и идущая готовка. */
     val cooking = CookingStore(db, dispatcher)
 
     /** Порядок важен только для удобства отладки; таблицы независимы. */
-    val syncTables: List<SyncableTable> = listOf(notes, expenses, tasks, reminders, memories, conversations, shopping, routines)
+    val syncTables: List<SyncableTable> =
+        listOf(notes, expenses, tasks, reminders, memories, conversations, shopping, routines, habits)
 
     suspend fun cursor(table: String): String? = withContext(dispatcher) { db.syncStateQueries.selectCursor(table).executeAsOneOrNull() }
     suspend fun setCursor(table: String, value: String) = withContext(dispatcher) { db.syncStateQueries.upsertCursor(table, value); Unit }

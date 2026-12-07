@@ -93,41 +93,100 @@ enum class Persona(val wire: String, val title: String, val hint: String) {
         }
     }
 
-    /** Ответ на приветствие, «как дела», «спасибо», «пока» в своём характере; null — обычный ответ. */
-    fun smallTalk(text: String, hour: Int, userName: String?, moodLow: Boolean): String? {
+    /**
+     * Ответ на живую реплику в своём характере; null — это не разговор, а команда или вопрос.
+     *
+     * Видов реплик много: приветствие, «как дела», благодарность, согласие, похвала, прощание,
+     * «ты тут?», «я устал», «кто ты», извинение, да/нет и смех. Все они узнаются в [SmallTalk],
+     * поэтому даже без модели человек получает ответ, а не «модель не ответила».
+     */
+    fun smallTalk(text: String, hour: Int, userName: String?, moodLow: Boolean, assistantName: String? = null): String? {
         val n = RuTokenizer.normalize(text).trim().trimEnd('?', '!', '.')
         val name = userName?.let { ", $it" } ?: ""
         val care = if (moodLow) " Последние дни, вижу, были непростыми. Если захотите — подышим пару минут: скажите «давай подышим»." else ""
-        val hello = Regex("""^(?:привет|приветик|здравствуй|здравствуйте|хай|добрый день|добрый вечер)$""").matches(n)
-        val howAreYou = Regex("""^(?:как дела|как ты|как поживаешь|как настроение|как жизнь)$""").matches(n) ||
-            // «Всё хорошо, спасибо, а как у тебя?» — сначала ответили нам, потом спрашивают в ответ.
-            Regex("""^(?:(?:вс[её]|все)\s+)?(?:хорошо|отлично|нормально|неплохо|плохо|так себе)?[,\s]*(?:(?:спасибо|благодарю)[,\s]*)?(?:а\s+)?(?:как\s+(?:у\s+тебя(?:\s+(?:дела|делишки|жизнь|настроение|сам\w*))?|ты|дела|поживаешь|настроение|жизнь)|у\s+тебя\s+как(?:\s+дела)?)$""").matches(n)
-        val thanks = Regex("""^(?:спасибо|благодарю|спасиб|пасиб|спасибо большое|большое спасибо|спасибо тебе)$""").matches(n)
-        val bye = Regex("""^(?:пока|до свидания|до завтра)$""").matches(n)
+        val kind = ai.nova.core.nlp.SmallTalk.kind(text, assistantName) ?: return null
+        val seed = n.length + hour
         return when (this) {
-            CARING -> when {
-                hello -> when (hour) {
+            CARING -> when (kind) {
+                ai.nova.core.nlp.SmallTalk.Kind.GREETING -> when (hour) {
                     in 5..11 -> "Доброе утро$name! Как спалось?"
                     in 12..17 -> "Добрый день$name! Чем помочь?"
                     in 18..22 -> "Добрый вечер$name! Как прошёл день?"
                     else -> "Привет$name. Поздно уже — не забудьте отдохнуть."
                 } + care
-                howAreYou -> "У меня всё хорошо, спасибо, что спросили. А у вас как?$care"
-                else -> null
+                ai.nova.core.nlp.SmallTalk.Kind.HOW_ARE_YOU -> "У меня всё хорошо, спасибо, что спросили. А у вас как?$care"
+                ai.nova.core.nlp.SmallTalk.Kind.THANKS -> "Всегда пожалуйста$name. Если что-то ещё понадобится — я рядом."
+                ai.nova.core.nlp.SmallTalk.Kind.ACK -> "Хорошо$name."
+                ai.nova.core.nlp.SmallTalk.Kind.YES -> "Хорошо$name. Скажите, что сделать."
+                ai.nova.core.nlp.SmallTalk.Kind.NO -> "Поняла$name. Ничего не делаю."
+                ai.nova.core.nlp.SmallTalk.Kind.BYE -> "Хорошего дня$name. Буду рядом."
+                ai.nova.core.nlp.SmallTalk.Kind.PRAISE -> "Спасибо$name, мне приятно. Стараюсь для вас."
+                ai.nova.core.nlp.SmallTalk.Kind.PRESENCE -> "Я здесь$name, слушаю вас."
+                ai.nova.core.nlp.SmallTalk.Kind.APOLOGY -> "Всё в порядке$name. Скажите, что нужно сделать."
+                ai.nova.core.nlp.SmallTalk.Kind.FEELING_LOW -> "Понимаю. Не берите всё на себя — дела подождут. Хотите, запишу, что тревожит, или просто помолчим рядом?"
+                ai.nova.core.nlp.SmallTalk.Kind.FEELING_GOOD -> "Как хорошо! Пусть день таким и остаётся."
+                ai.nova.core.nlp.SmallTalk.Kind.SELF_QUESTION ->
+                    "Я ${assistantName ?: "Нова"} — приложение-помощник, то самое, в котором вы сейчас говорите: задачи, напоминания, заметки, расходы, погода, маршруты, здоровье и разговоры — всё голосом."
+                ai.nova.core.nlp.SmallTalk.Kind.CREATOR ->
+                    "Меня собрал Саня из Новосибирска — и придумал мне голос, сферу и все привычки."
+                ai.nova.core.nlp.SmallTalk.Kind.WHAT_DOING ->
+                    "Стою рядом и слежу за вашим днём: напоминания, записи, дела. Позовёте — подключусь."
+                ai.nova.core.nlp.SmallTalk.Kind.JOKE -> listOf(
+                    "Держите: «Врач говорит пациенту — вам нужно меньше работать. Пациент: а можно рецепт, чтобы начальник поверил?» Ну хоть чуть-чуть развеселила?",
+                    "Шучу по-домашнему: «Муж спрашивает — ты где? — На кухне. — А почему тихо? — Я отдыхаю». Отдыхайте и вы, я подожду.",
+                    "У меня своя шутка: я не устаю, но очень хорошо понимаю тех, кто устаёт. Скажите, если пора передохнуть — напомню.",
+                )[seed % 3]
+                ai.nova.core.nlp.SmallTalk.Kind.LAUGH -> "Рада, что подняла настроение$name."
             }
-            BUSINESS -> when {
-                hello -> "Слушаю."
-                howAreYou -> "Работаю. Что нужно сделать?"
-                thanks -> "Пожалуйста."
-                bye -> "До связи."
-                else -> null
+            BUSINESS -> when (kind) {
+                ai.nova.core.nlp.SmallTalk.Kind.GREETING -> "Слушаю."
+                ai.nova.core.nlp.SmallTalk.Kind.HOW_ARE_YOU -> "Работаю. Что нужно сделать?"
+                ai.nova.core.nlp.SmallTalk.Kind.THANKS -> "Пожалуйста."
+                ai.nova.core.nlp.SmallTalk.Kind.ACK -> "Хорошо."
+                ai.nova.core.nlp.SmallTalk.Kind.YES -> "Принято. Что сделать?"
+                ai.nova.core.nlp.SmallTalk.Kind.NO -> "Понятно. Отменяю."
+                ai.nova.core.nlp.SmallTalk.Kind.BYE -> "До связи."
+                ai.nova.core.nlp.SmallTalk.Kind.PRAISE -> "Принято. Что дальше по плану?"
+                ai.nova.core.nlp.SmallTalk.Kind.PRESENCE -> "На связи."
+                ai.nova.core.nlp.SmallTalk.Kind.APOLOGY -> "Не страшно. Что нужно сделать?"
+                ai.nova.core.nlp.SmallTalk.Kind.FEELING_LOW -> "Учту. Скажите, что важно сделать сегодня, остальное перенесём."
+                ai.nova.core.nlp.SmallTalk.Kind.FEELING_GOOD -> "Хорошо. Что по делу?"
+                ai.nova.core.nlp.SmallTalk.Kind.SELF_QUESTION ->
+                    "Я ${assistantName ?: "Нова"}, приложение-помощник. Планы, записи, напоминания, расходы, погода, маршруты — голосом."
+                ai.nova.core.nlp.SmallTalk.Kind.CREATOR -> "Автор — Саня, Новосибирск. Что нужно сделать?"
+                ai.nova.core.nlp.SmallTalk.Kind.WHAT_DOING -> "Жду задачу. Готов принять её голосом."
+                ai.nova.core.nlp.SmallTalk.Kind.JOKE -> listOf(
+                    "«Совещание, которое могло быть письмом» — классика жанра. Могу заменить его заметкой.",
+                    "Пунктуальность — когда вы пришли вовремя, а остальные ещё нет.",
+                    "Оптимист видит стакан наполовину полным, пессимист — наполовину пустым. Я вижу задачу на два пункта.",
+                )[seed % 3]
+                ai.nova.core.nlp.SmallTalk.Kind.LAUGH -> "Рад, что зашло. Что по делу?"
             }
-            PLAYFUL -> when {
-                hello -> listOf("Привет-привет$name! Я тут, свежая и бодрая.", "О, кто пришёл! Привет$name!", "Приветики$name! Чем займёмся?")[(hour + n.length) % 3] + care
-                howAreYou -> "Лучше всех: батарейка у вас, а заряд бодрости у меня. А у вас?$care"
-                thanks -> listOf("Обращайтесь, я для этого и живу. Ну, работаю.", "Всегда пожалуйста! Чаевые принимаю добрыми словами.", "Пустяки, мне только в радость!")[n.length % 3]
-                bye -> "Пока-пока! Буду скучать… ну, в режиме ожидания."
-                else -> null
+            PLAYFUL -> when (kind) {
+                ai.nova.core.nlp.SmallTalk.Kind.GREETING -> listOf("Привет-привет$name! Я тут, свежая и бодрая.", "О, кто пришёл! Привет$name!", "Приветики$name! Чем займёмся?")[seed % 3] + care
+                ai.nova.core.nlp.SmallTalk.Kind.HOW_ARE_YOU -> "Лучше всех: батарейка у вас, а заряд бодрости у меня. А у вас?$care"
+                ai.nova.core.nlp.SmallTalk.Kind.THANKS -> listOf("Обращайтесь, я для этого и живу. Ну, работаю.", "Всегда пожалуйста! Чаевые принимаю добрыми словами.", "Пустяки, мне только в радость!")[seed % 3]
+                ai.nova.core.nlp.SmallTalk.Kind.ACK -> "Принято! В смысле — хорошо, я поняла."
+                ai.nova.core.nlp.SmallTalk.Kind.YES -> "Есть! Говорите, что делаем."
+                ai.nova.core.nlp.SmallTalk.Kind.NO -> "Как скажете. Я в режиме ожидания — красивом."
+                ai.nova.core.nlp.SmallTalk.Kind.BYE -> "Пока-пока! Буду скучать… ну, в режиме ожидания."
+                ai.nova.core.nlp.SmallTalk.Kind.PRAISE -> "Ой, я аж засветилась! Спасибо."
+                ai.nova.core.nlp.SmallTalk.Kind.PRESENCE -> "Тут я, тут. Даже сферой свечу."
+                ai.nova.core.nlp.SmallTalk.Kind.APOLOGY -> "Да ничего страшного! Я не обидчивая, я электронная."
+                ai.nova.core.nlp.SmallTalk.Kind.FEELING_LOW -> "Обнимаю виртуально. Хотите, включу музыку или просто поболтаем?"
+                ai.nova.core.nlp.SmallTalk.Kind.FEELING_GOOD -> "Вот это настрой! Так держать."
+                ai.nova.core.nlp.SmallTalk.Kind.SELF_QUESTION ->
+                    "Я ${assistantName ?: "Нова"} — приложение, местный универсал: и напомню, и запишу, и маршрут найду."
+                ai.nova.core.nlp.SmallTalk.Kind.CREATOR ->
+                    "Меня собрал Саня из Новосибирска. Говорит, для себя — а получилась я, с характером$name."
+                ai.nova.core.nlp.SmallTalk.Kind.WHAT_DOING ->
+                    "Держу сферу тёплой и жду повода что-нибудь сделать. Повод есть?"
+                ai.nova.core.nlp.SmallTalk.Kind.JOKE -> listOf(
+                    "Почему у меня нет карманов? Потому что все заметки я ношу в голове — и ни одной не теряю.",
+                    "Спросили меня: «Ты умная?» Отвечаю: «Я не умная, я полезная. Это надёжнее».",
+                    "Мой любимый вид спорта — нажимать «напомнить» и смотреть, как вы всё успеваете.",
+                )[seed % 3]
+                ai.nova.core.nlp.SmallTalk.Kind.LAUGH -> "Смеёмся вместе! Мне идёт роль комика."
             }
         }
     }

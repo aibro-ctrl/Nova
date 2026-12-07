@@ -41,6 +41,17 @@ class DesktopInfraTest {
         assertEquals(3, again.speechRate)
     }
 
+    @Test fun wakeWordAndWidgetSwitchesPersist() {
+        // Пункт «wake word и виджет на компьютере»: оба выключателя переживают перезапуск.
+        val file = File(dir, "settings.properties")
+        val s = DesktopSettings(file)
+        s.update { it.copy(wakeWord = true, widgetOn = true) }
+        s.flush()
+        val again = DesktopSettings(file).value
+        assertTrue(again.wakeWord)
+        assertTrue(again.widgetOn)
+    }
+
     @Test fun settingsAreWrittenInBackground() {
         val file = File(dir, "settings.properties")
         val s = DesktopSettings(file)
@@ -132,6 +143,26 @@ class DesktopInfraTest {
             assertEquals("Пора: задача", shown.single().title)
             assertEquals("Созвон", shown.single().text)
             assertTrue(c.store.reminders.active().isEmpty())
+        } finally {
+            c.close()
+        }
+    }
+
+    @Test fun missedRoutineIsReportedNotSwallowed() = runBlocking {
+        // Сценарий, опоздавший на несколько часов, не выполняем — но человек должен узнать, что он был.
+        val c = DesktopContainer(dir)
+        try {
+            c.store.reminders.create(
+                ai.nova.core.model.Routine.SCHEDULE_PREFIX + "утренняя сводка",
+                Instant.now().minus(java.time.Duration.ofHours(5)), null, c.time.zone().id,
+            )
+            val shown = ArrayList<ReminderTicker.Fired>()
+            ReminderTicker(c) { shown += it }.tick()
+            val fired = assertNotNull(shown.singleOrNull(), shown.toString())
+            assertEquals("Сценарий: утренняя сводка", fired.title)
+            assertTrue(fired.text.startsWith("Пропущен: должен был сработать в "), fired.text)
+            assertTrue(fired.text.contains("выполнить сейчас"), fired.text)
+            assertTrue(c.store.reminders.active().isEmpty(), "пропущенный сценарий снят с расписания")
         } finally {
             c.close()
         }

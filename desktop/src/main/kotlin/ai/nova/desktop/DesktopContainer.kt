@@ -106,6 +106,13 @@ class DesktopContainer(val dataDir: File = defaultDataDir()) {
     val executor = ActionExecutor(
         store.notes, store.expenses, store.tasks, store.reminders, store.memories, search, resolver, scheduler, time, device,
         shopping = store.shopping, routines = store.routines, secrets = store.secrets,
+        userFacts = {
+            val st = settings.value
+            listOfNotNull(
+                st.userName.takeIf { it.isNotBlank() }?.let { "Имя: $it" },
+                st.city.takeIf { it.isNotBlank() }?.let { "Город: $it" },
+            )
+        },
     )
 
     private val skillHost = object : SkillHost {
@@ -408,7 +415,36 @@ class DesktopContainer(val dataDir: File = defaultDataDir()) {
         },
         profile = profile,
         userId = { auth.userId },
+        // Здоровье принимаем, только если человек сам разрешил передачу в настройках.
+        // Здоровье едет строками «заметок» под ключом «health»: тумблер в настройках его выключает.
+        tableEnabled = { key -> key != "health" || settings.state.value.healthShare },
     )
+
+    /**
+     * Приём здоровья с телефона по домашней сети: код показан в разделе «Здоровье».
+     *
+     * Код один и тот же между запусками: телефон запоминает его и отправляет данные сам, как только
+     * оказывается в одной сети с компьютером. Новый код — кнопкой «Новый код» (старый телефон отвяжется).
+     */
+    val healthReceiver = ai.nova.desktop.health.HealthReceiver(store.habits, scope, code = healthCode())
+
+    private fun healthCode(): String {
+        val saved = settings.value.healthCode
+        if (saved.length == ai.nova.core.health.HealthTransfer.CODE_LENGTH) return saved
+        val fresh = ai.nova.core.health.HealthTransfer.randomCode()
+        settings.update { it.copy(healthCode = fresh) }
+        return fresh
+    }
+
+    /** Новый код приёма: старые телефоны перестанут отправлять данные без нового кода с экрана. */
+    fun renewHealthCode(): String {
+        val fresh = ai.nova.core.health.HealthTransfer.randomCode()
+        settings.update { it.copy(healthCode = fresh) }
+        healthReceiver.stop()
+        healthReceiver.setCode(fresh)
+        if (settings.value.healthShare) healthReceiver.start()
+        return fresh
+    }
 
     val syncStatus: StateFlow<SyncStatus> get() = syncEngine.status
 

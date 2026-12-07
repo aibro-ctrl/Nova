@@ -551,18 +551,31 @@ class WeatherService(private val http: HttpClient) {
             when (q.aspect) {
                 WeatherQuery.Aspect.RAIN, WeatherQuery.Aspect.UMBRELLA -> {
                     // «Идёт ли сейчас дождь» — сначала то, что за окном.
-                    if (q.date == null && f.code != null && isRain(f.code)) {
-                        return "Да, сейчас$whereIn ${describe(f.code)}. ${if (q.aspect == WeatherQuery.Aspect.UMBRELLA) "Зонт лучше взять." else "Возьмите зонт."}"
+                    if (q.date == null && f.code != null && isRain(f.code) && (f.temp ?: 0.0) > 0.5) {
+                        val take = if (q.aspect == WeatherQuery.Aspect.UMBRELLA) "Зонт лучше взять." else "Возьмите зонт."
+                        return "Да, сейчас$whereIn ${describe(f.code)}. $take"
                     }
                     val d = target ?: return "${where}не удалось получить прогноз."
                     val chance = d.rainChance ?: 0
-                    val rainy = isRain(d.code) || chance >= 50
-                    return when {
-                        rainy -> "Да, $dayWord$whereIn вероятен дождь — $chance%. ${if (q.aspect == WeatherQuery.Aspect.UMBRELLA) "Зонт лучше взять." else "Возьмите зонт."}"
-                        chance >= 30 -> "Возможно: $dayWord$whereIn вероятность дождя $chance%. Зонт на всякий случай не помешает."
-                        isSnow(d.code) -> "Дождя не будет, но $dayWord$whereIn ожидается ${describe(d.code)}."
-                        else -> "Нет, $dayWord$whereIn дождя не ожидается${if (chance > 0) " (вероятность $chance%)" else ""}. ${if (q.aspect == WeatherQuery.Aspect.UMBRELLA) "Зонт не нужен." else ""}".trim()
+                    // Ниже нуля с неба падает снег, а не вода: зонт в такой день бесполезен,
+                    // поэтому в мороз отвечаем про одежду, а не про зонт.
+                    val snow = isSnow(d.code) || (chance >= 50 && d.max <= 1.0)
+                    val rainy = isRain(d.code) || (chance >= 50 && !snow)
+                    val advice = WeatherAdvice.forDay(d, if (q.date == null) f.feels else null)
+                    // Совет уже мог сказать про зонт — второй раз не повторяем и не противоречим себе.
+                    val mentionsUmbrella = advice.contains("зонт", ignoreCase = true)
+                    val about = when {
+                        q.aspect != WeatherQuery.Aspect.UMBRELLA -> if (rainy && !mentionsUmbrella) " Возьмите зонт." else ""
+                        mentionsUmbrella -> ""
+                        rainy -> " Зонт лучше взять."
+                        else -> " Зонт не нужен."
                     }
+                    return when {
+                        snow -> "Нет, дождя нет: $dayWord$whereIn ${describe(d.code)}, от ${deg(d.min)} до ${deg(d.max)}.$about $advice"
+                        rainy -> "Да, $dayWord$whereIn вероятен дождь — $chance%.$about".trim()
+                        chance >= 30 -> "Возможно: $dayWord$whereIn вероятность дождя $chance%.$about $advice"
+                        else -> "Нет, $dayWord$whereIn дождя не ожидается${if (chance > 0) " (вероятность $chance%)" else ""}.$about"
+                    }.replace("  ", " ").trim()
                 }
                 WeatherQuery.Aspect.SNOW -> {
                     val d = target ?: return "${where}не удалось получить прогноз."
@@ -593,20 +606,47 @@ class WeatherService(private val http: HttpClient) {
                     parts += s
                 }
                 if (parts.isEmpty()) return "${where}не удалось получить прогноз."
-                return where + parts.joinToString(". ") { it.replaceFirstChar { c -> c.uppercase() } } + "." 
+                val advice = target?.let { WeatherAdvice.forDay(it, f.feels) }.orEmpty()
+                return where + parts.joinToString(". ") { it.replaceFirstChar { c -> c.uppercase() } } + "." +
+                    if (advice.isEmpty()) "" else " $advice" 
             }
             val d = target ?: return "${where}не удалось получить прогноз."
             val head = "${dayWord.replaceFirstChar { it.uppercase() }}, ${dayMonth(d.date)}$whereIn"
             var body = "от ${deg(d.min)} до ${deg(d.max)}, ${describe(d.code)}"
             d.rainChance?.takeIf { it >= 20 }?.let { body += ", вероятность осадков $it%" }
             wind(d.wind)?.let { body += ", $it" }
-            val advice = when {
-                isRain(d.code) || (d.rainChance ?: 0) >= 60 -> " Зонт пригодится."
-                d.max <= -10 -> " Одевайтесь теплее."
-                d.max >= 28 -> " Будет жарко — не забудьте воду."
-                else -> ""
-            }
-            return "$head: $body.$advice"
+            val advice = WeatherAdvice.forDay(d, if (q.date == null) f.feels else null)
+            return "$head: $body." + if (advice.isEmpty()) "" else " $advice"
         }
+    }
+}
+
+/**
+ * Что взять с собой и как одеться. Совет зависит от того, что именно падает с неба:
+ * зонт нужен только для дождя, а в мороз и снег он бесполезен — там важнее шапка и перчатки.
+ */
+object WeatherAdvice {
+    /** Совет на день; пустая строка — советовать нечего. */
+    fun forDay(d: WeatherService.Day, feels: Double? = null): String {
+        val chance = d.rainChance ?: 0
+        val wet = WeatherService.isRain(d.code) || WeatherService.isSnow(d.code) || chance >= 50
+        val snow = WeatherService.isSnow(d.code) || (wet && d.max <= 1.0)
+        val rain = WeatherService.isRain(d.code) || (wet && !snow && d.max > 1.0)
+        val cold = feels ?: d.max
+        val tips = ArrayList<String>()
+        when {
+            cold <= -20 -> tips += "на улице сильный мороз: пуховик, шапка, перчатки и шарф на лицо"
+            cold <= -10 -> tips += "мороз: пуховик, шапка и перчатки"
+            cold <= -3 -> tips += "прохладно: шапка и перчатки не помешают"
+            cold >= 28 -> tips += "жарко — возьмите воду"
+        }
+        when {
+            snow -> tips += "снег: зонт не нужен, обувь лучше тёплую и нескользящую"
+            rain -> tips += "возьмите зонт"
+            chance >= 40 && d.min <= -1 && d.max <= 2 -> tips += "на дорогах скользко — обувь лучше нескользящую"
+        }
+        if ((d.wind ?: 0.0) >= 12.0) tips += "сильный ветер — одевайтесь с запасом"
+        if (tips.isEmpty()) return ""
+        return tips.joinToString(". ") { it.replaceFirstChar { c -> c.uppercase() } } + "."
     }
 }

@@ -2,6 +2,7 @@ package ai.nova.app.ui.nav
 
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Event
+import androidx.compose.material.icons.outlined.MonitorHeart
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.Payments
 import androidx.compose.material.icons.outlined.Settings
@@ -20,6 +21,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 enum class Tab(val title: String, val icon: ImageVector) {
     HOME("Нова", Icons.Outlined.GraphicEq),
     RECORDS("Записи", Icons.AutoMirrored.Outlined.StickyNote2),
+    HEALTH("Здоровье", Icons.Outlined.MonitorHeart),
     PLANS("Планы", Icons.Outlined.Event),
     EXPENSES("Расходы", Icons.Outlined.Payments),
     SETTINGS("Настройки", Icons.Outlined.Settings),

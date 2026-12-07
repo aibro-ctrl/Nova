@@ -1,0 +1,9 @@
+-- 3.10: журнал здоровья участвует в синхронизации между устройствами.
+-- Телефон собирает шаги, сон и пульс, компьютер получает сводку и хранит её у себя.
+ALTER TABLE habit_log ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE habit_log ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE habit_log ADD COLUMN dirty INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE habit_log ADD COLUMN synced_updated_at INTEGER;
+
+-- Старые записи получают метку времени замера: иначе они выглядят «старше» серверных.
+UPDATE habit_log SET updated_at = at WHERE updated_at = 0;

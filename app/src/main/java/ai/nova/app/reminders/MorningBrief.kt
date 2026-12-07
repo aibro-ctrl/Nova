@@ -13,6 +13,7 @@ import java.time.LocalTime
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.util.concurrent.TimeUnit
+import ai.nova.core.model.userVisibleReminders
 
 /**
  * Утренняя сводка: в 8:30 задачи на сегодня, просроченные и напоминания дня.
@@ -52,7 +53,7 @@ object MorningBrief {
         val dueToday = tasks.filter { it.dueDate == today }
         val overdue = tasks.filter { it.dueDate?.isBefore(today) == true }
         val reminders = if (ai.nova.core.health.BriefBlocks.on(blocks, ai.nova.core.health.BriefBlocks.REMINDERS)) {
-            c.store.reminders.active().filter { it.triggerAt.atZone(zone).toLocalDate() == today }.sortedBy { it.triggerAt }
+            c.store.reminders.active().userVisibleReminders().filter { it.triggerAt.atZone(zone).toLocalDate() == today }.sortedBy { it.triggerAt }
         } else emptyList()
         val weather = if (ai.nova.core.health.BriefBlocks.on(blocks, ai.nova.core.health.BriefBlocks.WEATHER)) {
             runCatching { c.skills.weatherLine(c.assistantSettings()) }.getOrNull()

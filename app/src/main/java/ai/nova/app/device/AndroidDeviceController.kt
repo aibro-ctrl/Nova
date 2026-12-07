@@ -77,6 +77,8 @@ class AndroidDeviceController(
     private val streetPlaces: StreetPlaces? = null,
     /** Где телефон сейчас — чтобы ближайшее место искать рядом, а не в другом городе. */
     private val here: suspend () -> Pair<Double, Double>? = { null },
+    /** «Где часы», «найди часы»: звоним на приложение Нова на часах. */
+    private val watchFinder: ai.nova.app.health.WatchFinder? = null,
 ) : DeviceController {
 
     private val players = ai.nova.app.media.OtherPlayers(context)
@@ -183,6 +185,14 @@ class AndroidDeviceController(
                         ringing != null -> DeviceResult("Выключила будильник ${RuFormat.time(ringing.time)}.")
                         else -> DeviceResult("Включённых будильников нет — ${if (c.delete) "удалять" else "выключать"} нечего.")
                     }
+                }
+            }
+            DeviceCommand.FindWatch -> {
+                val finder = watchFinder
+                if (finder == null) DeviceResult("На этом устройстве я не умею искать часы.", ok = false)
+                else {
+                    val found = finder.find()
+                    DeviceResult(found.text, ok = found.ok)
                 }
             }
             DeviceCommand.Silence -> {

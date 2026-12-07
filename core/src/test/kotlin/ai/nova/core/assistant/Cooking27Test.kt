@@ -103,6 +103,15 @@ class Cooking27Test {
         assertTrue(!r.text.startsWith("Продолжаем"), r.text)
     }
 
+    @Test fun asksToResumeWhenNothingIsCooking() = runTest {
+        val e = env()
+        val r = e.engine.handle("продолжим готовить")
+        assertTrue(r.text.contains("ничего не готовим"), r.text)
+        assertTrue(!r.text.contains("Модель не ответила"), r.text)
+        // Одинокое «дальше» готовка не перехватывает: так просят продолжить прошлый ответ.
+        assertTrue(!e.engine.handle("дальше").text.contains("ничего не готовим"))
+    }
+
     @Test fun findsSavedRecipeWithoutInternet() = runTest {
         val e = env()
         e.engine.handle("как приготовить плов")

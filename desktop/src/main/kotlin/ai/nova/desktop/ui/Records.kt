@@ -1,6 +1,5 @@
 package ai.nova.desktop.ui
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -45,14 +44,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ai.nova.core.assistant.RuFormat
-import ai.nova.core.health.HabitEntry
-import ai.nova.core.health.Vitals
 import ai.nova.core.model.MemoryItem
 import ai.nova.core.model.Note
 import ai.nova.core.model.NoteKind
@@ -60,7 +54,6 @@ import ai.nova.core.search.SearchHit
 import ai.nova.desktop.DesktopContainer
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 
@@ -115,7 +108,7 @@ fun RecordsScreen(c: DesktopContainer) {
                         )
                         if (query.isBlank()) {
                             Segmented(
-                                listOf(0 to "Заметки · ${notes.size}", 1 to "Идеи · ${ideas.size}", 2 to "Память · ${memories.size}", 3 to "Здоровье"),
+                                listOf(0 to "Заметки · ${notes.size}", 1 to "Идеи · ${ideas.size}", 2 to "Память · ${memories.size}"),
                                 segment, { segment = it }, Modifier.padding(top = 14.dp, bottom = 4.dp),
                             )
                         }
@@ -148,7 +141,7 @@ fun RecordsScreen(c: DesktopContainer) {
                         }
                         items(list, key = { it.id }) { n -> NoteCard(n, onOpen = { editing = n }, onDelete = { deleting = n }) }
                     }
-                    2 -> item(span = { GridItemSpan(maxLineSpan) }) {
+                    else -> item(span = { GridItemSpan(maxLineSpan) }) {
                         if (memories.isEmpty()) {
                             EmptyState(Icons.Rounded.Psychology, "Пока ничего не запомнила", "Нажмите «Запомнить» или скажите: «$name, запомни, что я люблю зелёный чай»")
                         } else {
@@ -161,7 +154,6 @@ fun RecordsScreen(c: DesktopContainer) {
                             }
                         }
                     }
-                    else -> item(span = { GridItemSpan(maxLineSpan) }) { HealthPane(c, name) }
                 }
             }
         }
@@ -293,89 +285,5 @@ private fun NoteCard(n: Note, onOpen: () -> Unit, onDelete: () -> Unit) {
             modifier = Modifier.weight(1f).padding(top = 10.dp),
         )
         Text(RuFormat.date(n.updatedAt.atZone(ZoneId.systemDefault()).toLocalDate(), LocalDate.now()).removePrefix("в "), style = MaterialTheme.typography.labelSmall)
-    }
-}
-
-// ---------------------------------------------------------------- Здоровье
-
-/** Здоровье за 30 дней, как на телефоне: давление, пульс, вес, сон — графики и последние значения. */
-@Composable
-private fun HealthPane(c: DesktopContainer, name: String) {
-    var bp by remember { mutableStateOf<List<HabitEntry>>(emptyList()) }
-    var pulse by remember { mutableStateOf<List<HabitEntry>>(emptyList()) }
-    var weight by remember { mutableStateOf<List<HabitEntry>>(emptyList()) }
-    var sleep by remember { mutableStateOf<List<HabitEntry>>(emptyList()) }
-    var loaded by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
-        val from = Instant.now().minusSeconds(30L * 24 * 3600)
-        bp = c.store.habits.since(from, Vitals.BP)
-        pulse = c.store.habits.since(from, Vitals.PULSE)
-        weight = c.store.habits.since(from, Vitals.WEIGHT)
-        sleep = c.store.habits.since(from, Vitals.SLEEP)
-        loaded = true
-    }
-    if (!loaded) return
-    if (bp.isEmpty() && pulse.isEmpty() && weight.isEmpty() && sleep.isEmpty()) {
-        EmptyState(Icons.Rounded.Favorite, "Пока нет замеров", "Скажите или напишите в чате: «давление 120 на 80», «пульс 72», «вес 68», «спала 7 часов».")
-        return
-    }
-    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            if (bp.isNotEmpty()) {
-                val dia = bp.map { e -> Regex("""^\d+/(\d+)""").find(e.name)?.groupValues?.get(1)?.toDoubleOrNull() ?: 0.0 }
-                ChartCard("Давление", bp.last().name.substringBefore(',').replace("/", " на "), listOf(bp.map { it.at to it.amount }, bp.mapIndexed { i, e -> e.at to dia[i] }), Modifier.weight(1f))
-            }
-            if (pulse.isNotEmpty()) ChartCard("Пульс", "${fmt(pulse.last().amount)} уд/мин", listOf(pulse.map { it.at to it.amount }), Modifier.weight(1f))
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            if (weight.isNotEmpty()) ChartCard("Вес", "${fmt(weight.last().amount)} кг", listOf(weight.map { it.at to it.amount }), Modifier.weight(1f))
-            if (sleep.isNotEmpty()) ChartCard(
-                "Сон", "${fmt(sleep.last().amount)} ч · в среднем ${fmt(Math.round(sleep.map { it.amount }.average() * 10) / 10.0)} ч",
-                listOf(sleep.map { it.at to it.amount }), Modifier.weight(1f),
-            )
-        }
-        Text(
-            "За последние 30 дней. Спросите $name: «какое у меня давление за неделю», «мой вес за месяц».",
-            style = MaterialTheme.typography.bodySmall,
-        )
-    }
-}
-
-private fun fmt(x: Double): String = if (x % 1.0 == 0.0) x.toLong().toString() else String.format(java.util.Locale("ru"), "%.1f", x)
-
-@Composable
-private fun ChartCard(title: String, value: String, series: List<List<Pair<Instant, Double>>>, modifier: Modifier) {
-    val p = palette
-    Panel(modifier) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
-            Text(value, style = MaterialTheme.typography.titleMedium.copy(color = p.accent), modifier = Modifier.padding(start = 12.dp))
-        }
-        val points = series.flatten()
-        if (points.size < 2) {
-            Text("Нужно хотя бы два замера, чтобы нарисовать график.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 10.dp))
-            return@Panel
-        }
-        val minX = points.minOf { it.first.toEpochMilli() }.toFloat()
-        val maxX = points.maxOf { it.first.toEpochMilli() }.toFloat().let { if (it == minX) minX + 1 else it }
-        val minY = points.minOf { it.second }.toFloat().let { it - maxOf(1f, it * 0.02f) }
-        val maxY = points.maxOf { it.second }.toFloat().let { it + maxOf(1f, it * 0.02f) }
-        Canvas(Modifier.fillMaxWidth().height(140.dp).padding(top = 14.dp)) {
-            fun at(pt: Pair<Instant, Double>) = Offset(
-                (pt.first.toEpochMilli() - minX) / (maxX - minX) * size.width,
-                size.height - (pt.second.toFloat() - minY) / (maxY - minY) * size.height,
-            )
-            for (i in 0..2) {
-                val y = size.height * i / 2f
-                drawLine(p.outline, Offset(0f, y), Offset(size.width, y), strokeWidth = 1f)
-            }
-            series.forEachIndexed { k, line ->
-                val color = if (k == 0) p.accent else p.accent2
-                val path = Path()
-                line.forEachIndexed { i, pt -> val o = at(pt); if (i == 0) path.moveTo(o.x, o.y) else path.lineTo(o.x, o.y) }
-                drawPath(path, color, style = Stroke(width = 3f))
-                line.forEach { drawCircle(color, radius = 4f, center = at(it)) }
-            }
-        }
     }
 }

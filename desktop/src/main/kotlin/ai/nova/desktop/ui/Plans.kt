@@ -92,8 +92,10 @@ fun PlansScreen(c: DesktopContainer) {
         1 -> open.filter { it.isOverdue(today, now) }
         else -> tasks.filter { it.done }.sortedByDescending { it.completedAt }
     }
-    val upcoming = remember(reminders) { reminders.filter { it.active }.sortedBy { it.triggerAt } }
-    val past = remember(reminders) { reminders.filter { !it.active }.sortedByDescending { it.lastFiredAt ?: it.triggerAt }.take(30) }
+    // Расписания сценариев — служебные записи: их место в «Сценариях», а не в списке напоминаний.
+    val shown = remember(reminders) { reminders.filter { !it.isRoutineSchedule } }
+    val upcoming = remember(shown) { shown.filter { it.active }.sortedBy { it.triggerAt } }
+    val past = remember(shown) { shown.filter { !it.active }.sortedByDescending { it.lastFiredAt ?: it.triggerAt }.take(30) }
     WithToast { toast ->
         Page {
             LazyColumn(contentPadding = PaddingValues(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {

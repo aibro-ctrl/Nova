@@ -18,8 +18,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.Dp
@@ -33,23 +35,22 @@ import kotlin.math.sin
 enum class OrbMode { IDLE, LISTENING, THINKING, SPEAKING, ERROR }
 
 /**
- * Organic Voice Orb — главный символ Нова.
- *
- * Мягкая асимметричная форма из нескольких полупрозрачных слоёв, тонкий внешний контур
- * и короткая звуковая волна внутри. Форма «дышит» даже в покое, при прослушивании
- * подстраивается под громкость голоса, при обработке запроса по контуру бежит волна.
+ * Фирменная сфера Нова — тот же знак, что на часах: мягкая асимметричная форма из полупрозрачных
+ * слоёв, тонкий контур и волна внутри. Цвет — свой у каждого состояния (покой — выбранное оформление,
+ * слушаю голубой, думаю фиолетовый, говорю янтарный, ошибка красная), поэтому состояние читается без слов.
+ * Палитра общая для телефона и компьютера — [ai.nova.core.util.OrbPalette]; часы остаются с мятным покоем.
  */
 @Composable
 fun AssistantOrb(mode: OrbMode, level: Float, modifier: Modifier = Modifier, size: Dp = 200.dp) {
-    val accent = LocalOrbColor.current ?: MaterialTheme.colorScheme.primary
-    val core by animateColorAsState(
-        if (mode == OrbMode.ERROR) MaterialTheme.colorScheme.error else accent,
-        tween(360), label = "orb-core",
+    // В покое сфера окрашена в выбранное оформление: она часть темы, а не отдельный знак.
+    val idle = ai.nova.core.util.OrbPalette.idleFor(
+        (LocalOrbColor.current ?: MaterialTheme.colorScheme.primary).toArgb().toLong() and 0xFFFFFFFFL,
     )
-    val layer by animateColorAsState(
-        if (mode == OrbMode.ERROR) MaterialTheme.colorScheme.error else accent,
-        tween(360), label = "orb-layer",
-    )
+    val tone = if (mode == OrbMode.IDLE) idle else ai.nova.core.util.OrbPalette.of(mode.name)
+    val top by animateColorAsState(Color(tone.top), tween(420), label = "orb-top")
+    val core by animateColorAsState(Color(tone.core), tween(420), label = "orb-core")
+    val deep by animateColorAsState(Color(tone.deep), tween(420), label = "orb-deep")
+    val ink by animateColorAsState(Color(tone.ink), tween(420), label = "orb-ink")
     // Разные состояния дают разный темп: обработка — живее, покой — почти незаметно.
     val period = when (mode) {
         OrbMode.THINKING -> 3000
@@ -91,23 +92,41 @@ fun AssistantOrb(mode: OrbMode, level: Float, modifier: Modifier = Modifier, siz
         }
         val r = radius * 0.94f * pulse
 
+        // Слушаю: тонкая дуга по краю — состояние видно даже краем глаза.
+        if (mode == OrbMode.LISTENING) {
+            drawArc(
+                color = core.copy(alpha = 0.30f),
+                startAngle = -90f,
+                sweepAngle = 360f, useCenter = false,
+                topLeft = Offset(cx - radius * 0.99f, cy - radius * 0.99f),
+                size = Size(radius * 1.98f, radius * 1.98f),
+                style = Stroke(width = 1.2.dp.toPx()),
+            )
+        }
         // Тонкий внешний контур: держит форму и не даёт слоям «расплываться».
         drawPath(
             organic(cx, cy, r, phase, wobble * 1.4f, seed = 1.7f),
-            core.copy(alpha = 0.32f),
+            core.copy(alpha = 0.45f),
             style = Stroke(width = 1.2.dp.toPx()),
         )
         // Полупрозрачные органические слои.
-        drawPath(organic(cx, cy, r * 0.88f, phase, wobble * 1.1f, seed = 3.1f), layer.copy(alpha = 0.08f))
-        drawPath(organic(cx, cy, r * 0.72f, phase, wobble * 0.9f, seed = 5.3f), layer.copy(alpha = 0.16f))
-        // Ядро — насыщенный бирюзовый.
-        drawPath(organic(cx, cy, r * 0.56f, phase, wobble * 0.6f, seed = 7.9f), core)
+        drawPath(organic(cx, cy, r * 0.88f, phase, wobble * 1.1f, seed = 3.1f), core.copy(alpha = 0.10f))
+        drawPath(organic(cx, cy, r * 0.72f, phase, wobble * 0.9f, seed = 5.3f), core.copy(alpha = 0.18f))
+        // Ядро — объёмный шар: свет сверху слева, тень в глубине.
+        drawPath(
+            organic(cx, cy, r * 0.56f, phase, wobble * 0.6f, seed = 7.9f),
+            brush = Brush.radialGradient(
+                colors = listOf(top, core, deep),
+                center = Offset(cx - r * 0.30f, cy - r * 0.30f),
+                radius = r * 1.5f,
+            ),
+        )
 
         // Обработка: по контуру бежит светлая дуга — «Нова думает».
         if (mode == OrbMode.THINKING && !compact) {
             val angle = phase * 360f
             drawArc(
-                color = Color.White.copy(alpha = 0.55f),
+                color = ink.copy(alpha = 0.60f),
                 startAngle = angle,
                 sweepAngle = 46f,
                 useCenter = false,
@@ -118,12 +137,12 @@ fun AssistantOrb(mode: OrbMode, level: Float, modifier: Modifier = Modifier, siz
         }
 
         // Звуковая волна внутри ядра.
-        drawWave(coreRadius = r * 0.56f, cx = cx, cy = cy, mode = mode, phase = phase, voice = voice, compact = compact)
+        drawWave(coreRadius = r * 0.56f, cx = cx, cy = cy, mode = mode, phase = phase, voice = voice, compact = compact, ink = ink)
     }
 }
 
 /** Волна из пяти скруглённых штрихов: читается как голос, но остаётся простой иконкой. */
-private fun DrawScope.drawWave(coreRadius: Float, cx: Float, cy: Float, mode: OrbMode, phase: Float, voice: Float, compact: Boolean) {
+private fun DrawScope.drawWave(coreRadius: Float, cx: Float, cy: Float, mode: OrbMode, phase: Float, voice: Float, compact: Boolean, ink: Color) {
     val bars = if (compact) 3 else 5
     val unit = coreRadius * (if (compact) 0.20f else 0.15f)
     val barWidth = unit * 0.62f
@@ -137,7 +156,7 @@ private fun DrawScope.drawWave(coreRadius: Float, cx: Float, cy: Float, mode: Or
         OrbMode.SPEAKING -> 0.62f
         OrbMode.ERROR -> 0f
     }
-    val color = Color.White.copy(alpha = if (mode == OrbMode.ERROR) 0.92f else 0.95f)
+    val color = ink.copy(alpha = if (mode == OrbMode.ERROR) 0.92f else 0.95f)
     if (mode == OrbMode.ERROR) {
         // Ошибка: ровная короткая линия вместо волны — спокойно и однозначно.
         val h = 2.dp.toPx().coerceAtLeast(1f)

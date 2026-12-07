@@ -1,30 +1,42 @@
--- 2.2: привычки и здоровье — вода, лекарства, отметки привычек. Хранится только на телефоне (не синхронизируется).
+-- 2.2: привычки и здоровье — вода, лекарства, отметки привычек.
 -- kind: water | pill | habit; name: «вода», «витамин D», «зарядка»; amount: стаканы / штуки.
+-- 3.10: журнал участвует в синхронизации между устройствами: телефон собирает данные, компьютер хранит сводку.
+-- Содержимое шифруется на устройстве, как и остальные записи.
 CREATE TABLE habit_log (
     id TEXT NOT NULL PRIMARY KEY,
     kind TEXT NOT NULL,
     name TEXT NOT NULL,
     amount REAL NOT NULL DEFAULT 1,
-    at INTEGER NOT NULL
+    at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL DEFAULT 0,
+    deleted INTEGER NOT NULL DEFAULT 0,
+    dirty INTEGER NOT NULL DEFAULT 1,
+    synced_updated_at INTEGER
 );
 
 CREATE INDEX habit_log_kind_idx ON habit_log(kind, at);
 
-insert:
-INSERT INTO habit_log VALUES ?;
-
--- Для восстановления из копии: запись с тем же id заменяется.
-restore:
+upsert:
 INSERT OR REPLACE INTO habit_log VALUES ?;
 
 selectSince:
-SELECT * FROM habit_log WHERE at >= ? ORDER BY at ASC;
+SELECT * FROM habit_log WHERE at >= ? AND deleted = 0 ORDER BY at ASC;
 
 selectKindSince:
-SELECT * FROM habit_log WHERE kind = ? AND at >= ? ORDER BY at ASC;
+SELECT * FROM habit_log WHERE kind = ? AND at >= ? AND deleted = 0 ORDER BY at ASC;
 
-deleteById:
-DELETE FROM habit_log WHERE id = ?;
+selectById:
+SELECT * FROM habit_log WHERE id = ?;
+
+selectDirty:
+SELECT * FROM habit_log WHERE dirty = 1;
+
+-- Все строки, включая удалённые: для резервной копии и синхронизации.
+selectEvery:
+SELECT * FROM habit_log;
+
+markSynced:
+UPDATE habit_log SET dirty = 0, synced_updated_at = :updatedAt WHERE id = :id AND updated_at = :updatedAt;
 
 deleteAll:
 DELETE FROM habit_log;

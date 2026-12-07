@@ -53,7 +53,8 @@ internal fun RoutinesPage(c: AppContainer, onBack: () -> Unit) {
         item(key = "routines") {
             Hint(
                 "Сценарий — одна фраза, за которой идёт несколько команд. Скажите «спокойной ночи» — " +
-                    "Нова поставит будильник и включит «не беспокоить».",
+                    "Нова поставит будильник и включит «не беспокоить». С временем запуска сценарий работает " +
+                    "как сводка: в выбранный час Нова сама выполнит всё отмеченное и расскажет голосом.",
                 Modifier.padding(bottom = 4.dp),
             )
             RoutinesSection(c)
@@ -223,14 +224,19 @@ internal fun RoutinesSection(c: AppContainer) {
         TextButton(onClick = {
             scope.launch {
                 val r = ai.nova.app.device.BirthdayImport.run(context, c)
+                val parts = listOfNotNull(
+                    r.fromContacts.takeIf { it > 0 }?.let { "$it из контактов" },
+                    r.fromCalendar.takeIf { it > 0 }?.let { "$it из календаря" },
+                )
                 val msg = when {
-                    r.permissionDenied -> "Нужен доступ к контактам, чтобы найти дни рождения"
-                    r.imported == 0 -> "Новых дней рождения в контактах не нашлось"
-                    else -> "Добавила ${ai.nova.core.assistant.RuFormat.count(r.imported, "день рождения", "дня рождения", "дней рождения")} — напомню накануне и в сам день"
+                    r.permissionDenied -> "Нужен доступ к контактам или календарю, чтобы найти дни рождения"
+                    r.imported == 0 && r.calendarSkipped -> "Новых дней рождения не нашлось. В календарь доступа нет — разрешите его, чтобы искать и там."
+                    r.imported == 0 -> "Новых дней рождения не нашлось"
+                    else -> "Добавила ${ai.nova.core.assistant.RuFormat.count(r.imported, "день рождения", "дня рождения", "дней рождения")} (${parts.joinToString(", ")}) — напомню накануне и в сам день"
                 }
                 android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_LONG).show()
             }
-        }) { Text("Дни рождения из контактов") }
+        }) { Text("Дни рождения из контактов и календаря") }
     }
     val missing = ROUTINE_TEMPLATES.filter { t -> routines.none { ai.nova.core.model.Routine.normalize(it.trigger) == ai.nova.core.model.Routine.normalize(t.first) } }
     if (missing.isNotEmpty()) {
@@ -259,6 +265,7 @@ private val ROUTINE_TEMPLATES = listOf(
 @Composable
 internal fun RoutineEditorDialog(c: AppContainer, editing: ai.nova.core.model.Routine?, onDismiss: () -> Unit) {
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     val original = editing?.commands.orEmpty()
     var trigger by remember { mutableStateOf(editing?.trigger.orEmpty()) }
     var selected by remember { mutableStateOf(ai.nova.core.assistant.RoutineBlocks.selectedIds(original)) }
@@ -284,7 +291,7 @@ internal fun RoutineEditorDialog(c: AppContainer, editing: ai.nova.core.model.Ro
             Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState())) {
                 NovaField(trigger, { trigger = it.take(60) }, "Когда сказать")
                 Text(
-                    "Скажите эту фразу — Нова выполнит всё отмеченное ниже. По расписанию сценарий запускается как напоминание.",
+                    "Скажите эту фразу — Нова выполнит всё отмеченное ниже. А в выбранное время сделает это сама, как сводку.",
                     style = captionStyle(),
                     modifier = Modifier.padding(top = 6.dp, bottom = 10.dp),
                 )
@@ -316,21 +323,27 @@ internal fun RoutineEditorDialog(c: AppContainer, editing: ai.nova.core.model.Ro
                 GroupDivider()
                 SwitchItem(
                     "Запускать по расписанию",
-                    if (scheduled) "Каждый день в ${ai.nova.app.reminders.BriefTimes.label(at)} — сама, без напоминания" else "Пока только по фразе",
+                    if (scheduled) "Каждый день в ${ai.nova.app.reminders.BriefTimes.label(at)} — сама, голосом, как сводка" else "Пока только по фразе",
                     scheduled,
                 ) { scheduled = it }
                 if (scheduled) {
-                    // Время меняется здесь же, без второго диалога: он перекрывал конструктор.
+                    var picking by remember { mutableStateOf(false) }
                     RowItem(
                         title = "Время запуска",
-                        subtitle = ai.nova.app.reminders.BriefTimes.label(at),
-                        trailing = {
-                            TextButton(onClick = { at = at.minusMinutes(15) }) { Text("−15") }
-                            TextButton(onClick = { at = at.plusMinutes(15) }) { Text("+15") }
-                        },
+                        subtitle = ai.nova.app.reminders.BriefTimes.label(at) + " · каждый день",
+                        trailing = { TextButton(onClick = { picking = true }) { Text("Изменить") } },
                     )
+                    if (picking) {
+                        BriefTimeDialog(
+                            initial = at,
+                            title = "Когда запускать сценарий",
+                            hint = "В это время Нова сама выполнит все команды сценария и расскажет их голосом.",
+                            onDismiss = { picking = false },
+                        ) { picked -> at = picked; picking = false }
+                    }
                     Text(
-                        "Повторяю каждый день. Ответ придёт уведомлением и останется в истории общения.",
+                        "Повторяю каждый день. Результат прозвучит целиком и останется в истории общения — " +
+                            "в списке напоминаний сценария не будет.",
                         style = captionStyle(),
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                     )
@@ -363,7 +376,20 @@ internal fun RoutineEditorDialog(c: AppContainer, editing: ai.nova.core.model.Ro
                 },
             ) { Text("Сохранить") }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } },
+        dismissButton = {
+            Row {
+                val saved = editing
+                if (saved != null) {
+                    TextButton(onClick = {
+                        scope.launch {
+                            ai.nova.app.reminders.ScenarioRun.now(context, c, saved.trigger)
+                            onDismiss()
+                        }
+                    }) { Text("Выполнить сейчас") }
+                }
+                TextButton(onClick = onDismiss) { Text("Отмена") }
+            }
+        },
     )
 }
 

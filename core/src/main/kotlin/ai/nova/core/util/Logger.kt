@@ -45,6 +45,11 @@ object Redactor {
         Regex("\\bsb_(?:secret|publishable)_[A-Za-z0-9_-]{6,}") to "sb_***",
         Regex("\\bAIza[0-9A-Za-z_-]{20,}") to "AIza***",
         Regex("(?i)(\"?(?:api[_-]?key|x-api-key|apikey|access_token|refresh_token|password|secret|authorization)\"?\\s*[:=]\\s*\"?)[^\"\\s,&}]+") to "$1***",
+        // Токены ботов и личные токены GitHub: в логах им делать нечего.
+        Regex("\\b\\d{8,10}:[A-Za-z0-9_-]{30,}\\b") to "***bot***",
+        Regex("\\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\\b") to "gh***",
+        // Адрес почты целиком не нужен: для разбора хватает домена.
+        Regex("[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+\\.[A-Za-z.]{2,})") to "***@$1",
     )
 
     fun redact(text: String): String = patterns.fold(text) { acc, (regex, replacement) -> regex.replace(acc, replacement) }

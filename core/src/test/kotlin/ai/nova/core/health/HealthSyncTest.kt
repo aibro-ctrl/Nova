@@ -1,0 +1,165 @@
+package ai.nova.core.health
+
+import ai.nova.core.data.LocalStore
+import ai.nova.core.db.NovaDatabase
+import ai.nova.core.model.NoteKind
+import ai.nova.core.sync.FakeSupabase
+import ai.nova.core.sync.HealthNotes
+import ai.nova.core.sync.SyncEngine
+import ai.nova.core.util.FixedTimeSource
+import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.test.runTest
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+/**
+ * Здоровье в синхронизации: телефон собрал шаги и сон — компьютер их получил и хранит.
+ * Отдельно проверяем передачу по домашней сети: формат сообщения должен читаться на другой стороне.
+ */
+class HealthSyncTest {
+    private val time = FixedTimeSource(Instant.parse("2026-12-05T09:00:00Z"), ZoneId.of("Europe/Moscow"))
+
+    private fun device(): LocalStore =
+        LocalStore(JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY).also { NovaDatabase.Schema.create(it) }, time, Dispatchers.Unconfined)
+
+    @Test fun stepsFromPhoneArriveOnComputer() = runTest {
+        val server = FakeSupabase()
+        val phone = device()
+        val pc = device()
+        val day = time.today()
+        val from = day.atStartOfDay(time.zone()).toInstant()
+        phone.habits.putDay(Vitals.STEPS, "счётчик телефона", 8_400.0, from, time.now())
+        phone.habits.putDay(Vitals.SLEEP, "Health Connect", 7.5, from, time.now())
+
+        SyncEngine(phone, server.remoteFor("user-a"), userId = { "user-a" }).sync()
+        SyncEngine(pc, server.remoteFor("user-a"), userId = { "user-a" }).sync()
+
+        val steps = pc.habits.since(from, Vitals.STEPS)
+        assertEquals(1, steps.size, "шаги доехали до компьютера")
+        assertEquals(8_400.0, steps.single().amount)
+        assertEquals(7.5, pc.habits.since(from, Vitals.SLEEP).single().amount)
+    }
+
+    @Test fun deletingStepsLeavesNoDataOnComputer() = runTest {
+        val server = FakeSupabase()
+        val phone = device()
+        val pc = device()
+        val from = time.today().atStartOfDay(time.zone()).toInstant()
+        val entry = phone.habits.putDay(Vitals.STEPS, "часы", 1_000.0, from, time.now())!!
+
+        SyncEngine(phone, server.remoteFor("user-a"), userId = { "user-a" }).sync()
+        SyncEngine(pc, server.remoteFor("user-a"), userId = { "user-a" }).sync()
+        assertEquals(1_000.0, pc.habits.since(from, Vitals.STEPS).single().amount)
+
+        phone.habits.delete(entry.id)
+        SyncEngine(phone, server.remoteFor("user-a"), userId = { "user-a" }).sync()
+        SyncEngine(pc, server.remoteFor("user-a"), userId = { "user-a" }).sync()
+        assertTrue(pc.habits.since(from, Vitals.STEPS).isEmpty(), "удаление шагов доехало удалением, а не нулём")
+    }
+
+    @Test fun healthRowsDoNotBecomeNotes() = runTest {
+        // Здоровье едет строками таблицы «заметки», но заметкой не становится: иначе шаги и вода
+        // появились бы в списке записей на компьютере.
+        val server = FakeSupabase()
+        val phone = device()
+        val pc = device()
+        val from = time.today().atStartOfDay(time.zone()).toInstant()
+        phone.habits.putDay(Vitals.STEPS, "счётчик телефона", 6_100.0, from, time.now())
+
+        SyncEngine(phone, server.remoteFor("user-a"), userId = { "user-a" }).sync()
+        SyncEngine(pc, server.remoteFor("user-a"), userId = { "user-a" }).sync()
+
+        assertTrue(pc.notes.all(null).isEmpty(), "здоровье не превратилось в заметки")
+        assertEquals(6_100.0, pc.habits.since(from, Vitals.STEPS).single().amount)
+    }
+
+    @Test fun notesDoNotBecomeHealth() = runTest {
+        // Обратная сторона: обычная заметка не должна попасть в журнал здоровья.
+        val server = FakeSupabase()
+        val phone = device()
+        val pc = device()
+        phone.notes.create(NoteKind.NOTE, "Список покупок", "молоко, хлеб", emptyList())
+
+        SyncEngine(phone, server.remoteFor("user-a"), userId = { "user-a" }).sync()
+        SyncEngine(pc, server.remoteFor("user-a"), userId = { "user-a" }).sync()
+
+        assertEquals(1, pc.notes.all(null).size, "заметка доехала заметкой")
+        assertTrue(pc.habits.since(Instant.EPOCH).isEmpty(), "заметка не стала записью здоровья")
+    }
+
+    @Test fun bothTravelTogetherInOneSyncRun() = runTest {
+        // Заметки и здоровье едут в одной таблице и в одном проходе синхронизации: ни одно не теряется.
+        val server = FakeSupabase()
+        val phone = device()
+        val pc = device()
+        val from = time.today().atStartOfDay(time.zone()).toInstant()
+        phone.notes.create(NoteKind.NOTE, "Идея", "попробовать дыхание 4-7-8", emptyList())
+        phone.habits.putDay("water", "бутылка", 0.5, from, time.now())
+
+        SyncEngine(phone, server.remoteFor("user-a"), userId = { "user-a" }).sync()
+        SyncEngine(pc, server.remoteFor("user-a"), userId = { "user-a" }).sync()
+
+        assertEquals(1, pc.notes.all(null).size)
+        assertEquals(0.5, pc.habits.since(from, "water").single().amount)
+    }
+
+    @Test fun healthTextIsReadableAndMarked() {
+        val entry = HealthNotes.Entry(Vitals.STEPS, "часы|телефон", 7_200.0, Instant.parse("2026-12-05T07:30:00Z"))
+        val text = HealthNotes.text(entry)
+        assertTrue(text.startsWith(HealthNotes.PREFIX), "строка помечена как здоровье")
+        assertEquals(entry, HealthNotes.parse(text), "подпись с разделителем не ломает разбор")
+        assertTrue(HealthNotes.parse("обычная заметка") == null, "чужая строка не разбирается")
+        assertTrue(HealthNotes.parse(null) == null, "пустая строка не разбирается")
+        assertTrue(HealthNotes.parse(HealthNotes.PREFIX + "steps|много|2026-12-05T07:30:00Z|нет") == null, "испорченное число отбрасывается")
+    }
+
+    @Test fun transferFormatSurvivesRoundTrip() {
+        val entries = listOf(
+            HabitEntry("h1", Vitals.STEPS, "часы", 7_200.0, Instant.parse("2026-12-05T07:30:00Z")),
+            HabitEntry("h2", Vitals.PULSE, "Health Connect", 64.0, Instant.parse("2026-12-05T08:00:00Z")),
+        )
+        val decoded = HealthTransfer.decode(HealthTransfer.encode(entries))
+        assertEquals(entries, decoded)
+    }
+
+    @Test fun brokenTransferPayloadIsIgnored() {
+        assertTrue(HealthTransfer.decode("не json").isEmpty())
+        assertTrue(HealthTransfer.decode("""{"entries":[{"kind":"steps"}]}""").isEmpty())
+    }
+
+    @Test fun sameDayReplaceKeepsOneEntry() = runTest {
+        // Часы и телефон считают шаги по-разному: за день должна остаться одна цифра, а не сумма.
+        val phone = device()
+        val day: LocalDate = time.today()
+        val from = day.atStartOfDay(time.zone()).toInstant()
+        phone.habits.putDay(Vitals.STEPS, "счётчик телефона", 3_000.0, from, time.now())
+        phone.habits.putDay(Vitals.STEPS, "часы", 4_100.0, from, time.now())
+        val steps = phone.habits.since(from, Vitals.STEPS)
+        assertEquals(1, steps.size)
+        assertEquals(4_100.0, steps.single().amount)
+    }
+
+    /** Тихая отправка по сети: компьютер не должен получать одну и ту же сводку каждый раз. */
+    @Test fun fingerprintChangesOnlyWhenDataChanges() {
+        val day = time.today().atStartOfDay(time.zone()).toInstant()
+        val steps = HealthTransferEntry(Vitals.STEPS, 5_000.0, day)
+        val first = HealthTransfer.fingerprint(listOf(steps))
+        assertEquals(first, HealthTransfer.fingerprint(listOf(steps)), "та же сводка — тот же отпечаток")
+        assertTrue(first != HealthTransfer.fingerprint(listOf(steps.copy(amount = 5_100.0))), "новая цифра шагов меняет отпечаток")
+        assertTrue(HealthTransfer.fingerprint(emptyList()) != first, "пустая сводка отличается от непустой")
+        val sleep = HealthTransferEntry(Vitals.SLEEP, 7.5, day)
+        assertEquals(
+            HealthTransfer.fingerprint(listOf(steps, sleep)),
+            HealthTransfer.fingerprint(listOf(sleep, steps)),
+            "порядок записей на отпечаток не влияет",
+        )
+    }
+
+    private fun HealthTransferEntry(kind: String, amount: Double, at: Instant) =
+        HabitEntry(id = "e-$kind", kind = kind, name = "часы", amount = amount, at = at)
+}

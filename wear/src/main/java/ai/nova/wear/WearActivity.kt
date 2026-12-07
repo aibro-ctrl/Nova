@@ -1,0 +1,291 @@
+package ai.nova.wear
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Bundle
+import android.speech.SpeechRecognizer
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.util.Locale
+
+/**
+ * Главный экран часов — это разговор с Новой. Ни кнопок, ни подписей: только фирменная сфера.
+ *
+ * Одно касание — говорю, второе — Нова замолкает и останавливается. Ответ приходит с телефона
+ * и читается вслух; сфера при этом двигается, поэтому состояние видно без слов.
+ * Шаги и пульс по-прежнему уходят телефону, но тихо, без экрана и без нажатий.
+ */
+class WearActivity : ComponentActivity() {
+
+    private val health by lazy { WatchHealth(this) }
+    private val sender by lazy { WatchSender(this) }
+    private val voice by lazy { WatchVoice(this) }
+    private val chat by lazy { WatchChat(this) }
+    private var tts: TextToSpeech? = null
+
+    private var mode by mutableStateOf(OrbMode.IDLE)
+    private var level by mutableStateOf(0f)
+    private var lastQuestion by mutableStateOf("")
+
+    private var listenJob: Job? = null
+    private var askJob: Job? = null
+    private var resetJob: Job? = null
+
+    private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
+        // Разрешение на микрофон выдали только что — ожидание имени можно включать.
+        if (granted[Manifest.permission.RECORD_AUDIO] == true) WakeWordService.start(this)
+    }
+
+    private val micPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) startListening() else flashError()
+    }
+
+    /** Разрешения спрашиваем один раз при открытии: микрофон, шаги, пульс и уведомление об ожидании. */
+    private fun askPermissions() {
+        val wanted = buildList {
+            if (Build.VERSION.SDK_INT >= 29) add(Manifest.permission.ACTIVITY_RECOGNITION)
+            if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
+            add(Manifest.permission.BODY_SENSORS)
+            add(Manifest.permission.RECORD_AUDIO)
+        }.filter { ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED }
+        if (wanted.isNotEmpty()) permissions.launch(wanted.toTypedArray())
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        askPermissions()
+        initTts()
+        setContent {
+            NovaWearTheme {
+                WatchScreen(mode = mode, level = level, onTap = { onOrbTap() })
+            }
+        }
+        // Ожидание имени включаем сами: приложение открыли — значит, человек им пользуется.
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            WakeWordService.start(this)
+        }
+        // Шаги и пульс уходят телефону при открытии — без отдельной кнопки и без экрана.
+        lifecycleScope.launch {
+            runCatching {
+                val sample = health.sample()
+                sender.send(sample)
+            }
+        }
+    }
+
+    /** Одно касание сферы: начали говорить или остановили всё, что сейчас происходит. */
+    private fun onOrbTap() {
+        when (mode) {
+            OrbMode.LISTENING -> stopEverything()
+            OrbMode.SPEAKING -> stopEverything()
+            OrbMode.THINKING -> {
+                // Передумал: ответ уже не ждём, сфера возвращается в покой.
+                askJob?.cancel()
+                stopEverything()
+            }
+            OrbMode.IDLE, OrbMode.ERROR -> startListening()
+        }
+    }
+
+    private fun startListening() {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            micPermission.launch(Manifest.permission.RECORD_AUDIO)
+            return
+        }
+        // Пока говорим мы, ожидание имени не нужно: иначе часы услышат сами себя.
+        WakeWordService.pause(this)
+        stopSpeaking()
+        resetJob?.cancel()
+        listenJob?.cancel()
+        lastQuestion = ""
+        level = 0f
+        mode = OrbMode.LISTENING
+        var partial = ""
+        voice.listen(
+            onPartial = { text -> partial = text },
+            onResult = { text ->
+                val said = (text ?: partial).trim()
+                if (said.isEmpty()) flashError() else ask(said)
+            },
+            onError = { code ->
+                if (code == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) flashError() else flashError()
+            },
+            onLevel = { value -> level = value },
+        )
+    }
+
+    private fun ask(question: String) {
+        lastQuestion = question
+        mode = OrbMode.THINKING
+        askJob = lifecycleScope.launch {
+            val outcome = chat.ask(question)
+            if (!outcome.ok) {
+                flashError()
+                return@launch
+            }
+            speak(outcome.text)
+        }
+    }
+
+    private fun speak(text: String) {
+        val engine = tts
+        if (engine == null || text.isBlank()) {
+            // Озвучки на часах нет — хотя бы подтверждаем касанием, что ответ пришёл.
+            vibrate()
+            flashError()
+            return
+        }
+        mode = OrbMode.SPEAKING
+        runCatching { engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, UTTERANCE) }
+    }
+
+    /** Ответ дочитан: сфера успокаивается и снова ждёт имени. */
+    private fun goIdle() {
+        mode = OrbMode.IDLE
+        level = 0f
+        WakeWordService.resume(this)
+    }
+
+    private fun stopEverything() {
+        runCatching { voice.stop() }
+        stopSpeaking()
+        askJob?.cancel()
+        level = 0f
+        goIdle()
+    }
+
+    private fun stopSpeaking() {
+        runCatching { tts?.stop() }
+    }
+
+    /** Ошибка без слов: короткая вибрация, сфера на секунду меняет цвет. */
+    private fun flashError() {
+        vibrate()
+        mode = OrbMode.ERROR
+        resetJob?.cancel()
+        // Красный держим подольше перекраски: цвет успевает прочитаться, а не мигнуть.
+        resetJob = lifecycleScope.launch {
+            delay(1600)
+            if (mode == OrbMode.ERROR) goIdle()
+        }
+    }
+
+    private fun vibrate() {
+        val v = if (Build.VERSION.SDK_INT >= 31) {
+            getSystemService(android.os.VibratorManager::class.java)?.defaultVibrator
+        } else {
+            @Suppress("DEPRECATION")
+            getSystemService(android.os.Vibrator::class.java)
+        } ?: return
+        runCatching {
+            if (Build.VERSION.SDK_INT >= 26) {
+                v.vibrate(android.os.VibrationEffect.createOneShot(80, android.os.VibrationEffect.DEFAULT_AMPLITUDE))
+            } else {
+                @Suppress("DEPRECATION")
+                v.vibrate(80)
+            }
+        }
+    }
+
+    private fun initTts() {
+        tts = TextToSpeech(this) { status ->
+            if (status == TextToSpeech.SUCCESS) {
+                tts?.language = Locale("ru", "RU")
+                tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                    override fun onStart(utteranceId: String?) {
+                        runOnUiThread { mode = OrbMode.SPEAKING }
+                    }
+
+                    override fun onDone(utteranceId: String?) {
+                        runOnUiThread { goIdle() }
+                    }
+
+                    @Deprecated("Старый метод интерфейса: нужен для старых движков озвучки")
+                    override fun onError(utteranceId: String?) {
+                        runOnUiThread { flashError() }
+                    }
+                })
+            } else {
+                tts = null
+            }
+        }
+    }
+
+    override fun onPause() {
+        // Ушли с экрана — микрофон выключаем, ожидание имени возвращаем.
+        runCatching { voice.stop() }
+        stopEverything()
+        super.onPause()
+    }
+
+    override fun onDestroy() {
+        runCatching { voice.stop() }
+        runCatching { tts?.stop() }
+        runCatching { tts?.shutdown() }
+        tts = null
+        super.onDestroy()
+    }
+
+    private companion object {
+        const val UTTERANCE = "nova-watch"
+    }
+}
+
+/** Весь экран — одна сфера: касание в любом месте запускает или останавливает разговор. */
+@Composable
+private fun WatchScreen(mode: OrbMode, level: Float, onTap: () -> Unit) {
+    Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clickable(
+                    interactionSource = MutableInteractionSource(),
+                    indication = null,
+                    onClick = onTap,
+                )
+                .background(Color.Transparent),
+            contentAlignment = Alignment.Center,
+        ) {
+            NovaOrb(mode = mode, level = level, size = 176.dp)
+        }
+    }
+}
+
+@Composable
+internal fun NovaWearTheme(content: @Composable () -> Unit) {
+    val colors = androidx.compose.material3.darkColorScheme(
+        primary = Color(0xFF7BD8C0),
+        onPrimary = Color(0xFF06251E),
+        background = Color(0xFF0C1412),
+        surface = Color(0xFF121C1A),
+        onSurface = Color(0xFFE6F1EE),
+        surfaceVariant = Color(0xFF1B2624),
+        outline = Color(0xFF57635F),
+    )
+    MaterialTheme(colorScheme = colors, content = content)
+}

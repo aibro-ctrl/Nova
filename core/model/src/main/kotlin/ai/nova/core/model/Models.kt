@@ -86,7 +86,16 @@ data class Reminder(
 
     /** Срок вышел больше чем на [grace], а напоминание всё ещё активно — значит, будильник системы не сработал. */
     fun isMissed(now: Instant, grace: Duration = Duration.ofSeconds(60)): Boolean = active && lateBy(now) > grace
+
+    /**
+     * Служебная запись: расписание сценария. Живёт в напоминаниях только потому, что так удобнее будильнику,
+     * но человеку её видеть не нужно — сценарий показывается в «Сценариях» со своим временем.
+     */
+    val isRoutineSchedule: Boolean get() = text.startsWith(Routine.SCHEDULE_PREFIX)
 }
+
+/** Напоминания, которые человек видит сам: расписания сценариев — служебные и в списки не попадают. */
+fun List<Reminder>.userVisibleReminders(): List<Reminder> = filter { !it.isRoutineSchedule }
 
 data class MemoryItem(
     val id: String,

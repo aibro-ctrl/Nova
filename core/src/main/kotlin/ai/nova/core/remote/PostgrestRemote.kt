@@ -95,6 +95,23 @@ class PostgrestRemote(
         return NovaJson.parseToJsonElement(response.bodyAsText()).jsonArray.firstOrNull()?.jsonObject
     }
 
+    /**
+     * Есть ли таблица на сервере. 404 значит, что миграция ещё не применена: писать в неё бесполезно,
+     * и человеку нужно сказать об этом прямо, а не молча терять данные.
+     */
+    suspend fun exists(table: String): Boolean = try {
+        request { t ->
+            http.get("${config.url}/rest/v1/$table") {
+                auth(t)
+                parameter("select", "id")
+                parameter("limit", 1)
+            }
+        }
+        true
+    } catch (e: RemoteException.Http) {
+        e.code != 404
+    }
+
     override suspend fun delete(table: String, id: String) {
         request { t ->
             http.delete("${config.url}/rest/v1/$table") {

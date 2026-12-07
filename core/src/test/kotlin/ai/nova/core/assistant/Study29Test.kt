@@ -121,6 +121,34 @@ class Study29Test {
         assertTrue(!e.engine.handle("выгрузи расходы в эксель").text.startsWith("Выгружать нечего"))
     }
 
+    @Test fun findWatchCommand() {
+        val now = java.time.Instant.parse("2026-09-25T09:00:00Z")
+        val z = java.time.ZoneId.of("Europe/Moscow")
+        fun p(s: String) = DevicePhrases.parse(s, now, z)?.command
+        assertEquals(DeviceCommand.FindWatch, p("где часы"))
+        assertEquals(DeviceCommand.FindWatch, p("Где мои часы?"))
+        assertEquals(DeviceCommand.FindWatch, p("найди часы"))
+        assertEquals(DeviceCommand.FindWatch, p("найди мои часы"))
+        assertEquals(DeviceCommand.FindWatch, p("поищи часы"))
+        assertEquals(DeviceCommand.FindWatch, p("часы потерял"))
+        // «Открой часы» — это будильники, а не поиск: команды не должны путаться.
+        assertEquals(DeviceCommand.ShowAlarms, p("открой часы"))
+        // Про время и статьи о часах поиск часов не включается.
+        assertTrue(p("который час") != DeviceCommand.FindWatch)
+        assertTrue(p("что такое умные часы") != DeviceCommand.FindWatch)
+    }
+
+    @Test fun findWatchIsNotShopping() = runTest {
+        val e = env()
+        // «Найди часы» — про свои часы, а не товары на маркетплейсе и не статья о наручных часах:
+        // фраза доходит до команды телефону (в тестах телефона нет — он честно отвечает «не умею»).
+        listOf("найди часы", "где мои часы?", "поищи часы").forEach { phrase ->
+            val r = e.engine.handle(phrase)
+            assertTrue(r.text.contains("не умею"), "$phrase → ${r.text}")
+            assertTrue(!r.text.contains("₽"), r.text)
+        }
+    }
+
     @Test fun voiceMemoCommand() {
         val now = java.time.Instant.parse("2026-09-25T09:00:00Z")
         val z = java.time.ZoneId.of("Europe/Moscow")

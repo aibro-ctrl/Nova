@@ -223,6 +223,10 @@ data class AppSettings(
     val weeklyReview: Boolean = false,
     /** Шаги и сон брать с телефона (Health Connect или счётчик шагов) — только по согласию и только локально. */
     val healthSync: Boolean = false,
+    /** Передавать здоровье на компьютер: сводка едет по зашифрованной синхронизации, расшифровывается только на своих устройствах. */
+    val healthShare: Boolean = true,
+    /** Без аккаунта здоровье уходит на компьютер по домашней сети само, как только оба устройства оказались рядом. */
+    val healthLan: Boolean = true,
     /** Характер Нова: caring / business / playful. */
     val persona: String = "caring",
     /** Постоянное уведомление с полем быстрого ввода («кофе 250»). */
@@ -294,6 +298,8 @@ class SettingsRepository(context: Context, scope: CoroutineScope) : ProfileSync 
         val videoPlatform = stringPreferencesKey("video_platform")
         val bargeIn = booleanPreferencesKey("barge_in")
         val healthSync = booleanPreferencesKey("health_sync")
+        val healthShare = booleanPreferencesKey("health_share")
+        val healthLan = booleanPreferencesKey("health_lan")
         val mapsApp = stringPreferencesKey("maps_app")
         val searchEngine = stringPreferencesKey("search_engine")
         val musicApp = stringPreferencesKey("music_app")
@@ -418,6 +424,8 @@ class SettingsRepository(context: Context, scope: CoroutineScope) : ProfileSync 
             videoPlatform = p[K.videoPlatform].orEmpty(),
             bargeIn = p[K.bargeIn] ?: true,
             healthSync = p[K.healthSync] ?: false,
+            healthShare = p[K.healthShare] ?: true,
+            healthLan = p[K.healthLan] ?: true,
             mapsApp = p[K.mapsApp].orEmpty(),
             searchEngine = p[K.searchEngine].orEmpty(),
             musicApp = p[K.musicApp].orEmpty(),
@@ -534,6 +542,8 @@ class SettingsRepository(context: Context, scope: CoroutineScope) : ProfileSync 
     suspend fun setVideoPlatform(id: String) = store.edit { it[K.videoPlatform] = id }
     suspend fun setBargeIn(v: Boolean) = store.edit { it[K.bargeIn] = v }
     suspend fun setHealthSync(v: Boolean) = store.edit { it[K.healthSync] = v }
+    suspend fun setHealthShare(v: Boolean) = store.edit { it[K.healthShare] = v }
+    suspend fun setHealthLan(v: Boolean) = store.edit { it[K.healthLan] = v }
     suspend fun setMapsApp(id: String) = store.edit { it[K.mapsApp] = id }
     suspend fun setSearchEngine(id: String) = store.edit { it[K.searchEngine] = id }
     suspend fun setMusicApp(id: String) = store.edit { it[K.musicApp] = id }

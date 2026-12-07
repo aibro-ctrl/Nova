@@ -32,6 +32,7 @@ import ai.nova.core.remote.PostgrestRemote
 import ai.nova.core.remote.SupabaseConfig
 import ai.nova.core.search.SearchService
 import ai.nova.core.sync.SyncEngine
+import ai.nova.core.util.Logger
 import ai.nova.core.util.SystemTimeSource
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.android.Android
@@ -197,7 +198,7 @@ class AppContainer(private val context: Context) {
 
     suspend fun syncNow(): ai.nova.core.sync.SyncReport = deviceSync.sync()
 
-    /** Устройства для показа: отвязанные в списке не нужны. */
+        /** Устройства для показа: отвязанные в списке не нужны. */
     suspend fun syncedDevices(): List<ai.nova.core.sync.SyncDevice> =
         runCatching { deviceRegistry.list().filter { !it.revoked } }.getOrDefault(emptyList())
 
@@ -232,9 +233,36 @@ class AppContainer(private val context: Context) {
         profile = settings,
         userId = { auth.userId },
         // История чата уходит на сервер открытым текстом — только если пользователь сам включил.
-        tableEnabled = { table -> table != "conversation_messages" || settings.settings.value.syncChat },
+        // Здоровье едет, только пока в настройках разрешено делиться им с компьютером.
+        tableEnabled = { key ->
+            when (key) {
+                "conversation_messages" -> settings.settings.value.syncChat
+                // Здоровье едет строками «заметок» под своим ключом: тумблер всё равно его выключает.
+                "health" -> settings.settings.value.healthShare
+                else -> true
+            }
+        },
     ) }
-    val network = NetworkMonitor(context) { if (auth.state.value is AuthState.SignedIn) syncScheduler.requestSoon(1) }
+    /**
+     * Здоровье уходит на компьютер по домашней сети само, когда телефон оказался рядом с ним.
+     * Если человек вошёл в аккаунт, тот же путь не нужен: здоровье едет зашифрованной синхронизацией.
+     *
+     * Объявлено до [network]: сетевой колбэк приходит из системного потока сразу после регистрации,
+     * и обращение к ещё не созданному полю уронило бы приложение.
+     */
+    val healthAuto = ai.nova.app.health.HealthAutoSync(
+        scope = appScope,
+        signedIn = { auth.userId != null },
+        enabled = { settings.settings.value.healthLan },
+        send = { healthSend.autoSend() },
+    )
+
+    val network = NetworkMonitor(
+        context,
+        onOnline = { if (auth.state.value is AuthState.SignedIn) syncScheduler.requestSoon(1) },
+        // Смена сети (в том числе «пришли домой») — повод отправить здоровье на компьютер, если аккаунта нет.
+        onNetwork = { healthAuto.requestSoon() },
+    )
 
     /** Google Таблица: записи уезжают в лист через веб-приложение Apps Script (без OAuth). */
     val sheetsSync: ai.nova.app.sync.SheetsSyncEngine by lazy {
@@ -309,6 +337,8 @@ class AppContainer(private val context: Context) {
     private val locator = ai.nova.app.device.Locator(context)
     /** Название и адрес по координатам (OpenStreetMap): вид места ищут сами карты. */
     private val streetPlaces by lazy { ai.nova.app.device.StreetPlaces(http) }
+    /** Поиск часов: просит приложение Нова на часах подать голос. */
+    private val watchFinder by lazy { ai.nova.app.health.WatchFinder(context) }
 
     val device = AndroidDeviceController(context, launcher, appAccess, permissions, fallbackReminder = { text, at ->
         val r = store.reminders.create(text, at, null, time.zone().id)
@@ -327,7 +357,9 @@ class AppContainer(private val context: Context) {
         here = {
             val at = locator.current()
             at?.let { it.latitude to it.longitude }
-        })
+        },
+        // «Где часы», «найди часы»: часы звенят, пока их не найдут.
+        watchFinder = watchFinder)
     /** Связь с «Финансовым помощником»: траты уходят туда, ответы о деньгах — оттуда. */
     val finance = ai.nova.app.device.FinanceBridge(context, appScope)
     /** Траты, которые заодно уходят в помощник. Сама Нова пишет их так же, как раньше. */
@@ -407,6 +439,16 @@ class AppContainer(private val context: Context) {
         ActionExecutor(
             store.notes, expenses, store.tasks, store.reminders, store.memories, search, resolver, reminderScheduler, time, device,
             lockPolicy = { lockPolicy() }, shopping = store.shopping, routines = store.routines, secrets = store.secrets,
+            userFacts = {
+                // Имя, город и места живут в настройках; на заблокированном экране их не показываем.
+                val st = assistantSettings()
+                if (st.locked) emptyList() else listOfNotNull(
+                    st.userName?.takeIf { it.isNotBlank() }?.let { "Имя: $it" },
+                    st.city?.takeIf { it.isNotBlank() }?.let { "Город: $it" },
+                    runCatching { geo.places().joinToString(", ") { p -> p.name } }.getOrNull()
+                        ?.takeIf { it.isNotBlank() }?.let { "Места: $it" },
+                )
+            },
             agendaExtras = { date -> skills.agendaExtras(date, assistantSettings()) },
             contactBirthdays = { if (assistantSettings().locked) emptyList() else skillHost.contactBirthdays() },
             onPersistentReminder = { nags.mark(it) },
@@ -434,6 +476,12 @@ class AppContainer(private val context: Context) {
         habits = health,
         daySpend = ::daySpend,
         onPersona = { p -> appScope.launch { settings.setPersona(p.wire) } },
+        // «Нова, выключись»: гасим ползунок «Слышать Нову без нажатия» и отпускаем микрофон.
+        // Дальше Нова отвечает только на нажатие сферы — состояние переживает перезапуск.
+        onWakeWordOff = {
+            ai.nova.app.voice.WakeWordService.stop(context)
+            appScope.launch { settings.setWakeWord(false) }
+        },
         expensesBetween = { a, b -> store.expenses.between(a, b) },
         agent = agentCore,
         cooking = store.cooking,
@@ -467,6 +515,13 @@ class AppContainer(private val context: Context) {
 
     /** Шаги с телефона (системный счётчик): только по согласию, только локально. */
     val stepSync: ai.nova.app.health.StepSync by lazy { ai.nova.app.health.StepSync(context.applicationContext, store.habits, time) }
+    /** Отправка здоровья на компьютер по домашней сети: без аккаунта, только по кнопке. */
+    val healthSend: ai.nova.app.health.HealthSender by lazy { ai.nova.app.health.HealthSender(context.applicationContext, store.habits) }
+
+    /** Health Connect: шаги, сон, пульс и вес, которые уже собрали другие приложения и часы. */
+    val healthConnect: ai.nova.app.health.HealthConnectSource by lazy {
+        ai.nova.app.health.HealthConnectSource(context.applicationContext, store.habits, time)
+    }
 
     init {
         // Настройка «Уведомления Нова» гейтит информационные пуши: траты из банков, сводки, результаты.
@@ -488,11 +543,48 @@ class AppContainer(private val context: Context) {
         }
     }
 
-    /** Обновить шаги, если человек разрешил. Молча: не вышло — значит, не вышло. */
+    /** Обновить шаги, сон и пульс, если человек разрешил. Молча: не вышло — значит, не вышло. */
     suspend fun refreshHealth() {
         if (!settings.current().healthSync) return
-        runCatching { stepSync.sync() }
+        // Главный источник — Health Connect: там шаги, сон и пульс любых часов и приложений.
+        var report = runCatching { healthConnect.sync() }.getOrDefault(ai.nova.app.health.HealthConnectSource.Report())
+        // Свой счётчик нужен только как подстраховка: если Health Connect шагов за сегодня не отдал.
+        if (!report.stepsToday) runCatching { stepSync.sync() }
+        val today = time.today()
+        val stepsToday = todaySteps()
+        // Насчитанные шаги кладём в Health Connect: так они видны другим приложениям и часам,
+        // а не только внутри Новы.
+        if (!report.stepsToday && stepsToday > 0) {
+            val wrote = runCatching { healthConnect.writeSteps(stepsToday, today) }.getOrDefault(false)
+            if (wrote) report = report.copy(stepsWritten = true)
+        }
+        lastHealthReport = report
+        // Кольца активности Нова считает сама — из шагов. Health Connect нужен только как источник шагов
+        // (часы, другие приложения) и как место, куда кладутся насчитанные шаги.
+        val stepsForRings = if (report.stepsToday) report.stepsTodayCount else stepsToday
+        lastHealthDay = ai.nova.core.health.ActivityRings.of(stepsForRings)
+        Logger.d(
+            "Health",
+            "Health Connect: шаги ${report.stepsRecords}, сон ${report.sleepRecords}, пульс ${report.pulseRecords}, " +
+                "вес ${report.weightRecords}; кольца $lastHealthDay, шаги записаны: ${report.stepsWritten}",
+        )
+        // Новые цифры — повод тихо отправить их на компьютер, если он рядом.
+        healthAuto.requestSoon()
     }
+
+    /** Сегодняшние шаги из журнала здоровья: одна цифра на день, какую бы запись ни обновил источник. */
+    private suspend fun todaySteps(): Int = runCatching {
+        val dayStart = time.today().atStartOfDay(time.zone()).toInstant()
+        store.habits.since(dayStart).filter { it.kind == ai.nova.core.health.Vitals.STEPS }.sumOf { it.amount }.toInt()
+    }.getOrDefault(0)
+
+    /** Итог последнего чтения Health Connect — показываем в «Здоровье», чтобы пустой экран не выглядел поломкой. */
+    @Volatile
+    var lastHealthReport: ai.nova.app.health.HealthConnectSource.Report = ai.nova.app.health.HealthConnectSource.Report()
+
+    /** Сегодняшние кольца активности: шаги, минуты активности, калории и расстояние. */
+    @Volatile
+    var lastHealthDay: ai.nova.core.health.ActivityRings.Rings = ai.nova.core.health.ActivityRings.Rings()
 
     /** Здоровье и привычки: «Мой день» знает, сколько напоминаний сегодня пропущено. */
     val health: ai.nova.core.health.Habits by lazy { ai.nova.core.health.Habits(store.habits, time) { missedToday() } }
@@ -533,6 +625,7 @@ class AppContainer(private val context: Context) {
             newsCity = it.newsCity.takeIf { c -> c.isNotBlank() } ?: it.city.takeIf { c -> c.isNotBlank() },
             newsTopics = ai.nova.core.skills.NewsQuery.topicsOf(it.newsTopics),
             webMode = ai.nova.core.web.WebMode.of(it.webMode),
+            wakeWord = it.wakeWordEnabled,
         )
     }
 
@@ -585,6 +678,8 @@ class AppContainer(private val context: Context) {
     init {
         // Если приложение закрыли во время приглушения музыки, возвращаем громкость на место.
         appScope.launch(kotlinx.coroutines.Dispatchers.IO) { ai.nova.app.media.MusicDucker.restoreStale(context) }
+        // И если тишину на время слушания не успели вернуть — тоже.
+        appScope.launch(kotlinx.coroutines.Dispatchers.IO) { ai.nova.app.voice.ListeningBeepSilencer.restoreStale(context) }
         // Словари прошлых версий переезжают в пакеты уже скачанных голосов: без этого голос после
         // обновления считался бы нескачанным и качал 65 МБ заново.
         appScope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { novaVoiceModels.migrateDicts() } }

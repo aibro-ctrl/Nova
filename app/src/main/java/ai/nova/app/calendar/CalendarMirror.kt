@@ -111,7 +111,7 @@ class CalendarMirror(
         if (calendar.id != savedId) settings.setCalendarId(calendar.id.toString())
 
         val links = store.calendarLinks.all().associateBy { it.reminderId }
-        val reminders = store.reminders.all()
+        val reminders = store.reminders.all().filter { !it.isRoutineSchedule }
         val byId = reminders.associateBy { it.id }
         var added = 0
         var updated = 0

@@ -112,6 +112,8 @@ fun main(args: Array<String>) {
                 else if (c.settings.value.reminderSound) ReminderAlerts.Chime.play(c.settings.value.speaker)
                 runCatching { tray.sendNotification(Notification(fired.title, fired.full, Notification.Type.Info)) }
             }.start()
+            // Приём здоровья с телефона по домашней сети: код виден в разделе «Здоровье».
+            if (c.settings.value.healthShare) c.healthReceiver.start()
             delay(3_000)
             c.voice.warmUp()
             // Ждали имя в прошлый раз — продолжаем ждать и после перезапуска.

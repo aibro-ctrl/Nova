@@ -863,6 +863,9 @@ object SkillPhrases {
             return SkillCommand.ShoppingCart(original)
         }
         if (isFindPhone(t) || NOT_SHOPPING.containsMatchIn(t)) return null
+        // «Найди часы», «где часы» — это поиск своих часов, а не товаров: за словом «найди» здесь
+        // не покупка, а звонок на часы.
+        if (ai.nova.core.assistant.DevicePhrases.findWatch(original)) return null
         // «Купила кофе за 250» — это трата, её записывает Финансовый помощник, а не поиск товара.
         if (PAST_PURCHASE.containsMatchIn(t)) return null
         // «Запиши заметку размер обуви» — это запись: слово «размер» здесь не признак покупки.

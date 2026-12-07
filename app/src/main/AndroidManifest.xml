@@ -2,6 +2,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
+    <!-- Health Connect требует Android 8+: на более старых телефонах библиотека просто не вызывается. -->
+    <uses-sdk tools:overrideLibrary="androidx.health.connect.client" />
+
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Радио играет при погашенном экране: процессор и Wi-Fi не должны засыпать. -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
@@ -47,6 +50,13 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- Шаги с телефона: системный счётчик, только по согласию человека (Android 10+). -->
     <uses-permission android:name="android.permission.ACTIVITY_RECOGNITION" />
+    <!-- Health Connect: шаги, сон, пульс и вес, которые уже собрали телефон и часы. Только чтение и только по согласию. -->
+    <uses-permission android:name="android.permission.health.READ_STEPS" />
+    <uses-permission android:name="android.permission.health.READ_SLEEP" />
+    <uses-permission android:name="android.permission.health.READ_HEART_RATE" />
+    <uses-permission android:name="android.permission.health.READ_WEIGHT" />
+    <!-- Нова пишет свои шаги в Health Connect, чтобы данные были общими для других приложений. -->
+    <uses-permission android:name="android.permission.health.WRITE_STEPS" />
 
     <!-- Android 11+: видимость системных сервисов распознавания и синтеза речи. -->
     <queries>
@@ -55,6 +65,12 @@
             <action android:name="android.nfc.cardemulation.action.HOST_APDU_SERVICE" />
         </intent>
         <package android:name="moe.shizuku.privileged.api" />
+        <!-- Часы: приложение Нова на Wear OS отправляет шаги и пульс телефону. -->
+        <package android:name="com.google.android.wearable.app" />
+        <package android:name="com.google.android.apps.wearables.maestro.companion" />
+        <intent>
+            <action android:name="com.google.android.gms.wearable.BIND_LISTENER" />
+        </intent>
         <!-- Финансовый помощник: туда уходят траты, оттуда — сводка для ответов о деньгах. -->
         <package android:name="ru.lucky2356.financeapps" />
         <intent>
@@ -196,6 +212,29 @@
             android:turnScreenOn="true"
             android:theme="@style/Theme.Nova" />
 
+        <!-- Health Connect: система показывает этот экран перед выдачей доступа к шагам, сну, пульсу и весу.
+             Без него диалог разрешений открывается пустым и сразу закрывается — нажатие выглядит как «ничего не произошло». -->
+        <activity
+            android:name=".health.HealthPermissionRationale"
+            android:exported="true"
+            android:label="@string/health_rationale_title"
+            android:theme="@style/Theme.Nova">
+            <intent-filter>
+                <action android:name="androidx.health.ACTION_SHOW_PERMISSIONS_RATIONALE" />
+            </intent-filter>
+        </activity>
+
+        <activity-alias
+            android:name="ViewPermissionUsageActivity"
+            android:exported="true"
+            android:permission="android.permission.START_VIEW_PERMISSION_USAGE"
+            android:targetActivity=".health.HealthPermissionRationale">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW_PERMISSION_USAGE" />
+                <category android:name="android.intent.category.HEALTH_PERMISSIONS" />
+            </intent-filter>
+        </activity-alias>
+
         <!-- Окно ассистента поверх приложений: жест ассистента, плитка, сессия VoiceInteraction. -->
         <activity
             android:name=".assist.AssistActivity"
@@ -331,6 +370,36 @@
         <receiver
             android:name=".reminders.GeoReceiver"
             android:exported="false" />
+
+        <!-- Часы: приём шагов и пульса с приложения на Wear OS. -->
+        <service
+            android:name=".health.WearHealthListener"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.google.android.gms.wearable.MESSAGE_RECEIVED" />
+                <data android:scheme="wear" android:host="*" android:pathPrefix="/nova/health" />
+            </intent-filter>
+        </service>
+
+        <!-- Часы: вопрос с часов («Нова, какая погода?») — отвечает телефон. -->
+        <service
+            android:name=".health.WearChatListener"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.google.android.gms.wearable.MESSAGE_RECEIVED" />
+                <data android:scheme="wear" android:host="*" android:pathPrefix="/nova/chat" />
+            </intent-filter>
+        </service>
+
+        <!-- Часы: ответы на «найди часы» — звонят они или приложения Новы на них нет. -->
+        <service
+            android:name=".health.WearFindListener"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.google.android.gms.wearable.MESSAGE_RECEIVED" />
+                <data android:scheme="wear" android:host="*" android:pathPrefix="/nova/find" />
+            </intent-filter>
+        </service>
 
         <service
             android:name=".tile.NovaTileService"

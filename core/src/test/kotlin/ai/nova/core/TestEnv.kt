@@ -65,6 +65,12 @@ class TestEnv(
         onCriticalReminder = { critical += it },
         onReminderCancelled = { cancelled += it },
         onPlanCreated = { plans += it; engineRef?.notePlan(it) },
+        userFacts = {
+            listOfNotNull(
+                settings.userName?.takeIf { it.isNotBlank() }?.let { "Имя: $it" },
+                settings.city?.takeIf { it.isNotBlank() }?.let { "Город: $it" },
+            )
+        },
         videoPlatform = { videoPlatform },
         onVideoPlatform = { chosenVideoPlatform = it; videoPlatform = it },
     )
@@ -77,6 +83,8 @@ class TestEnv(
 
     /** Новый характер, выбранный голосом («будь деловой»). */
     var onPersona: (ai.nova.core.assistant.Persona) -> Unit = {}
+    /** Фоновое ожидание по имени выключено голосом («Нова, выключись»). */
+    var onWakeWordOff: () -> Unit = {}
     val engine = newEngine()
 
     /** Движок поверх той же базы: имитация перезапуска приложения. */
@@ -92,6 +100,7 @@ class TestEnv(
         habits = Habits(store.habits, time),
         daySpend = { d -> store.expenses.between(d, d).takeIf { it.isNotEmpty() }?.let { "Потрачено: ${it.sumOf { e -> e.amountMinor } / 100} ₽." } },
         onPersona = { onPersona(it) },
+        onWakeWordOff = { onWakeWordOff() },
         expensesBetween = { a, b -> store.expenses.between(a, b) },
         agent = AgentCore(store.agent, time),
         cooking = store.cooking,

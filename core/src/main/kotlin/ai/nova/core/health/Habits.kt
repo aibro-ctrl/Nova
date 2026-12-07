@@ -4,11 +4,22 @@ import ai.nova.core.assistant.DeviceCommand
 import ai.nova.core.assistant.DevicePhrases
 import ai.nova.core.assistant.RelaxKind
 import ai.nova.core.assistant.RuFormat
+import ai.nova.core.data.LocalChangeBus
+import ai.nova.core.data.SqlTableBase
+import ai.nova.core.data.bool
+import ai.nova.core.data.double
+import ai.nova.core.data.instant
+import ai.nova.core.data.jsonOf
+import ai.nova.core.data.str
 import ai.nova.core.db.NovaDatabase
 import ai.nova.core.nlp.RuTokenizer
 import ai.nova.core.nlp.TextAnalysis
+import ai.nova.core.sync.HealthNotes
+import ai.nova.core.sync.SyncRow
 import ai.nova.core.util.Ids
 import ai.nova.core.util.TimeSource
+import ai.nova.core.util.UpdateStamp
+import kotlinx.serialization.json.JsonObject
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
 import java.time.Duration
@@ -17,42 +28,127 @@ import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import ai.nova.core.db.Habit_log as HabitRow
 
-/** Запись журнала: стакан воды, принятая таблетка, отметка привычки. */
+/** Запись журнала: стакан воды, принятая таблетка, отметка привычки, шаги или сон за день. */
 data class HabitEntry(val id: String, val kind: String, val name: String, val amount: Double, val at: Instant)
 
-/** Журнал привычек и здоровья. Только на телефоне: это личные данные, в облако не уходят. */
-class HabitStore(private val db: NovaDatabase, private val dispatcher: CoroutineDispatcher) {
+/**
+ * Журнал привычек и здоровья: вода, лекарства, отметки, шаги, сон, пульс, вес и давление.
+ * Участвует в синхронизации между устройствами (шифруется на устройстве): телефон собирает данные,
+ * компьютер получает сводку и хранит её у себя.
+ *
+ * Отдельной таблицы на сервере нет: строки здоровья уходят обычными записями — в таблицу «заметки»,
+ * где каждая строка помечена меткой [ai.nova.core.sync.HealthNotes.PREFIX]. Так синхронизация работает
+ * на уже развёрнутой схеме: человеку не нужно ничего применять в базе.
+ */
+class HabitStore(
+    db: NovaDatabase,
+    stamp: UpdateStamp,
+    bus: LocalChangeBus,
+    dispatcher: CoroutineDispatcher,
+) : SqlTableBase(db, stamp, bus, dispatcher) {
+
+    override val remoteTable = "notes"
+    override val syncKey = "health"
+
+    override fun accepts(payload: JsonObject): Boolean = HealthNotes.isHealth(payload)
     private val q get() = db.habitLogQueries
 
-    suspend fun log(kind: String, name: String, amount: Double, at: Instant): HabitEntry = withContext(dispatcher) {
-        val e = HabitEntry(Ids.newId(), kind, name, amount, at)
-        q.insert(HabitRow(e.id, e.kind, e.name, e.amount, e.at.toEpochMilli()))
-        e
+    suspend fun log(kind: String, name: String, amount: Double, at: Instant): HabitEntry = io {
+        insert(kind, name, amount, at).also { changed() }
     }
 
-    suspend fun since(from: Instant, kind: String? = null): List<HabitEntry> = withContext(dispatcher) {
+    suspend fun since(from: Instant, kind: String? = null): List<HabitEntry> = io {
         (if (kind == null) q.selectSince(from.toEpochMilli()).executeAsList() else q.selectKindSince(kind, from.toEpochMilli()).executeAsList())
-            .map { HabitEntry(it.id, it.kind, it.name, it.amount, Instant.ofEpochMilli(it.at)) }
+            .map { it.toDomain() }
     }
 
-    suspend fun delete(id: String) = withContext(dispatcher) { q.deleteById(id); Unit }
+    suspend fun delete(id: String) = io {
+        q.selectById(id).executeAsOneOrNull()?.let { row ->
+            // Надгробие: удаление должно доехать до других устройств.
+            q.upsert(row.copy(deleted = 1, dirty = 1, updated_at = nowMs()))
+            changed()
+        }
+        Unit
+    }
 
     /**
-     * Значение дня от источника (например, счётчик шагов телефона): прежние записи этого вида с [from]
+     * Значение дня от источника (счётчик шагов телефона, часы, Health Connect): прежние записи этого вида с [from]
      * заменяются, чтобы ручной ввод и датчик не суммировались. Ноль не записываем — пустой день не мусорит.
      */
-    suspend fun putDay(kind: String, name: String, amount: Double, from: Instant, at: Instant): HabitEntry? = withContext(dispatcher) {
-        q.selectKindSince(kind, from.toEpochMilli()).executeAsList().forEach { q.deleteById(it.id) }
-        if (amount <= 0.0) return@withContext null
-        val e = HabitEntry(Ids.newId(), kind, name, amount, at)
-        q.insert(HabitRow(e.id, e.kind, e.name, e.amount, e.at.toEpochMilli()))
-        e
+    suspend fun putDay(kind: String, name: String, amount: Double, from: Instant, at: Instant): HabitEntry? = io {
+        q.selectKindSince(kind, from.toEpochMilli()).executeAsList().forEach { row ->
+            q.upsert(row.copy(deleted = 1, dirty = 1, updated_at = nowMs()))
+        }
+        if (amount <= 0.0) null else insert(kind, name, amount, at).also { changed() }
     }
 
-    /** Восстановление записи из резервной копии (тот же id заменяется). */
-    suspend fun restore(e: HabitEntry) = withContext(dispatcher) { q.restore(HabitRow(e.id, e.kind, e.name, e.amount, e.at.toEpochMilli())); Unit }
+    /** Восстановление записи из резервной копии или от другого устройства (тот же id заменяется). */
+    suspend fun restore(e: HabitEntry) = io {
+        q.upsert(HabitRow(e.id, e.kind, e.name, e.amount, e.at.toEpochMilli(), nowMs(), 0, 1, null))
+        changed()
+    }
 
-    suspend fun wipe() = withContext(dispatcher) { q.deleteAll(); Unit }
+    /** Все записи за период, включая надгробия: для отправки на компьютер по сети. */
+    suspend fun snapshot(): List<HabitEntry> = io { q.selectEvery().executeAsList().filter { it.deleted == 0L }.map { it.toDomain() } }
+
+    suspend fun wipe() = io { q.deleteAll() }
+
+    private fun insert(kind: String, name: String, amount: Double, at: Instant): HabitEntry {
+        val row = HabitRow(Ids.newId(), kind, name, amount, at.toEpochMilli(), nowMs(), 0, 1, null)
+        q.upsert(row)
+        return row.toDomain()
+    }
+
+    private fun HabitRow.toDomain() = HabitEntry(id, kind, name, amount, Instant.ofEpochMilli(at))
+
+    override suspend fun dirtyRows(): List<SyncRow> = io { q.selectDirty().executeAsList().map { it.toSyncRow() } }
+    override suspend fun row(id: String): SyncRow? = io { q.selectById(id).executeAsOneOrNull()?.toSyncRow() }
+    override suspend fun allRows(): List<SyncRow> = io { q.selectEvery().executeAsList().map { it.toSyncRow() } }
+    override suspend fun markSynced(id: String, updatedAt: Long) { io { q.markSynced(updatedAt, id) } }
+    override suspend fun clear() { io { q.deleteAll() } }
+
+    override suspend fun write(payload: JsonObject, dirty: Boolean, syncedUpdatedAt: Long?, expectedLocalUpdatedAt: Long?, guard: Boolean) {
+        val id = payload.str("id") ?: return
+        // В таблице «заметки» лежат и настоящие заметки: в журнал здоровья берём только свои строки.
+        val entry = HealthNotes.parse(payload.str("content")) ?: return
+        val at = entry.at
+        val row = HabitRow(
+            id = id,
+            kind = entry.kind,
+            name = entry.name,
+            amount = entry.amount,
+            at = at.toEpochMilli(),
+            updated_at = (payload.instant("updated_at") ?: at).toEpochMilli(),
+            deleted = if (payload.bool("deleted") == true) 1 else 0,
+            dirty = if (dirty) 1 else 0,
+            synced_updated_at = syncedUpdatedAt,
+        )
+        io {
+            db.transaction {
+                if (guard && q.selectById(id).executeAsOneOrNull()?.updated_at != expectedLocalUpdatedAt) return@transaction
+                q.upsert(row)
+            }
+        }
+    }
+
+    /**
+     * Строка здоровья в формате заметки: заметки уже синхронизируются, и серверу не нужно ничего нового.
+     * Метка в тексте не даёт «заметкам» принять её за свою, а нам — потерять её среди чужих строк.
+     */
+    private fun HabitRow.toSyncRow() = SyncRow(
+        id, updated_at, deleted == 1L, dirty == 1L, synced_updated_at,
+        jsonOf(
+            "id" to id,
+            "kind" to "note",
+            "title" to HealthNotes.TITLE,
+            "content" to HealthNotes.text(kind, name, amount, Instant.ofEpochMilli(at)),
+            "tags" to emptyList<String>(),
+            "pinned" to false,
+            "created_at" to Instant.ofEpochMilli(updated_at),
+            "updated_at" to Instant.ofEpochMilli(updated_at),
+            "deleted" to (deleted == 1L),
+        ),
+    )
 }
 
 /** Что сказал человек про привычки и здоровье. */

@@ -1,7 +1,7 @@
 package ai.nova.app
 
-import ai.nova.app.ui.screens.capabilityExamples
-import ai.nova.app.ui.screens.notHints
+import ai.nova.core.assistant.capabilityExamples
+import ai.nova.core.assistant.notHints
 import kotlin.test.Test
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue

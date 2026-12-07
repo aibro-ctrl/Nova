@@ -111,6 +111,16 @@ class RedactorTest {
         listOf("ABCDEFGH12345678", "hunter2", "xyz", "eyJzdWIiOi", "AIzaSyA1234567890").forEach { assertFalse(red.contains(it), red) }
     }
 
+    @Test fun botTokensAndEmailsAreMasked() {
+        val bot = "1234567890:AAH8kLmNoPqRsTuVwXyZ0123456789abcd"
+        val gh = "ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ012345"
+        val red = Redactor.redact("bot $bot git $gh mail lesha.kavriga+nova@yandex.ru")
+        assertFalse(red.contains(bot), red)
+        assertFalse(red.contains("ghp_ABCDEFGHIJKLMNO"), red)
+        assertFalse(red.contains("lesha.kavriga+nova"), "локальная часть адреса не логируется: $red")
+        assertTrue(red.contains("***@yandex.ru"), red)
+    }
+
     @Test fun loggerRedacts() {
         val lines = mutableListOf<String>()
         val old = Logger.sink

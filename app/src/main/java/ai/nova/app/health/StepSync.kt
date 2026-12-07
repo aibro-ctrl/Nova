@@ -49,8 +49,23 @@ class StepSync(
         val total = readTotal() ?: return false
         val today = time.today()
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val morning = stepsSinceMorning(total, prefs.getString(KEY_DAY, null), prefs.getFloat(KEY_BASE, -1f), today.toString())
-        prefs.edit().putString(KEY_DAY, today.toString()).putFloat(KEY_BASE, morning.second).apply()
+        // Показание с прошлого запуска годится в точку отсчёта только если оно не старше полутора суток:
+        // иначе разница накопит чужие дни.
+        val lastAt = prefs.getLong(KEY_LAST_AT, 0L)
+        val fresh = lastAt > 0L && time.now().toEpochMilli() - lastAt < STALE_MS
+        val morning = stepsSinceMorning(
+            total = total,
+            savedDay = prefs.getString(KEY_DAY, null),
+            savedBase = prefs.getFloat(KEY_BASE, -1f),
+            lastTotal = if (fresh) prefs.getFloat(KEY_LAST, -1f) else -1f,
+            today = today.toString(),
+        )
+        prefs.edit()
+            .putString(KEY_DAY, today.toString())
+            .putFloat(KEY_BASE, morning.second)
+            .putFloat(KEY_LAST, total)
+            .putLong(KEY_LAST_AT, time.now().toEpochMilli())
+            .apply()
         if (morning.first <= 0) return false
         store.putDay(Vitals.STEPS, NAME, morning.first.toDouble(), today.atStartOfDay(time.zone()).toInstant(), time.now())
         return true
@@ -91,11 +106,13 @@ class StepSync(
          * видны с первого открытия Нова за день (фоновая служба ради этого не нужна и батарею не ест).
          * Возвращает шаги за сегодня и точку отсчёта. Сброс счётчика (перезагрузка) виден по total < base.
          */
-        fun stepsSinceMorning(total: Float, savedDay: String?, savedBase: Float, today: String): Pair<Int, Float> {
+        fun stepsSinceMorning(total: Float, savedDay: String?, savedBase: Float, lastTotal: Float, today: String): Pair<Int, Float> {
             val usable = savedDay == today && savedBase >= 0f && total >= savedBase
-            if (!usable) return 0 to total
-            val steps = (total - savedBase).toInt()
-            return (if (steps > 0) steps else 0) to savedBase
+            if (usable) return ((total - savedBase).toInt().coerceAtLeast(0)) to savedBase
+            // Новый день или первый запуск: точку отсчёта продолжаем с последнего известного показания,
+            // иначе счётчик обнулялся бы при каждом открытии приложения. Сброс после перезагрузки виден по total < lastTotal.
+            val carried = if (lastTotal >= 0f && lastTotal <= total) lastTotal else total
+            return ((total - carried).toInt().coerceAtLeast(0)) to carried
         }
 
         const val NAME = "счётчик телефона"
@@ -103,5 +120,8 @@ class StepSync(
         private const val PREFS = "nova_health"
         private const val KEY_DAY = "step_day"
         private const val KEY_BASE = "step_base"
+        private const val KEY_LAST = "step_last_total"
+        private const val KEY_LAST_AT = "step_last_at"
+        private const val STALE_MS = 36L * 3600 * 1000
     }
 }

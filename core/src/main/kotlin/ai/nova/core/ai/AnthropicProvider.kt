@@ -30,6 +30,7 @@ class AnthropicProvider(
 
     override val type: AIProviderType get() = AIProviderType.ANTHROPIC
     override val model: String get() = config.model
+    override val supportsTools: Boolean get() = true
 
     override suspend fun complete(request: AIRequest): AIResponse = aiCall {
         val officialApi = config.endpoint.contains("api.anthropic.com")
@@ -50,6 +51,18 @@ class AnthropicProvider(
             // Голосовому ассистенту важна скорость ответа: низкое усилие рассуждений.
             if (supportsEffort(config.model)) put("output_config", buildJsonObject { put("effort", "low") })
             if (useFallbacks) put("fallbacks", "default")
+            // Инструменты Anthropic: те же описания, другое поле — input_schema вместо parameters.
+            if (request.tools.isNotEmpty()) {
+                put("tools", buildJsonArray {
+                    request.tools.forEach { t ->
+                        add(buildJsonObject {
+                            put("name", t.name)
+                            put("description", t.description)
+                            put("input_schema", t.parameters)
+                        })
+                    }
+                })
+            }
         }
         val response = http.post("${config.endpoint}/v1/messages") {
             contentType(ContentType.Application.Json)
@@ -66,8 +79,23 @@ class AnthropicProvider(
             .map { it.jsonObject }
             .filter { it["type"]?.jsonPrimitive?.contentOrNull == "text" }
             .joinToString("") { it["text"]?.jsonPrimitive?.contentOrNull.orEmpty() }
-        if (text.isBlank()) throw AIException.InvalidResponse("пустой ответ (stop_reason=$stop)")
-        AIResponse(text, json["model"]?.jsonPrimitive?.contentOrNull, stop)
+        // Модель вызвала инструменты — переводим в обычный план действий.
+        val blocks = (json["content"] as? JsonArray).orEmpty().map { it.jsonObject }
+        val calls = buildJsonArray {
+            blocks.filter { it["type"]?.jsonPrimitive?.contentOrNull == "tool_use" }.forEach { b ->
+                add(buildJsonObject {
+                    put("function", buildJsonObject {
+                        put("name", b["name"]?.jsonPrimitive?.contentOrNull.orEmpty())
+                        put("arguments", (b["input"] ?: kotlinx.serialization.json.JsonObject(emptyMap())).toString())
+                    })
+                })
+            }
+        }
+        val toolPlan = if (calls.isNotEmpty()) AiTools.planFromToolCalls(text, calls) else null
+        if (toolPlan != null) AIResponse(toolPlan, json["model"]?.jsonPrimitive?.contentOrNull, "tool_use") else run {
+            if (text.isBlank()) throw AIException.InvalidResponse("пустой ответ (stop_reason=$stop)")
+            AIResponse(text, json["model"]?.jsonPrimitive?.contentOrNull, stop)
+        }
     }
 
     override suspend fun listModels(): List<ModelInfo> = aiCall {

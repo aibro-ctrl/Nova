@@ -54,17 +54,24 @@ object RuFormat {
     fun quote(s: String): String = "«${s.trim().take(80)}»"
 
     /** Форма слова для числа: plural(1, "задача", "задачи", "задач") → «задача»; 2 → «задачи»; 5 → «задач». */
-    fun plural(n: Long, one: String, few: String, many: String): String {
-        val m10 = Math.floorMod(n, 10L); val m100 = Math.floorMod(n, 100L)
-        return when {
-            m10 == 1L && m100 != 11L -> one
-            m10 in 2..4 && m100 !in 12..14 -> few
-            else -> many
-        }
-    }
+    // Сами правила — в модели ([ai.nova.core.model.RuPlural]): ими пользуется и текст повторений.
+    fun plural(n: Long, one: String, few: String, many: String): String =
+        ai.nova.core.model.RuPlural.plural(n, one, few, many)
 
     fun plural(n: Int, one: String, few: String, many: String): String = plural(n.toLong(), one, few, many)
 
     /** «5 задач», «1 задача», «22 задачи». */
     fun count(n: Int, one: String, few: String, many: String): String = "$n ${plural(n, one, few, many)}"
+
+    /** Опоздание словами: «5 минут», «1 час 20 минут». Общее для телефона и компьютера. */
+    fun delay(d: java.time.Duration): String {
+        val minutes = d.toMinutes().coerceAtLeast(0)
+        val hours = minutes / 60
+        val rest = (minutes % 60).toInt()
+        return when {
+            hours == 0L -> count(minutes.toInt(), "минуту", "минуты", "минут")
+            rest == 0 -> count(hours.toInt(), "час", "часа", "часов")
+            else -> count(hours.toInt(), "час", "часа", "часов") + " " + count(rest, "минуту", "минуты", "минут")
+        }
+    }
 }

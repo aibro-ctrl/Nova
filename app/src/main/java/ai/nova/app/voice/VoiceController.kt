@@ -113,8 +113,13 @@ class VoiceController(
         tts.stop()
     }
 
-    /** Системное распознавание не сработало на этом устройстве — в режиме «Авто» сразу используем Vosk. */
-    @Volatile private var systemBroken = false
+    /**
+     * Системное распознавание не сработало на этом устройстве — в режиме «Авто» сразу используем Vosk.
+     * Переключаемся только после двух подряд отказов и снимаем переключение при первом же успехе:
+     * одиночный сетевой сбой не должен навсегда оставить человека с офлайн-моделью, которая пишет
+     * половину слов неправильно.
+     */
+    private val systemLatch = SystemSttLatch()
 
     private var job: Job? = null
 
@@ -133,7 +138,7 @@ class VoiceController(
         return when (settings.value.sttMode) {
             SttMode.OFFLINE -> listOfNotNull(offline)
             SttMode.SYSTEM -> listOfNotNull(system)
-            SttMode.AUTO -> if (systemBroken) listOfNotNull(offline, system) else listOfNotNull(system, offline)
+            SttMode.AUTO -> if (systemLatch.broken) listOfNotNull(offline, system) else listOfNotNull(system, offline)
         }
     }
 
@@ -232,7 +237,9 @@ class VoiceController(
                     if (++silentInRow >= SILENT_LIMIT) return
                 }
                 is Heard.Failed -> {
-                    if (heard.tryNext && systemDialogAvailable() && settings.value.sttMode != SttMode.OFFLINE) {
+                    // Окно Google всегда играет свой звук, а «Звук микрофона» выключен — тогда
+                    // лучше честно попросить повторить, чем звенеть без спроса.
+                    if (heard.tryNext && systemDialogAvailable() && settings.value.sttMode != SttMode.OFFLINE && settings.value.micSound) {
                         _state.value = VoiceState.Idle
                         _systemDialogRequests.tryEmit(Unit)
                     } else {
@@ -262,7 +269,8 @@ class VoiceController(
         val parts = ArrayList<String>()
         var silent = 0
         while (parts.sumOf { it.length } < 20_000) {
-            when (val heard = listenOnce(followUp = true, hint = if (parts.isEmpty()) "Диктуйте…" else "Записываю… Скажите «готово», когда закончите", silenceMillis = DICTATION_PAUSE_MS)) {
+            // Диктовка — свободная речь: без подсказок командами и без выбора «понятного» варианта.
+            when (val heard = listenOnce(followUp = true, hint = if (parts.isEmpty()) "Диктуйте…" else "Записываю… Скажите «готово», когда закончите", silenceMillis = DICTATION_PAUSE_MS, freeForm = true)) {
                 is Heard.Text -> {
                     silent = 0
                     parts += heard.text
@@ -283,22 +291,25 @@ class VoiceController(
         return reply
     }
 
-    private suspend fun listenOnce(followUp: Boolean, hint: String? = null, silenceMillis: Long? = null): Heard {
+    private suspend fun listenOnce(followUp: Boolean, hint: String? = null, silenceMillis: Long? = null, freeForm: Boolean = false): Heard {
         val chain = providerChain()
         if (chain.isEmpty()) return Heard.Failed("На телефоне нет распознавания речи. Установите приложение Google или офлайн-модель в настройках.", false)
         var last: Heard.Failed? = null
         for ((i, provider) in chain.withIndex()) {
             val switchHint = if (i > 0) (if (provider === offlineStt) "Переключилась на офлайн-распознавание — повторите, пожалуйста" else "Повторите, пожалуйста") else hint
-            val result = listenWith(provider, followUp, switchHint, silenceMillis)
-            if (result !is Heard.Failed) return result
+            val result = listenWith(provider, followUp, switchHint, silenceMillis, freeForm)
+            if (result !is Heard.Failed) {
+                if (provider === systemStt && result is Heard.Text) systemLatch.succeeded()
+                return result
+            }
             last = result
-            if (provider === systemStt && result.tryNext && result.serviceBroken) systemBroken = true
+            if (provider === systemStt && result.tryNext && result.serviceBroken) systemLatch.failed()
             if (!result.tryNext) break
         }
         return last ?: Heard.Failed("Распознавание речи недоступно.", false)
     }
 
-    private suspend fun listenWith(provider: SpeechRecognitionProvider, followUp: Boolean, hint: String?, silenceOverride: Long? = null): Heard {
+    private suspend fun listenWith(provider: SpeechRecognitionProvider, followUp: Boolean, hint: String?, silenceOverride: Long? = null, freeForm: Boolean = false): Heard {
         var result: Heard = Heard.Silence
         var speechDetected = false
         _state.value = VoiceState.Listening(followUp = followUp, hint = hint)
@@ -306,7 +317,10 @@ class VoiceController(
         val options = ListenOptions(
             preferOffline = s.sttMode == SttMode.OFFLINE,
             silenceMillis = silenceOverride ?: s.speechPause.millis,
-            biasing = listOf(s.assistantName) + BIASING,
+            biasing = if (freeForm) emptyList() else listOf(s.assistantName) + BIASING,
+            freeForm = freeForm,
+            // «Звук микрофона» выключен — молчит и Нова, и сам распознаватель.
+            cueSounds = s.micSound,
         )
         try {
             val name = s.assistantName
@@ -320,7 +334,12 @@ class VoiceController(
                     SpeechEvent.SpeechStarted -> speechDetected = true
                     is SpeechEvent.Partial -> _state.value = VoiceState.Listening(e.text, (_state.value as? VoiceState.Listening)?.level ?: 0f, followUp)
                     is SpeechEvent.Level -> (_state.value as? VoiceState.Listening)?.let { _state.value = it.copy(level = e.value) }
-                    is SpeechEvent.Final -> result = if (e.text.isBlank()) Heard.Silence else Heard.Text(bestVariant(e.text, e.alternatives, name))
+                    is SpeechEvent.Final -> result = when {
+                        e.text.isBlank() -> Heard.Silence
+                        // Диктовку не «улучшаем» выбором понятного варианта: нужен именно сказанный текст.
+                        freeForm -> Heard.Text(e.text.trim())
+                        else -> Heard.Text(bestVariant(e.text, e.alternatives, name))
+                    }
                     is SpeechEvent.Error -> result = when (e.kind) {
                         SpeechError.NO_MATCH, SpeechError.TIMEOUT -> Heard.Silence
                         SpeechError.NO_PERMISSION -> Heard.Failed(e.message, tryNext = false)
@@ -338,7 +357,9 @@ class VoiceController(
         }
         // Речь была, но системный сервис её не разобрал (частая проблема чужих сервисов на телефонах без Google):
         // в режиме «Авто» сразу пробуем офлайн-распознавание, не считая сервис сломанным.
-        if (result == Heard.Silence && speechDetected && provider === systemStt && s.sttMode == SttMode.AUTO && offlineStt.isAvailable()) {
+        // В диктовке так не делаем: офлайн-модель пишет слова неправильно, и вместо записанной фразы
+        // человек получал бы «переключилась на офлайн» посреди надиктовки.
+        if (result == Heard.Silence && speechDetected && !freeForm && provider === systemStt && s.sttMode == SttMode.AUTO && offlineStt.isAvailable()) {
             return Heard.Failed("Не разобрала фразу.", tryNext = true, serviceBroken = false)
         }
         return result

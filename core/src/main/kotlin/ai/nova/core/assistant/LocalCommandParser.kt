@@ -10,6 +10,7 @@ import ai.nova.core.nlp.ExpenseCategories
 import ai.nova.core.nlp.Money
 import ai.nova.core.nlp.RuDateTimeParser
 import ai.nova.core.nlp.RuTokenizer
+import ai.nova.core.nlp.SmallTalk
 import ai.nova.core.nlp.Rx
 import ai.nova.core.nlp.Tok
 import java.time.Instant
@@ -312,9 +313,13 @@ class LocalCommandParser(private val dates: RuDateTimeParser = RuDateTimeParser(
             return AssistantPlan(greeting(z.hour), emptyList())
         }
         // Только похвала целиком: «молодец, поставь таймер…» — команда, похвалу отрежет cleanup.
-        if (Regex("""^(?:спасибо|благодарю|спасиб|пасиб|ты молодец|молодец|умница|ты умница|умничка|ты лучшая|отлично|супер|класс|круто|здорово|отличная работа|ты супер|ты классная)(?:[\s,!]+(?:ты|нова|моя|большое|огромное|тебе|вам|спасибо|молодец|умница|за помощь|родная|дорогая|солнышко))*$""").containsMatchIn(n)) {
+        // «Понял, спасибо», «ок, благодарю» — тоже благодарность, иначе фраза уходила модели.
+        val praise = Regex("""^ты\s+(?:молодец|умница|лучшая|супер|классная)$|^(?:молодец|умница|умничка|отличная работа)$""")
+        if (SmallTalk.isThanks(n) || praise.matches(n)) {
             return AssistantPlan(listOf("Всегда пожалуйста!", "Рада помочь!", "Обращайтесь!")[pick(now, 3)], emptyList())
         }
+        // Короткое согласие без команды: «понял», «ок», «ясно» — отвечаем, а не ищем модель.
+        if (SmallTalk.isAck(n)) return AssistantPlan("Хорошо.", emptyList())
         // «Стоп» и «отбой» — не «Хорошо», а команда заглушить сигнал: во время звонка будильника
         // это первое, что говорят. Если ничего не звенит, Нова так и скажет.
         if (Regex("""^(хватит|достаточно|не надо|ничего)$""").containsMatchIn(n)) {
@@ -779,7 +784,11 @@ class LocalCommandParser(private val dates: RuDateTimeParser = RuDateTimeParser(
     // --- Отмена и исправление ----------------------------------------------
 
     private fun parseUndoAndEdit(n: String): AssistantAction? {
-        if (Regex("""^(отмени|удали|убери|сотри)\s+(последнее|это|предыдущее|то что (я )?(только что )?(сказала|сказал|добавила|добавил))(\s+действие|\s+запись)?$|^(отмени|отмена последнего|верни как было)$""").containsMatchIn(n)) {
+        // «Верни / откати» — отмена последнего изменения Новы (без удаления выбранной записи).
+        if (Regex("""^(верни|верни обратно|верни назад|восстанови|откати|отмени изменение|отмени последнее изменение)$""").containsMatchIn(n)) {
+            return AssistantAction.UndoLast
+        }
+        if (Regex("""^(отмени|удали|убери|сотри)\s+(последнее|это|предыдущее|то что (я )?(только что )?(сказала|сказал|добавила|добавил))(\s+действие|\s+запись)?$|^(отмени|отмена последнего)$""").containsMatchIn(n)) {
             return AssistantAction.DeleteLast(null)
         }
         Regex("""^(?:удали|сотри|убери|отмени)\s+(?:последн\w+|предыдущ\w+)\s+(расход|трату|покупку|задачу|заметку|идею|напоминание|запись)""").find(n)?.let { m ->
@@ -834,6 +843,7 @@ class LocalCommandParser(private val dates: RuDateTimeParser = RuDateTimeParser(
     // --- Память о пользователе -------------------------------------------------
 
     private fun parseMemoryQuestion(original: String, n: String): AssistantAction? {
+        if (Regex("""^(?:покажи\s+|открой\s+)?(?:мой\s+|мою\s+)?профил\p{L}*$|^что\s+(?:ты\s+)?(?:знаешь\s+)?обо\s+мне$|^кто\s+я\s+для\s+тебя$""").containsMatchIn(n)) return AssistantAction.ShowProfile
         if (Regex("""что ты (обо мне |про меня )?(знаешь|помнишь)|что ты запомнила""").containsMatchIn(n)) return AssistantAction.QueryMemories(null)
         val q = Regex("""^(как меня зовут|когда (у меня |мой )?(день рождения|др)|что я (люблю|не люблю|не ем|предпочитаю|обожаю)|где я (работаю|живу|учусь)|как(ой|ая|ое|ие) (у меня |мой |моя |мое |моё )?любим\w*.*|как зовут мо\w+.*|когда день рождения у .+|когда у .+ день рождения|на что у меня аллергия|какая у меня аллергия|сколько мне лет)$""").find(n)
             ?: return null

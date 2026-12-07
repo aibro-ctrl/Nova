@@ -14,7 +14,8 @@ abstract class SqlTableBase(
     protected val dispatcher: CoroutineDispatcher,
 ) : SyncableTable {
     protected suspend fun <T> io(block: () -> T): T = withContext(dispatcher) { block() }
-    protected fun changed() = bus.notifyChanged(remoteTable)
+    // Слушателям важно, что изменилось: у журнала здоровья свой ключ, хотя таблица на сервере общая.
+    protected fun changed() = bus.notifyChanged(syncKey)
     protected fun nowMs(): Long = stamp.next().toEpochMilli()
 }
 

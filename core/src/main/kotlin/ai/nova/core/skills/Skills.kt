@@ -639,8 +639,9 @@ class Skills(
             append("Погода${name?.let { " ($it)" } ?: ""}: ")
             f.temp?.let { append("сейчас ${WeatherService.deg(it)}, ") }
             append("днём до ${WeatherService.deg(d.max)}, ${WeatherService.describe(d.code)}")
-            if (WeatherService.isRain(d.code) || (d.rainChance ?: 0) >= 60) append(" — возьмите зонт")
             append(".")
+            // Совет по погоде, а не всегда «возьмите зонт»: в мороз и снег он был бы неуместен.
+            WeatherAdvice.forDay(d, f.feels).takeIf { it.isNotEmpty() }?.let { append(" $it") }
         }
     }
 

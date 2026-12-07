@@ -4,6 +4,7 @@ import ai.nova.core.db.NovaDatabase
 import ai.nova.core.domain.NoteRepository
 import ai.nova.core.model.Note
 import ai.nova.core.model.NoteKind
+import ai.nova.core.sync.HealthNotes
 import ai.nova.core.sync.SyncRow
 import ai.nova.core.util.Ids
 import ai.nova.core.util.UpdateStamp
@@ -82,7 +83,12 @@ class SqlNoteRepository(
     override suspend fun markSynced(id: String, updatedAt: Long) { io { q.markSynced(updatedAt, id) } }
     override suspend fun clear() { io { q.deleteAll() } }
 
+    override fun accepts(payload: JsonObject): Boolean = !HealthNotes.isHealth(payload)
+
     override suspend fun write(payload: JsonObject, dirty: Boolean, syncedUpdatedAt: Long?, expectedLocalUpdatedAt: Long?, guard: Boolean) {
+        // Журнал здоровья едет строками этой же таблицы (отдельной на сервере нет): его записи —
+        // не заметки, их разбирает хранилище здоровья, а в списке заметок им делать нечего.
+        if (HealthNotes.isHealth(payload)) return
         val created = payload.instant("created_at") ?: Instant.now()
         val updated = payload.instant("updated_at") ?: created
         val row = NoteRow(

@@ -256,7 +256,7 @@ class SkillsTest {
         val dry = WeatherService.answer(WeatherQuery(date = today.plusDays(3), aspect = WeatherQuery.Aspect.UMBRELLA), null, f, today)
         assertTrue(dry.startsWith("Нет"), dry)
         val day = WeatherService.answer(WeatherQuery(date = today.plusDays(1)), "Москва", f, today)
-        assertTrue(day.startsWith("Завтра, 26 сентября (Москва): от +10° до +16°, небольшой дождь, вероятность осадков 70%, ветер 6 м/с. Зонт пригодится."), day)
+        assertTrue(day.startsWith("Завтра, 26 сентября (Москва): от +10° до +16°, небольшой дождь, вероятность осадков 70%, ветер 6 м/с. Возьмите зонт."), day)
         val week = WeatherService.answer(WeatherQuery(aspect = WeatherQuery.Aspect.WEEK), null, f, today)
         assertTrue(week.lines().size == 8 && week.contains("−2°"), week)
         val far = WeatherService.answer(WeatherQuery(date = today.plusDays(12)), null, f, today)

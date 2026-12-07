@@ -21,6 +21,10 @@ junit = "4.13.2"
 sqliteJdbc = "3.46.1.3"
 zxing = "3.5.3"
 composeMultiplatform = "1.9.0"
+healthConnect = "1.1.0-alpha11"
+wearable = "18.2.0"
+wearCompose = "1.5.0"
+guava = "31.1-android"
 
 [libraries]
 shizuku-api = { module = "dev.rikka.shizuku:api", version.ref = "shizuku" }
@@ -71,6 +75,14 @@ vosk-android = { module = "com.alphacephei:vosk-android", version.ref = "vosk" }
 jna = { module = "net.java.dev.jna:jna", version.ref = "jna" }
 jna-platform = { module = "net.java.dev.jna:jna-platform", version.ref = "jna" }
 vosk-desktop = { module = "com.alphacephei:vosk", version = "0.3.45" }
+# Health Connect: чтение шагов, сна, пульса и веса, которые уже собрали другие приложения и часы.
+health-connect = { module = "androidx.health.connect:connect-client", version.ref = "healthConnect" }
+# Связь часов с телефоном (Wear OS): данные и сообщения через сервисы Google Play.
+play-services-wearable = { module = "com.google.android.gms:play-services-wearable", version.ref = "wearable" }
+guava = { module = "com.google.guava:guava", version.ref = "guava" }
+wear = { module = "androidx.wear:wear", version = "1.3.0" }
+wear-compose-foundation = { module = "androidx.wear.compose:compose-foundation", version.ref = "wearCompose" }
+wear-compose-material3 = { module = "androidx.wear.compose:compose-material3", version.ref = "wearCompose" }
 
 [plugins]
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }

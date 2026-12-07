@@ -24,6 +24,7 @@ val NovaJson: Json = Json {
 internal fun JsonObject.str(key: String): String? = (this[key] as? JsonPrimitive)?.takeIf { it !is JsonNull }?.contentOrNull
 internal fun JsonObject.bool(key: String): Boolean? = (this[key] as? JsonPrimitive)?.booleanOrNull
 internal fun JsonObject.long(key: String): Long? = (this[key] as? JsonPrimitive)?.let { it.longOrNull ?: it.contentOrNull?.toDoubleOrNull()?.toLong() }
+internal fun JsonObject.double(key: String): Double? = (this[key] as? JsonPrimitive)?.let { it.contentOrNull?.toDoubleOrNull() }
 internal fun JsonObject.strList(key: String): List<String> =
     (this[key] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull } ?: emptyList()
 internal fun JsonObject.instant(key: String): Instant? = str(key)?.let(::parseInstant)

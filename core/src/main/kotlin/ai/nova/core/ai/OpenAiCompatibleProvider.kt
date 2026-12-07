@@ -34,6 +34,7 @@ class OpenAiCompatibleProvider(
     override val type: AIProviderType get() = config.type
     override val model: String get() = config.model
     override val embeddingModel: String = config.type.defaultEmbeddingModel.orEmpty()
+    override val supportsTools: Boolean get() = true
 
     override suspend fun complete(request: AIRequest): AIResponse = aiCall {
         try {
@@ -76,7 +77,11 @@ class OpenAiCompatibleProvider(
                     })
                 }
             })
-            if (useJsonFormat) put("response_format", buildJsonObject { put("type", "json_object") })
+            // Инструменты и «строго JSON» вместе не отправляем: модель выбирает одно поведение.
+            if (request.tools.isNotEmpty()) {
+                put("tools", AiTools.requestBody(request.tools))
+                put("tool_choice", "auto")
+            } else if (useJsonFormat) put("response_format", buildJsonObject { put("type", "json_object") })
             if (extras) {
                 val limit = request.maxTokens.coerceAtLeast(MIN_TOKENS)
                 if (supportsReasoningEffort()) {
@@ -105,6 +110,13 @@ class OpenAiCompatibleProvider(
             is JsonPrimitive -> c.contentOrNull
             is JsonArray -> c.mapNotNull { (it as? JsonObject)?.get("text")?.jsonPrimitive?.contentOrNull }.joinToString("")
             else -> null
+        }
+        // Модель вызвала инструменты — переводим вызовы в обычный план действий.
+        val calls = message?.get("tool_calls") as? JsonArray
+        if (calls != null && calls.isNotEmpty()) {
+            AiTools.planFromToolCalls(content, calls)?.let {
+                return AIResponse(it, json["model"]?.jsonPrimitive?.contentOrNull, "tool_calls")
+            }
         }
         if (content.isNullOrBlank()) {
             if (finish == "content_filter") throw AIException.Refused()

@@ -37,12 +37,14 @@ tasks.withType<Test>().configureEach {
 }
 
 dependencies {
+    // Доменные записи и QR живут отдельными модулями: у них нет зависимостей, и их видят все клиенты.
+    api(project(":core-model"))
+    api(project(":core-qr"))
+
     api(libs.kotlinx.coroutines.core)
     api(libs.kotlinx.serialization.json)
     api(libs.ktor.client.core)
     api(libs.sqldelight.coroutines)
-    // QR-коды одинаково на телефоне и на компьютере: кодирование связки и разбор кадра камеры.
-    api(libs.zxing.core)
 
     testImplementation(libs.kotlin.test)
     testImplementation(libs.junit)

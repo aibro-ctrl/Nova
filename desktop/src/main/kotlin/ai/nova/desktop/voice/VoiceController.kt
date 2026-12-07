@@ -245,12 +245,22 @@ class VoiceController(private val c: DesktopContainer) {
         }
     }
 
-    /** Ответ вслух (если включено). */
+    /**
+     * Ответ вслух (если включено). Говорим по фразам: первая звучит через секунду, а не после
+     * синтеза всего ответа, и между фразами видно, что человек нажал «стоп» или сказал «хватит».
+     */
     suspend fun speak(reply: AssistantReply) {
         val s = c.settings.value
         if (!s.voiceReplies || !canSpeak || reply.text.isBlank() || interrupted) return
         _state.value = State.Speaking(reply.text)
-        withContext(Dispatchers.IO) { say(SpeechText.forSpeech(reply.spokenText ?: reply.text)) }
+        val full = SpeechText.forSpeech(reply.spokenText ?: reply.text)
+        withContext(Dispatchers.IO) {
+            for (phrase in ai.nova.core.assistant.SpeechStream.sentences(full)) {
+                // Прервали на середине ответа — дальше не читаем.
+                if (interrupted) break
+                say(phrase)
+            }
+        }
         if (_state.value is State.Speaking) _state.value = State.Idle
     }
 }

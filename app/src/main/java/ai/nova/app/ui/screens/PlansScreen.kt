@@ -90,7 +90,9 @@ fun PlansScreen(c: AppContainer, segment: Int, onSegment: (Int) -> Unit) {
     val batteryOk = remember(resumeTick) { isBatteryExempt(context) }
 
     val active = tasks.count { !it.done }
-    val scheduled = reminders.count { it.active }
+    // «Сценарий: …» — служебное расписание: оно показывается в «Сценариях», а не в напоминаниях.
+    val own = reminders.filter { !it.isRoutineSchedule }
+    val scheduled = own.count { it.active }
     NovaScreen(
         title = "Планы",
         subtitle = "${RuFormat.count(active, "задача", "задачи", "задач")} · ${RuFormat.count(scheduled, "напоминание", "напоминания", "напоминаний")}",
@@ -165,9 +167,9 @@ fun PlansScreen(c: AppContainer, segment: Int, onSegment: (Int) -> Unit) {
                     }
                 }
             }
-            val upcoming = reminders.filter { it.active }.sortedBy { it.triggerAt }
-            val past = reminders.filter { !it.active }.sortedByDescending { it.lastFiredAt ?: it.triggerAt }
-            if (reminders.isEmpty()) item(key = "empty") { EmptyState(Icons.Rounded.Alarm, "Напоминаний нет", "Скажите: «$name, напомни завтра в 10 утра позвонить маме»") }
+            val upcoming = own.filter { it.active }.sortedBy { it.triggerAt }
+            val past = own.filter { !it.active }.sortedByDescending { it.lastFiredAt ?: it.triggerAt }
+            if (own.isEmpty()) item(key = "empty") { EmptyState(Icons.Rounded.Alarm, "Напоминаний нет", "Скажите: «$name, напомни завтра в 10 утра позвонить маме»") }
             if (upcoming.isNotEmpty()) {
                 item(key = "up-label") { SectionLabel("Запланированные") }
                 item(key = "up") {

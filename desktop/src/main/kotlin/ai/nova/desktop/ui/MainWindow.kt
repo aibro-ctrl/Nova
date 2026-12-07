@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.StickyNote2
 import androidx.compose.material.icons.outlined.Event
+import androidx.compose.material.icons.outlined.MonitorHeart
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.Payments
 import androidx.compose.material.icons.outlined.Settings
@@ -53,6 +54,7 @@ import ai.nova.desktop.DesktopContainer
 enum class Section(val title: String, val icon: ImageVector) {
     HOME("Нова", Icons.Outlined.GraphicEq),
     RECORDS("Записи", Icons.AutoMirrored.Outlined.StickyNote2),
+    HEALTH("Здоровье", Icons.Outlined.MonitorHeart),
     PLANS("Планы", Icons.Outlined.Event),
     EXPENSES("Расходы", Icons.Outlined.Payments),
     SETTINGS("Настройки", Icons.Outlined.Settings),
@@ -92,6 +94,12 @@ fun MainWindow(c: DesktopContainer, systemDark: Boolean, section: Section, onSec
                 } else when (s) {
                     Section.HOME -> HomeScreen(c, onOpenChat = { chatOpen = true }, openSettings = { openSettings(it) })
                     Section.RECORDS -> RecordsScreen(c)
+                    Section.HEALTH -> HealthScreen(
+                        c,
+                        receiverCode = c.healthReceiver.code,
+                        lastReceived = c.healthReceiver.lastReceived,
+                        receiverError = c.healthReceiver.lastError,
+                    )
                     Section.PLANS -> PlansScreen(c)
                     Section.EXPENSES -> MoneyScreen(c)
                     Section.SETTINGS -> SettingsScreen(c, settingsTarget)
@@ -109,14 +117,15 @@ fun MainWindow(c: DesktopContainer, systemDark: Boolean, section: Section, onSec
 
 /**
  * Нижняя навигация один в один как на телефоне: активный раздел — цветом и короткой чертой,
- * без «таблетки» вокруг значка.
+ * без «таблетки» вокруг значка. Размер пунктов совпадает с телефоном: меню должно узнаваться,
+ * а не рассматриваться.
  */
 @Composable
 private fun BottomBar(current: Section, onSelect: (Section) -> Unit) {
     val p = palette
     Column(Modifier.fillMaxWidth().background(organicPanel(0.94f))) {
         Box(Modifier.fillMaxWidth().height(0.6.dp).background(p.outline))
-        Row(Modifier.fillMaxWidth().height(64.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().height(76.dp), verticalAlignment = Alignment.CenterVertically) {
             Section.entries.forEach { tab ->
                 val selected = current == tab
                 val src = remember { MutableInteractionSource() }
@@ -129,16 +138,16 @@ private fun BottomBar(current: Section, onSelect: (Section) -> Unit) {
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
                 ) {
-                    Icon(tab.icon, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))
+                    Icon(tab.icon, contentDescription = null, tint = tint, modifier = Modifier.size(26.dp))
                     Text(
                         tab.title,
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp, letterSpacing = 0.1.sp),
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.5.sp, letterSpacing = 0.1.sp),
                         color = tint,
                         maxLines = 1,
-                        modifier = Modifier.padding(top = 2.dp),
+                        modifier = Modifier.padding(top = 3.dp),
                     )
                     Box(
-                        Modifier.padding(top = 3.dp).size(width = 14.dp, height = 2.dp).clip(CircleShape)
+                        Modifier.padding(top = 4.dp).size(width = 18.dp, height = 2.5.dp).clip(CircleShape)
                             .background(if (selected) p.accent else Color.Transparent),
                     )
                 }

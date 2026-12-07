@@ -8,6 +8,7 @@ import ai.nova.core.health.HabitEntry
 import ai.nova.core.health.Habits
 import ai.nova.core.model.Expense
 import ai.nova.core.model.NoteKind
+import ai.nova.core.model.userVisibleReminders
 import ai.nova.core.nlp.ExpenseCategories
 import ai.nova.core.nlp.Money
 import ai.nova.core.nlp.RuDateTimeParser
@@ -154,7 +155,7 @@ class Review(
         val added = allTasks.filter { inDay(it.createdAt) && !inDay(it.completedAt) }
         if (done.isNotEmpty()) lines += "Сделано: " + done.take(6).joinToString(", ") { it.title } + if (done.size > 6) " и ещё ${done.size - 6}" else ""
         if (added.isNotEmpty()) lines += "Новые задачи: " + added.take(5).joinToString(", ") { it.title }
-        val fired = reminders.all().filter { inDay(it.lastFiredAt) }
+        val fired = reminders.all().userVisibleReminders().filter { inDay(it.lastFiredAt) }
         if (fired.isNotEmpty()) lines += "Напоминания: " + fired.take(5).joinToString(", ") { it.text }
         val spent = expenses(date, date).filter { it.category != ExpenseCategories.INCOME }
         if (spent.isNotEmpty()) {

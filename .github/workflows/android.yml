@@ -32,7 +32,7 @@ jobs:
           java-version: "17"
       - uses: gradle/actions/setup-gradle@v4
       - name: Unit tests of shared core
-        run: ./gradlew --no-daemon -Pnova.skipAndroid=true :core:test
+        run: ./gradlew --no-daemon -Pnova.skipAndroid=true :core:test :core-model:test :core-qr:test
       - name: Test report
         if: always()
         uses: actions/upload-artifact@v4

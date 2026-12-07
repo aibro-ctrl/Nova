@@ -60,7 +60,7 @@ class SyncEngine(
     private val userId: () -> String?,
     private val clock: () -> Instant = Instant::now,
     /** Какие таблицы синхронизировать (например, история чата — только по согласию). По умолчанию все. */
-    private val tableEnabled: (remoteTable: String) -> Boolean = { true },
+    private val tableEnabled: (syncKey: String) -> Boolean = { true },
     private val pageSize: Int = PAGE,
 ) {
     private val mutex = Mutex()
@@ -73,7 +73,7 @@ class SyncEngine(
         var pushed = 0
         var conflicts = 0
         val report = try {
-            for (table in local.syncTables.filter { tableEnabled(it.remoteTable) }) {
+            for (table in local.syncTables.filter { tableEnabled(it.syncKey) }) {
                 try {
                     val p = pull(table)
                     pulled += p.first
@@ -105,7 +105,7 @@ class SyncEngine(
     private suspend fun pull(table: SyncableTable): Pair<Int, Int> {
         var count = 0
         var conflicts = 0
-        val cursorRaw = local.cursor(table.remoteTable)
+        val cursorRaw = local.cursor(table.syncKey)
         val cursor = cursorRaw?.let { parseInstant(it) }
         var since = cursor?.minusSeconds(OVERLAP_SECONDS)
         var afterId: String? = null
@@ -113,10 +113,13 @@ class SyncEngine(
         while (true) {
             val rows = remote.fetchChanges(table.remoteTable, since, afterId, pageSize)
             for (row in rows) {
-                if (applyRemote(table, row)) conflicts++
-                count++
                 val serverTime = (row["server_updated_at"] as? JsonPrimitive)?.contentOrNull?.let { parseInstant(it) }
                 if (serverTime != null && (maxSeen == null || serverTime.isAfter(maxSeen))) maxSeen = serverTime
+                // В общей серверной таблице лежат строки двух локальных: чужую только пролистываем.
+                val payload = JsonObject(row.filterKeys { it !in SERVER_ONLY_COLUMNS })
+                if (!table.accepts(payload)) continue
+                if (applyRemote(table, payload)) conflicts++
+                count++
             }
             if (rows.size < pageSize) break
             val last = rows.last()
@@ -124,15 +127,14 @@ class SyncEngine(
             // Следующая страница — за этой строкой: строки с такой же меткой, не поместившиеся на страницу, не теряются.
             afterId = (last["id"] as? JsonPrimitive)?.contentOrNull ?: break
         }
-        if (maxSeen != null && maxSeen != cursor) local.setCursor(table.remoteTable, maxSeen.toString())
+        if (maxSeen != null && maxSeen != cursor) local.setCursor(table.syncKey, maxSeen.toString())
         return count to conflicts
     }
 
     /** @return true, если был настоящий конфликт. */
-    private suspend fun applyRemote(table: SyncableTable, remoteRow: JsonObject): Boolean {
-        val id = (remoteRow["id"] as? JsonPrimitive)?.contentOrNull ?: return false
-        val remoteUpdated = (remoteRow["updated_at"] as? JsonPrimitive)?.contentOrNull?.let { parseInstant(it) }?.toEpochMilli() ?: return false
-        val payload = JsonObject(remoteRow.filterKeys { it !in SERVER_ONLY_COLUMNS })
+    private suspend fun applyRemote(table: SyncableTable, payload: JsonObject): Boolean {
+        val id = (payload["id"] as? JsonPrimitive)?.contentOrNull ?: return false
+        val remoteUpdated = (payload["updated_at"] as? JsonPrimitive)?.contentOrNull?.let { parseInstant(it) }?.toEpochMilli() ?: return false
         val localRow = table.row(id)
         val expected = localRow?.updatedAt
         when {

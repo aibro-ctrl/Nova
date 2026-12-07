@@ -79,6 +79,7 @@ import ai.nova.app.ui.screens.HistoryScreen
 import ai.nova.app.ui.screens.HomeScreen
 import ai.nova.app.ui.screens.HomeViewModel
 import ai.nova.app.ui.screens.PlansScreen
+import ai.nova.app.ui.screens.HealthScreen
 import ai.nova.app.ui.screens.RecordsScreen
 import ai.nova.app.ui.screens.SettingsPage
 import ai.nova.app.ui.screens.SettingsScreen
@@ -521,6 +522,7 @@ private fun Screen(
     onOpenAuth: () -> Unit,
 ) {
     val back: () -> Unit = { nav.back() }
+    val assistantName by c.settings.settings.collectAsStateWithLifecycle()
     when (tab) {
         Tab.HOME -> {
             val vm: HomeViewModel = viewModel { HomeViewModel(c) }
@@ -553,6 +555,7 @@ private fun Screen(
             "history" -> HistoryScreen(c, back)
             else -> RecordsScreen(c, recordsSegment, setRecordsSegment, openHistory = { nav.open("history") })
         }
+        Tab.HEALTH -> HealthScreen(c, assistantName.assistantName, openSettings = { nav.open(SettingsPage.HEALTH.route, Tab.SETTINGS) })
         Tab.PLANS -> PlansScreen(c, plansSegment, setPlansSegment)
         // Колокольчик на экране расходов ведёт в «Настройки → Действия»: там теперь выбор трат из уведомлений.
         Tab.EXPENSES -> ExpensesScreen(c, openActions = { nav.open(SettingsPage.ACTIONS.route, Tab.SETTINGS) })
@@ -574,7 +577,8 @@ private fun Screen(
  *
  * Своя панель вместо готовой NavigationBar: у неё стандартная «таблетка» вокруг значка,
  * которая спорит с плоскими карточками экранов. Здесь активный раздел отмечается цветом
- * и короткой чертой — заметно, но без лишнего объёма.
+ * и короткой чертой — заметно, но без лишнего объёма. Высота и подписи увеличены:
+ * мелкое меню приходилось рассматривать, а не узнавать.
  */
 @Composable
 private fun BottomBar(nav: Navigator) {
@@ -602,16 +606,16 @@ private fun BottomBar(nav: Navigator) {
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
                 ) {
-                    Icon(tab.icon, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))
+                    Icon(tab.icon, contentDescription = null, tint = tint, modifier = Modifier.size(26.dp))
                     Text(
                         tab.title,
                         maxLines = 1,
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp, letterSpacing = 0.1.sp),
+                        style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.5.sp, letterSpacing = 0.1.sp),
                         color = tint,
-                        modifier = Modifier.padding(top = 2.dp),
+                        modifier = Modifier.padding(top = 3.dp),
                     )
                     Box(
-                        Modifier.padding(top = 3.dp).size(width = 14.dp, height = 2.dp).clip(CircleShape)
+                        Modifier.padding(top = 4.dp).size(width = 18.dp, height = 2.5.dp).clip(CircleShape)
                             .background(if (selected) c.primary else Color.Transparent),
                     )
                 }

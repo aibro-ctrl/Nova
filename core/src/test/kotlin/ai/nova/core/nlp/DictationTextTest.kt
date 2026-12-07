@@ -67,4 +67,72 @@ class DictationTextTest {
     @Test fun dontEatMeaningfulColons() {
         assertEquals("Список покупок: молоко, хлеб.", DictationText.format("список покупок: молоко, хлеб"))
     }
+
+    @Test fun subordinateClauseGetsComma() {
+        assertEquals(
+            "Я думаю, что завтра будет дождь.",
+            DictationText.format("я думаю что завтра будет дождь"),
+        )
+        assertEquals(
+            "Не пойду гулять, потому что холодно.",
+            DictationText.format("не пойду гулять потому что холодно"),
+        )
+        assertEquals(
+            "У меня есть дом, который стоит на углу.",
+            DictationText.format("у меня есть дом который стоит на углу"),
+        )
+    }
+
+    @Test fun parentheticalWordGetsCommasOnBothSides() {
+        assertEquals(
+            "Купил фрукты, например, яблоки и груши.",
+            DictationText.format("купил фрукты например яблоки и груши"),
+        )
+    }
+
+    @Test fun stutterAndHesitationAreRemoved() {
+        assertEquals("Я не знаю, что делать.", DictationText.format("ээ я я не знаю что делать"))
+        assertEquals("Пойду домой.", DictationText.format("ну пойду домой"))
+    }
+
+    @Test fun veryLongPhraseIsBrokenApart() {
+        val raw = "сегодня я проснулся в семь утра сделал зарядку приготовил завтрак потом поехал на работу " +
+            "и там у меня была встреча с клиентом которая длилась два часа после этого я пообедал и вернулся домой"
+        val text = DictationText.format(raw)
+        val sentences = text.split(Regex("""(?<=[.!?…])\s+"""))
+        assertTrue(sentences.size >= 3, "длинная фраза разбита на несколько предложений:\n$text")
+        assertTrue(sentences.all { it.split(' ').size <= 30 }, "ни одно предложение не осталось «кирпичом»:\n$text")
+    }
+
+    @Test fun rawSpeechInNoteIsMadeReadable() {
+        val raw = "надо не забыть купить молоко и хлеб а еще зайти в аптеку за лекарствами и потом заехать за ребенком в садик"
+        val polished = DictationText.polishRaw(raw)
+        assertTrue(polished.contains("."), polished)
+        assertEquals("Молоко и хлеб.", DictationText.polishRaw("Молоко и хлеб."), "готовый текст не трогаем")
+        assertEquals("Коротко.", DictationText.polishRaw("Коротко."))
+    }
+
+    @Test fun commonRecognitionErrorsAreFixed() {
+        assertEquals(
+            "Вообще я сейчас не могу приду позже.",
+            DictationText.format("вообщем я щас не могу прийду позже"),
+        )
+        assertEquals("Пожалуйста, купи молоко.", DictationText.format("пожалуста купи молоко"))
+    }
+
+    @Test fun spokenTimeBecomesClockTime() {
+        assertEquals("Встреча в 7:30 утра.", DictationText.format("встреча в 7 30 утра"))
+        assertEquals("Купил 2 5 кг картошки.", DictationText.format("купил 2 5 кг картошки"), "не время — не трогаем")
+    }
+
+    @Test fun assistantNameIsCapitalized() {
+        assertEquals("Нова, напомни про встречу.", DictationText.format("нова напомни про встречу"))
+    }
+
+    @Test fun englishWordsSurviveDictation() {
+        val out = DictationText.format("напомни завтра про meeting с командой и потом отправить invoice клиенту потому что дедлайн близко")
+        assertTrue(out.contains("meeting"), out)
+        assertTrue(out.contains("invoice"), out)
+        assertTrue(out.contains("потому что"), out)
+    }
 }

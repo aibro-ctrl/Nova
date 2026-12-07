@@ -2,15 +2,8 @@ package ai.nova.app.ui.screens
 
 import android.Manifest
 import android.content.pm.PackageManager
-import android.graphics.Bitmap
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.camera.core.CameraSelector
-import androidx.camera.core.ImageAnalysis
-import androidx.camera.core.ImageProxy
-import androidx.camera.core.Preview
-import androidx.camera.lifecycle.ProcessCameraProvider
-import androidx.camera.view.PreviewView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -32,12 +25,10 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -46,18 +37,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import ai.nova.app.AppContainer
 import ai.nova.app.ui.components.NovaField
 import ai.nova.app.ui.components.PrimaryButton
 import ai.nova.app.ui.components.SecondaryButton
 import ai.nova.core.auth.AuthException
 import ai.nova.core.auth.DeviceLinkCodes
-import ai.nova.core.qr.QrCodes
 import kotlinx.coroutines.launch
-import java.util.concurrent.Executors
 
 /**
  * Подключение компьютера к аккаунту телефона по QR: камера читает код с экрана,
@@ -108,7 +95,7 @@ fun QrLinkScreen(c: AppContainer, onClose: () -> Unit, onDone: () -> Unit) {
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         if (granted && !manual) {
-            CameraScanner(enabled = !busy && !done) { link(it) }
+            ai.nova.app.ui.components.QrCameraScanner(enabled = !busy && !done) { link(it) }
         }
         Column(
             Modifier.fillMaxSize().systemBarsPadding().padding(20.dp),
@@ -174,69 +161,4 @@ fun QrLinkScreen(c: AppContainer, onClose: () -> Unit, onDone: () -> Unit) {
             }
         }
     }
-}
-
-/** Поток с камеры: превью для наведения и каждый кадр — распознавателю QR. */
-@Composable
-private fun CameraScanner(enabled: Boolean, onCode: (String) -> Unit) {
-    val owner = LocalLifecycleOwner.current
-    val context = LocalContext.current
-    val executor = remember { Executors.newSingleThreadExecutor() }
-    DisposableEffect(Unit) { onDispose { executor.shutdown() } }
-
-    val active = rememberUpdatedState(enabled)
-    val analyzer = remember { QrAnalyzer { text -> if (active.value) onCode(text) } }
-
-    AndroidView(
-        modifier = Modifier.fillMaxSize(),
-        factory = { ctx ->
-            PreviewView(ctx).apply {
-                scaleType = PreviewView.ScaleType.FILL_CENTER
-                implementationMode = PreviewView.ImplementationMode.COMPATIBLE
-                val future = ProcessCameraProvider.getInstance(ctx)
-                future.addListener({
-                    val provider = runCatching { future.get() }.getOrNull() ?: return@addListener
-                    val preview = Preview.Builder().build().also { it.surfaceProvider = surfaceProvider }
-                    val analysis = ImageAnalysis.Builder()
-                        .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                        .build()
-                        .also { it.setAnalyzer(executor, analyzer) }
-                    runCatching {
-                        provider.unbindAll()
-                        provider.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
-                    }.onFailure { ai.nova.core.util.Logger.w("QrLink", "Камера не открылась", it) }
-                }, ContextCompat.getMainExecutor(ctx))
-            }
-        },
-    )
-}
-
-/** Разбор кадров в фоне; ошибки не должны ронять превью. */
-private class QrAnalyzer(private val onDecoded: (String) -> Unit) : ImageAnalysis.Analyzer {
-
-    override fun analyze(image: ImageProxy) {
-        try {
-            val bitmap = runCatching { image.toBitmap() }.getOrNull() ?: return
-            val scaled = downscale(bitmap)
-            val pixels = IntArray(scaled.width * scaled.height)
-            scaled.getPixels(pixels, 0, scaled.width, 0, 0, scaled.width, scaled.height)
-            if (scaled !== bitmap) scaled.recycle()
-            QrCodes.decode(pixels, scaled.width, scaled.height)?.let(onDecoded)
-        } catch (e: Exception) {
-            ai.nova.core.util.Logger.w("QrLink", "Кадр не разобран", e)
-        } finally {
-            image.close()
-        }
-    }
-
-    /** Крупные кадры распознаются так же, но разбираются в разы дольше. */
-    private fun downscale(src: Bitmap): Bitmap {
-        val max = maxOf(src.width, src.height)
-        if (max <= MAX_SIDE) return src
-        val k = MAX_SIDE.toFloat() / max
-        return Bitmap.createScaledBitmap(src, (src.width * k).toInt().coerceAtLeast(1), (src.height * k).toInt().coerceAtLeast(1), false)
-            .also { src.recycle() }
-    }
-
-    private companion object { const val MAX_SIDE = 1080 }
 }

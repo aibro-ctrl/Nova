@@ -142,7 +142,7 @@ fun RecordsScreen(c: AppContainer, segment: Int, onSegment: (Int) -> Unit, openH
             return@NovaScreen
         }
         item(key = "segments") {
-            Segmented(listOf("Заметки", "Идеи", "Память", "Здоровье"), segment, onSegment, Modifier.padding(top = 16.dp, bottom = 8.dp))
+            Segmented(listOf("Заметки", "Идеи", "Память"), segment, onSegment, Modifier.padding(top = 16.dp, bottom = 8.dp))
         }
         when (segment) {
             0, 1 -> {
@@ -199,7 +199,6 @@ fun RecordsScreen(c: AppContainer, segment: Int, onSegment: (Int) -> Unit, openH
                     Hint("Записи хранятся в зашифрованной базе на телефоне.")
                 }
             }
-            3 -> item(key = "health") { HealthPane(c, name) }
             else -> {
                 if (memories.isEmpty()) item(key = "empty") {
                     EmptyState(Icons.Rounded.Psychology, "Пока ничего не запомнила", "Скажите: «$name, запомни, что я люблю зелёный чай»")

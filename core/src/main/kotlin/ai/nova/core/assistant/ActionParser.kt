@@ -149,6 +149,7 @@ class ActionParser(
             }
             "forget_memory", "delete_memory" -> AssistantAction.ForgetMemory(target(a, setOf(RecordType.MEMORY), required = true))
             "query_memories" -> AssistantAction.QueryMemories(a.s("query")?.takeIf { it.isNotBlank() })
+            "profile" -> AssistantAction.ShowProfile
             "search" -> {
                 val query = text(a.s("query"), 300)
                 val keywords = stringList(a["keywords"]).take(15)
@@ -161,7 +162,8 @@ class ActionParser(
             "device" -> DevicePhrases.parse(RuTokenizer.normalize(text(a.s("phrase"), 300)), now, zone)
                 ?: throw ValidationException("неизвестная команда телефону")
             "agenda" -> AssistantAction.Agenda(a.s("date")?.let { parseDate(it) } ?: today)
-            "delete_last", "undo" -> AssistantAction.DeleteLast(RecordType.fromWire(a.s("record_type")))
+            "delete_last" -> AssistantAction.DeleteLast(RecordType.fromWire(a.s("record_type")))
+            "undo" -> AssistantAction.UndoLast
             "update_last_expense" -> {
                 val amount = a.d("amount")?.takeIf { it > 0 && it <= 1_000_000_000 }?.let { Money.toMinor(it) }
                 val category = a.s("category")?.takeIf { it.isNotBlank() }?.let { ExpenseCategories.normalize(it) }

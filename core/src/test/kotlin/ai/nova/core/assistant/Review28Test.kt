@@ -31,6 +31,19 @@ class Review28Test {
         assertTrue(!e.engine.handle("дальше").text.contains("из 8"))
     }
 
+    @Test fun workoutListAndSwitchMidSession() = runTest {
+        val e = env()
+        assertTrue(e.engine.handle("начни зарядку").text.startsWith("Зарядка"))
+        // Прежний провал: посреди занятия вопрос о списке уходил в поиск и получал «ничего не нашла».
+        assertTrue(e.engine.handle("какие тренировки").text.startsWith("Есть тренировки"))
+        assertTrue(e.engine.handle("дальше").text.startsWith("2 из 8"), "сессия продолжается после вопроса")
+        // Другая программа посреди занятия — начинаем её, а не отвечаем «модель не ответила».
+        assertTrue(e.engine.handle("давай растяжку").text.startsWith("Растяжка"))
+        assertTrue(e.engine.handle("дальше").text.startsWith("2 из 6"))
+        // Обычные команды сессия не перехватывает.
+        assertTrue(e.engine.handle("запиши заметку про зарядку").text.contains("заметку", ignoreCase = true))
+    }
+
     @Test fun workoutStopEarlyAndPrograms() = runTest {
         val e = env()
         assertTrue(e.engine.handle("давай растяжку").text.startsWith("Растяжка"))

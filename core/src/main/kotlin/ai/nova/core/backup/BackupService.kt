@@ -46,7 +46,8 @@ class BackupService(
         val tables = buildJsonObject {
             for (t in store.syncTables) {
                 if (t.remoteTable == CHAT && !includeChat) continue
-                put(t.remoteTable, JsonArray(t.allRows().map { it.toJson() }))
+                // Ключ — ключ синхронизации: здоровье едет строками «заметок», но в копии лежит отдельно.
+                put(t.syncKey, JsonArray(t.allRows().filter { t.accepts(it.payload) }.map { it.toJson() }))
             }
         }
         val secrets = JsonArray(store.secrets.all().map { n ->
@@ -86,10 +87,11 @@ class BackupService(
         var skipped = 0
         val tables = doc["tables"] as? JsonObject
         for (t in store.syncTables) {
-            val rows = (tables?.get(t.remoteTable) as? JsonArray) ?: continue
+            val rows = (tables?.get(t.syncKey) as? JsonArray) ?: continue
             for (el in rows) {
                 try {
                     val row = (el as? JsonObject)?.toSyncRow() ?: continue
+                    if (!t.accepts(row.payload)) { skipped++; continue }
                     val local = t.row(row.id)
                     if (local != null && local.updatedAt >= row.updatedAt) { skipped++; continue }
                     // dirty = true: после входа в аккаунт восстановленное уйдёт на сервер обычной синхронизацией.

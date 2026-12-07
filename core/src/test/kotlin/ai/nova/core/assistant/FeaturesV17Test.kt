@@ -118,6 +118,8 @@ class DictationTest {
         assertTrue(env.engine.handle("надиктую заметку", InputSource.VOICE).dictation)
         assertTrue(!env.engine.handle("надиктую заметку", InputSource.TEXT).dictation)
         assertTrue(SpecialCommands.endsDictation("и не забыть купить краску. Готово"))
+        // Распознавание часто пишет «готова» вместо «готово» — диктовка всё равно должна закончиться.
+        assertTrue(SpecialCommands.endsDictation("купить молоко и хлеб готова"))
         val r = env.engine.saveDictation("идеи для ремонта кухни поменять плитку и не забыть купить краску готово")
         assertTrue(r.changedData)
         val note = env.store.notes.all().single()

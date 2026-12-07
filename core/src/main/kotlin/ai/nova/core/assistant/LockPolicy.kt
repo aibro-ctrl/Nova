@@ -70,7 +70,7 @@ data class LockPolicy(
         // Заметка уходит из приложения: как выгрузка — только на разблокированном.
         is AssistantAction.ShareNote -> view && apps
         is AssistantAction.QueryExpenses, is AssistantAction.QueryTasks, AssistantAction.QueryReminders,
-        is AssistantAction.QueryMemories, is AssistantAction.Search, is AssistantAction.Agenda -> view
+        is AssistantAction.QueryMemories, is AssistantAction.Search, is AssistantAction.Agenda, is AssistantAction.ShowProfile -> view
         is AssistantAction.Device -> when (val c = action.command) {
             is DeviceCommand.Timer, is DeviceCommand.Alarm, is DeviceCommand.AlarmOff, is DeviceCommand.AlarmSnooze,
             DeviceCommand.AlarmsLeft, DeviceCommand.Silence, is DeviceCommand.Flashlight, DeviceCommand.Battery,

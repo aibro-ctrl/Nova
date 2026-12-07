@@ -42,7 +42,8 @@ class AndroidSpeechRecognizerProvider(private val context: Context) : SpeechReco
             context.packageManager.queryIntentServices(Intent(RecognitionService.SERVICE_INTERFACE), 0)
         }.getOrDefault(emptyList())
         return found.mapNotNull { it.serviceInfo }
-            .filter { it.packageName != context.packageName }
+            // Свой сервис (в том числе другая сборка Нова) — это тот же Vosk, его зовём напрямую.
+            .filter { !it.packageName.startsWith(NOVA_PREFIX) }
             .map { ComponentName(it.packageName, it.name) }
             .distinct()
             .sortedBy { priority(it.packageName) }
@@ -67,6 +68,7 @@ class AndroidSpeechRecognizerProvider(private val context: Context) : SpeechReco
             emit(SpeechEvent.Error(SpeechError.UNAVAILABLE, "На телефоне нет системного распознавания речи."))
             return@flow
         }
+        Logger.d(TAG, "Сервисы распознавания: " + candidates.joinToString { it?.let { "${it.packageName}/${it.className}" } ?: "по умолчанию" })
         for ((index, component) in candidates.withIndex()) {
             var busyRetries = 2
             while (true) {
@@ -102,6 +104,9 @@ class AndroidSpeechRecognizerProvider(private val context: Context) : SpeechReco
         var finished = false
         var ready = false
         var heard = false
+        // Что сервис уже успел разобрать. Если финального ответа не будет (ошибка, обрыв),
+        // отдаём это: половина сказанного не должна пропадать.
+        var partial = ""
         val label = component?.let { serviceLabel(it) } ?: "системный"
         recognizer.setRecognitionListener(object : RecognitionListener {
             override fun onReadyForSpeech(params: Bundle?) { ready = true; trySend(SpeechEvent.Ready) }
@@ -123,6 +128,14 @@ class AndroidSpeechRecognizerProvider(private val context: Context) : SpeechReco
                     ERROR_AUDIO -> SpeechError.AUDIO
                     else -> SpeechError.OTHER // клиент, отключение сервиса, язык не поддерживается
                 }
+                // Сервис услышал речь, но финал не собрал: отдаём последнее, что разобрал.
+                if (kind == SpeechError.NO_MATCH || kind == SpeechError.TIMEOUT) {
+                    if (heard && partial.isNotBlank()) {
+                        trySend(SpeechEvent.Final(partial))
+                        close()
+                        return
+                    }
+                }
                 trySend(SpeechEvent.Error(kind, message(kind, error, label)))
                 close()
             }
@@ -132,33 +145,45 @@ class AndroidSpeechRecognizerProvider(private val context: Context) : SpeechReco
                 finished = true
                 val all = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty().filter { it.isNotBlank() }
                 val text = all.firstOrNull().orEmpty()
-                if (text.isBlank()) trySend(SpeechEvent.Error(SpeechError.NO_MATCH, "Не расслышала. Попробуйте ещё раз."))
-                else trySend(SpeechEvent.Final(text, all.drop(1)))
+                when {
+                    text.isNotBlank() -> trySend(SpeechEvent.Final(text, all.drop(1)))
+                    // Пустой финал, но частичный текст был — это и есть услышанное.
+                    partial.isNotBlank() -> trySend(SpeechEvent.Final(partial))
+                    else -> trySend(SpeechEvent.Error(SpeechError.NO_MATCH, "Не расслышала. Попробуйте ещё раз."))
+                }
                 close()
             }
 
             override fun onPartialResults(partialResults: Bundle?) {
                 partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
-                    ?.takeIf { it.isNotBlank() }?.let { trySend(SpeechEvent.Partial(it)) }
+                    ?.takeIf { it.isNotBlank() }?.let {
+                        partial = it
+                        trySend(SpeechEvent.Partial(it))
+                    }
             }
 
             override fun onEvent(eventType: Int, params: Bundle?) = Unit
         })
+        val muteBeeps = RecognitionExtras.muteBeeps(options)
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, options.languageTag)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, options.languageTag)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, options.partialResults)
-            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
-            putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
+            // EXTRA_CALLING_PACKAGE не передаём: с ним сервис Google считает запрос «своим»,
+            // включает режим Voice Typing и играет служебные звуки.
             if (options.preferOffline) putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
             // Даём договорить: пауза короче выбранной в настройках не обрывает фразу.
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, options.silenceMillis)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, (options.silenceMillis * 3 / 4))
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 1500L)
+            // Значения кладём Int: сервис читает их через getIntExtra и на Long берёт ноль.
+            RecognitionExtras.numbers(options).forEach { (key, value) -> putExtra(key, value) }
+            if (muteBeeps) putExtra(RecognitionExtras.MUTE_AUDIO_BEEPS, true)
             // Подсказки распознавателю (Android 13+): имя ассистента и частые слова команд распознаются точнее.
-            if (options.biasing.isNotEmpty()) putStringArrayListExtra("android.speech.extra.BIASING_STRINGS", ArrayList(options.biasing))
+            // Для диктовки подсказок нет: они подменяют редкие слова знакомыми командами.
+            val biasing = RecognitionExtras.biasing(options)
+            if (biasing.isNotEmpty()) putStringArrayListExtra(RecognitionExtras.BIASING, ArrayList(biasing))
         }
+        Logger.d(TAG, "Запрос: звук=${if (muteBeeps) "выключен" else "включён"}")
+        if (muteBeeps) ListeningBeepSilencer.mute(context)
         try {
             recognizer.startListening(intent)
         } catch (e: Exception) {
@@ -167,6 +192,7 @@ class AndroidSpeechRecognizerProvider(private val context: Context) : SpeechReco
             close()
         }
         awaitClose {
+            if (muteBeeps) ListeningBeepSilencer.restoreLater(context)
             runCatching { recognizer.cancel() }
             runCatching { recognizer.destroy() }
         }
@@ -185,6 +211,9 @@ class AndroidSpeechRecognizerProvider(private val context: Context) : SpeechReco
         private const val TAG = "SystemStt"
         const val GOOGLE_APP = "com.google.android.googlequicksearchbox"
         const val GOOGLE_SPEECH = "com.google.android.tts"
+        private const val ANDROID_AS = "com.google.android.as"
+        /** Все сборки Нова: свой сервис распознавания в переборе не участвует. */
+        private const val NOVA_PREFIX = "ai.nova.app"
 
         // Коды SpeechRecognizer (часть появилась в новых API — используем значения напрямую).
         private const val ERROR_NETWORK_TIMEOUT = 1
@@ -200,9 +229,15 @@ class AndroidSpeechRecognizerProvider(private val context: Context) : SpeechReco
         /** Ошибки, при которых стоит попробовать другой сервис. */
         private val SERVICE_FAILURES = setOf(SpeechError.OTHER, SpeechError.BUSY, SpeechError.UNAVAILABLE)
 
+        /**
+         * Порядок сервисов: сначала приложение Google, потом его же речевой сервис.
+         * Android System Intelligence (com.google.android.as) отдаёт распознавание только своим
+         * приложениям — посторонний запрос он обрывает сразу, поэтому он идёт последним.
+         */
         private fun priority(pkg: String) = when (pkg) {
             GOOGLE_APP -> 0
             GOOGLE_SPEECH -> 1
+            ANDROID_AS -> 2
             else -> 2
         }
     }

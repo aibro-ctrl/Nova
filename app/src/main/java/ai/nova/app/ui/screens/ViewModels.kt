@@ -9,6 +9,7 @@ import ai.nova.core.ai.AIRequest
 import ai.nova.core.ai.ChatMessage
 import ai.nova.core.model.ConversationMessage
 import ai.nova.core.model.NoteKind
+import ai.nova.core.model.userVisibleReminders
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -61,7 +62,8 @@ class HomeViewModel(val c: AppContainer) : ViewModel() {
             overdueTasks = tasks.count { it.isOverdue(today, now) },
             todayExpensesMinor = expenses.filter { it.occurredOn == today && it.currency == "RUB" }.sumOf { it.amountMinor },
             monthExpensesMinor = expenses.filter { it.occurredOn.withDayOfMonth(1) == today.withDayOfMonth(1) && it.currency == "RUB" }.sumOf { it.amountMinor },
-            activeReminders = reminders.count { it.active },
+            // Сценарии по расписанию живут в напоминаниях, но напоминаниями не считаются.
+            activeReminders = reminders.count { it.active && !it.isRoutineSchedule },
             memories = memories.size,
         )
     }.stateIn(viewModelScope, started, HomeSummary())

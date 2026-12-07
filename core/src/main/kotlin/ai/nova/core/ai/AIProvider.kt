@@ -11,6 +11,9 @@ interface AIProvider {
 
     /** Модели, доступные с этим ключом (для выбора в настройках). */
     suspend fun listModels(): List<ModelInfo> = emptyList()
+
+    /** Провайдер умеет tool-calling: можно описать инструменты вместо «верни JSON». */
+    val supportsTools: Boolean get() = false
 }
 
 /** Модель провайдера: [id] передаётся в API, [name] — для показа человеку. */
@@ -39,6 +42,8 @@ data class AIRequest(
     /** Просить модель вернуть строго JSON-объект. */
     val jsonMode: Boolean = true,
     val maxTokens: Int = 4096,
+    /** Инструменты, доступные модели (пусто — работаем как раньше, через JSON-план). */
+    val tools: List<ToolDef> = emptyList(),
 )
 
 data class AIResponse(val text: String, val model: String?, val stopReason: String?)

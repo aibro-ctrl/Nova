@@ -22,6 +22,13 @@ data class ListenOptions(
     val silenceMillis: Long = 2000,
     /** Слова-подсказки распознавателю: имя ассистента, частые команды. */
     val biasing: List<String> = emptyList(),
+    /**
+     * Свободная речь (диктовка заметки), а не команда: подсказки командами тут только мешают —
+     * редкие слова распознаватель подменяет знакомыми («потратила», «заметку»).
+     */
+    val freeForm: Boolean = false,
+    /** Звуковые сигналы самого распознавателя (настройка «Звук микрофона»). */
+    val cueSounds: Boolean = true,
 )
 
 sealed interface SpeechEvent {

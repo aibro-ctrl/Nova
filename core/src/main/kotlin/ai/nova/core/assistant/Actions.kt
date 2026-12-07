@@ -38,6 +38,9 @@ sealed interface AssistantAction {
         val splitQueryFromContent: Boolean = false,
     ) : AssistantAction
 
+    /** «Мой профиль»: что Нова о вас знает — одной карточкой. */
+    data object ShowProfile : AssistantAction
+
     data class UpdateNote(val target: TargetRef, val title: String?, val content: String?) : AssistantAction
 
     data class DeleteNote(val target: TargetRef) : AssistantAction { override val isDestructive = true }
@@ -125,6 +128,13 @@ sealed interface AssistantAction {
     /** «Отмени последнее», «удали последний расход». [type] = null — последняя созданная в разговоре запись. */
     data class DeleteLast(val type: RecordType?) : AssistantAction { override val isDestructive = true }
 
+    /**
+     * «Отмени», «верни как было»: вернуть последнее изменение — удалить только что созданную запись
+     * или снять отметку «сделано». В отличие от [DeleteLast] не удаляет выбранную запись по описанию
+     * и не требует подтверждения: это откат действия, которое Нова только что сделала сама.
+     */
+    data object UndoLast : AssistantAction
+
     /** «Исправь последний расход на 900», «поменяй категорию на кафе». */
     data class UpdateLastExpense(val amountMinor: Long?, val category: String?) : AssistantAction
 
@@ -174,8 +184,16 @@ sealed interface AssistantAction {
     /** «Что скоро истекает» ([soon]), «когда кончается гарантия на телевизор» ([query]). */
     data class QueryDeadlines(val query: String?, val soon: Boolean = false) : AssistantAction
     data class RemoveDeadline(val query: String) : AssistantAction
-    /** «Выгрузи расходы за месяц в таблицу»: [kind] — expenses / tasks / debts; период null — всё время. */
-    data class Export(val kind: String, val from: LocalDate?, val to: LocalDate?) : AssistantAction
+    /**
+     * «Выгрузи расходы за месяц в таблицу», «выгрузи заметки в markdown», «выгрузи календарь»:
+     * [kind] — expenses / tasks / debts / notes / calendar / all; период null — всё время.
+     */
+    data class Export(
+        val kind: String,
+        val from: LocalDate?,
+        val to: LocalDate?,
+        val format: ai.nova.core.export.ExportFormat = ai.nova.core.export.ExportFormat.CSV,
+    ) : AssistantAction
     /** «Отправь список покупок Маше» — текстом в мессенджер или СМС. [app] — «в телеграм». */
     data class SendList(val listName: String, val who: String?, val app: String? = null) : AssistantAction
     /**

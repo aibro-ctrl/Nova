@@ -119,8 +119,10 @@ class UniversalUnderstandingTest {
         }
         val e = TestEnv(localChat = broken).apply { settings = AssistantSettings(useAI = false) }
         val reply = e.engine.handle("Сколько весит облако")
-        assertTrue(reply.text.contains("мало свободной памяти"), reply.text)
+        // Подробности сбоя модели остаются в логе: человеку — спокойный ответ, а не отчёт о памяти.
+        assertTrue(reply.text.contains("Что умеет Нова"), reply.text)
         assertFalse(reply.text.contains("не поняла", ignoreCase = true), reply.text)
+        assertFalse(reply.text.contains("памяти"), reply.text)
     }
 
     /** Системный промпт прямо запрещает отказываться и требует помнить разговор. */

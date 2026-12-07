@@ -56,4 +56,10 @@
     <string name="speak_reminders_headphones_only_hint">Озвучивать, только если подключены проводные или Bluetooth-наушники</string>
     <string name="speak_reminders_when_locked">Только когда экран заблокирован</string>
     <string name="speak_reminders_when_locked_hint">Не говорить вслух, пока телефон в руках и экран включён</string>
+    <!-- Экран «зачем Нова читает здоровье»: его показывает система перед доступом к Health Connect. -->
+    <string name="health_rationale_title">Зачем Нова читает здоровье</string>
+    <string name="health_rationale_body">Нова показывает ваши шаги, сон, пульс и вес в разделе «Здоровье», добавляет их в «Мой день» и передаёт на ваш компьютер — только если вы включили передачу.</string>
+    <string name="health_rationale_read">Читаем только эти четыре показателя и только на этом телефоне. Записывать в Health Connect Нова не умеет.</string>
+    <string name="health_rationale_stay">Данные не уходят в интернет: они остаются на телефоне и в вашей собственной синхронизации с компьютером. Доступ можно отозвать в любой момент в настройках.</string>
+    <string name="health_rationale_ok">Понятно</string>
 </resources>
