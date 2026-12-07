@@ -31,14 +31,15 @@ if (providers.gradleProperty("nova.skipDesktop").orNull != "true") {
     include(":desktop")
 }
 
+// :app и :wear — Android-клиенты. Свойство nova.skipAndroid=true отключает оба:
+// без Android Gradle Plugin эти модули не собираются, а собирать их на сервере без SDK незачем.
+val skipAndroid = providers.gradleProperty("nova.skipAndroid").orNull == "true"
+
 // :wear — приложение для часов (Wear OS). Собирается отдельным APK и ставится на часы.
-if (providers.gradleProperty("nova.skipWear").orNull != "true") {
+if (!skipAndroid && providers.gradleProperty("nova.skipWear").orNull != "true") {
     include(":wear")
 }
 
-// :app — Android-клиент. Можно отключить свойством nova.skipAndroid=true,
-// чтобы собирать и тестировать ядро на машине без Android SDK.
-val skipAndroid = providers.gradleProperty("nova.skipAndroid").orNull == "true"
 if (!skipAndroid) {
     include(":app")
 }
