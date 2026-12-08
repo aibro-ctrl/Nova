@@ -39,6 +39,7 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -622,6 +623,10 @@ private fun WatchActivityScreen(
 /**
  * Три кольца одно внутри другого: расстояние, активность, калории. В центре — расстояние,
  * потому что это единственная цифра экрана, которую человек узнаёт с одного взгляда.
+ *
+ * Цифра и подпись идут дугой по внутреннему кругу, как на циферблате: прямая строка в центре
+ * цепляла кольца углами. Кольца тоньше, а внутренний круг больше — поэтому и «15,0», и «20,0»
+ * помещаются целиком, не задевая дуги.
  */
 @Composable
 private fun ActivityRings(
@@ -632,9 +637,9 @@ private fun ActivityRings(
     activeGoal: Int,
     caloriesGoal: Int,
 ) {
-    val ringWidth = 10.dp
+    val ringWidth = 7.5.dp
     val gap = 3.dp
-    Box(Modifier.size(112.dp), contentAlignment = Alignment.Center) {
+    Box(Modifier.size(116.dp), contentAlignment = Alignment.Center) {
         Canvas(Modifier.fillMaxSize()) {
             val stroke = ringWidth.toPx()
             val gapPx = gap.toPx()
@@ -667,22 +672,60 @@ private fun ActivityRings(
                 }
             }
         }
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(
-                ai.nova.core.health.ActivityRings.distanceNumber(distanceMeters),
-                style = MaterialTheme.typography.titleMedium.copy(fontSize = 19.sp, lineHeight = 21.sp),
-                color = Color(0xFFE6F1EE),
-            )
-            Text(
-                ai.nova.core.health.ActivityRings.distanceUnit(distanceMeters),
-                style = MaterialTheme.typography.bodySmall.copy(fontSize = 8.sp, lineHeight = 9.sp),
-                color = Color(0xFF9DB5AE),
-            )
-            Text(
-                "из " + ai.nova.core.health.ActivityRings.distanceText(distanceGoal),
-                style = MaterialTheme.typography.bodySmall.copy(fontSize = 7.sp, lineHeight = 8.sp),
-                color = Color(0xFF6F827D),
-            )
+        // Цифра сверху, подпись снизу — обе идут по внутреннему кругу, поэтому колец не касаются.
+        InnerArc(
+            text = ai.nova.core.health.ActivityRings.kmLabel(distanceMeters),
+            radius = 19.dp,
+            style = MaterialTheme.typography.titleMedium.copy(fontSize = 13.sp, fontWeight = FontWeight.Medium),
+            color = Color(0xFFE6F1EE),
+        )
+        InnerArc(
+            text = "км из " + ai.nova.core.health.ActivityRings.kmLabel(distanceGoal),
+            radius = 24.dp,
+            style = MaterialTheme.typography.bodySmall.copy(fontSize = 7.sp),
+            color = Color(0xFF6F827D),
+            bottom = true,
+        )
+    }
+}
+
+/**
+ * Строка по внутреннему кругу: каждая буква повёрнута по касательной, поэтому текст повторяет
+ * форму циферблата и не задевает кольца углами, как это делала прямая строка.
+ *
+ * [bottom] — подпись снизу: там буквы переворачиваются, иначе строка читалась бы вверх ногами.
+ */
+@Composable
+private fun InnerArc(
+    text: String,
+    radius: Dp,
+    style: TextStyle,
+    color: Color,
+    bottom: Boolean = false,
+) {
+    val measurer = rememberTextMeasurer()
+    val glyphs = remember(text, style) { text.map { ch -> measurer.measure(AnnotatedString(ch.toString()), style) } }
+    Canvas(Modifier.fillMaxSize().semantics { contentDescription = text }) {
+        val r = radius.toPx()
+        if (r <= 0f || glyphs.isEmpty()) return@Canvas
+        // Ширина буквы в радианах: дуга равна ширине, делённой на радиус.
+        val steps = glyphs.map { it.size.width.toFloat() / r }
+        val total = steps.sum()
+        // Сверху ведём слева направо через верхнюю точку, снизу — тоже слева направо, но в обратную сторону угла.
+        var angle = if (bottom) PI.toFloat() / 2f + total / 2f else -PI.toFloat() / 2f - total / 2f
+        glyphs.forEachIndexed { index, glyph ->
+            angle += if (bottom) -steps[index] / 2f else steps[index] / 2f
+            val x = center.x + r * cos(angle)
+            val y = center.y + r * sin(angle)
+            val degrees = angle * 180f / PI.toFloat()
+            rotate(degrees = if (bottom) degrees - 90f else degrees + 90f, pivot = Offset(x, y)) {
+                drawText(
+                    textLayoutResult = glyph,
+                    color = color,
+                    topLeft = Offset(x - glyph.size.width / 2f, y - glyph.size.height / 2f),
+                )
+            }
+            angle += if (bottom) -steps[index] / 2f else steps[index] / 2f
         }
     }
 }

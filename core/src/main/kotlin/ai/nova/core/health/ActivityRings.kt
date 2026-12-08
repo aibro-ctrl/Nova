@@ -27,24 +27,14 @@ object ActivityRings {
     /** Цель по расстоянию — те же 6000 шагов в метрах: 4,2 км. */
     val DISTANCE_GOAL: Int = Math.round(STEPS_GOAL * STRIDE_METERS).toInt()
 
-    /** Расстояние словами: «4,2 км», «850 м». Метры до километра — понятнее, чем «0,9 км». */
-    fun distanceText(meters: Int): String {
-        val safe = meters.coerceAtLeast(0)
-        if (safe < 1000) return "$safe м"
-        return String.format(Locale("ru"), "%.1f км", safe / 1000.0)
-    }
+    /**
+     * Расстояние в километрах одной строкой: «0,0», «2,2», «15,0».
+     * Всегда километры: тогда единица рядом с цифрой не прыгает с «м» на «км».
+     */
+    fun kmLabel(meters: Int): String = String.format(Locale("ru"), "%.1f", meters.coerceAtLeast(0) / 1000.0)
 
-    /** Число и единица отдельно — для крупной цифры в центре кольца на часах. */
-    fun distanceNumber(meters: Int): String {
-        val safe = meters.coerceAtLeast(0)
-        if (safe < 1000) return safe.toString()
-        return String.format(Locale("ru"), "%.1f", safe / 1000.0)
-    }
-
-    fun distanceUnit(meters: Int): String = if (meters.coerceAtLeast(0) < 1000) "м" else "км"
-
-    /** Сколько осталось до цели по расстоянию: короткая подпись для часов и карточки. */
-    fun distanceToGoal(meters: Int): Int = (DISTANCE_GOAL - meters).coerceAtLeast(0)
+    /** Цель по расстоянию словами — «4,2»: подпись под цифрой на часах. */
+    val DISTANCE_GOAL_KM: String = kmLabel(DISTANCE_GOAL)
 
     /** Сегодняшние значения колец. */
     data class Rings(
