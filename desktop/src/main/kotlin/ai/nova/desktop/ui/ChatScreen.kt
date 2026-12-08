@@ -126,7 +126,8 @@ fun ChatScreen(c: DesktopContainer, onBack: () -> Unit, openSettings: () -> Unit
         val t = text.trim()
         if (t.isEmpty() || busy) return
         input = ""
-        scope.launch { c.send(t) }
+        // Ответ не должен пропасть, если человек уйдёт с экрана разговора: отправка живёт в области приложения.
+        c.scope.launch { c.send(t) }
     }
 
     Column(Modifier.fillMaxSize()) {
