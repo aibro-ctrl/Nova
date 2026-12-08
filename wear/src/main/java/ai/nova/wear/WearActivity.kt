@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.snapshotFlow
@@ -30,6 +31,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -79,10 +83,10 @@ import java.util.Locale
 /** Сколько знаков ещё читается по дуге вокруг сферы: дальше подсказка уходит в окно. */
 private const val ARC_LIMIT = 34
 
-/** Экраны часов: разговор и здоровье. */
-private const val PAGES = 2
-private const val HEALTH_PAGE = 1
-private const val CHAT_PAGE = 0
+/** Экраны часов: разговор, кольца активности и здоровье. */
+private const val PAGES = 3
+private const val ACTIVITY_PAGE = 1
+private const val HEALTH_PAGE = 2
 
 class WearActivity : ComponentActivity() {
 
@@ -90,6 +94,7 @@ class WearActivity : ComponentActivity() {
     private val sender by lazy { WatchSender(this) }
     private val voice by lazy { WatchVoice(this) }
     private val chat by lazy { WatchChat(this) }
+    private val ringsChat by lazy { WatchRings(this) }
     private var tts: TextToSpeech? = null
 
     private var mode by mutableStateOf(OrbMode.IDLE)
@@ -106,6 +111,12 @@ class WearActivity : ComponentActivity() {
     private var sampleStatus by mutableStateOf("")
     /** Идёт измерение: пульс читается несколько секунд, кнопку на это время не дёргаем. */
     private var measuring by mutableStateOf(false)
+
+    /** Кольца активности с телефона: те же цифры, что в приложении. */
+    private var rings by mutableStateOf<ai.nova.core.health.WearRings.State?>(null)
+    /** Ответил ли телефон: если нет, показываем кольца по своим шагам и честно об этом пишем. */
+    private var ringsFromPhone by mutableStateOf(false)
+    private var ringsBusy by mutableStateOf(false)
 
     private var listenJob: Job? = null
     private var askJob: Job? = null
@@ -138,7 +149,12 @@ class WearActivity : ComponentActivity() {
         setContent {
             NovaWearTheme {
                 WatchPager(
-                    onPageChange = { page -> if (page == HEALTH_PAGE) refreshHealth() },
+                    onPageChange = { page ->
+                        when (page) {
+                            ACTIVITY_PAGE -> refreshRings()
+                            HEALTH_PAGE -> refreshHealth()
+                        }
+                    },
                     chat = {
                         WatchScreen(
                             mode = mode,
@@ -146,6 +162,14 @@ class WearActivity : ComponentActivity() {
                             notice = notice,
                             onTap = { onOrbTap() },
                             onLongPress = { showCheck() },
+                        )
+                    },
+                    activity = {
+                        WatchActivityScreen(
+                            rings = rings,
+                            fromPhone = ringsFromPhone,
+                            busy = ringsBusy,
+                            onRefresh = { refreshRings() },
                         )
                     },
                     health = {
@@ -208,6 +232,23 @@ class WearActivity : ComponentActivity() {
                 else -> runCatching { sender.send(fresh) }.getOrElse { "Телефон не подключён" }
             }
             measuring = false
+        }
+    }
+
+    /**
+     * Кольца активности: спрашиваем телефон, он отдаёт сегодняшние цифры приложения.
+     * Телефон молчит — показываем кольца по своим шагам, чтобы экран не был пустым.
+     */
+    private fun refreshRings() {
+        if (ringsBusy) return
+        ringsBusy = true
+        lifecycleScope.launch {
+            val fromPhone = runCatching { ringsChat.ask() }.getOrNull()
+            ringsFromPhone = fromPhone != null
+            rings = fromPhone ?: sample?.takeIf { it.steps > 0 }?.let {
+                ai.nova.core.health.WearRings.of(ai.nova.core.health.ActivityRings.of(it.steps))
+            }
+            ringsBusy = false
         }
     }
 
@@ -423,6 +464,7 @@ class WearActivity : ComponentActivity() {
 private fun WatchPager(
     onPageChange: (Int) -> Unit,
     chat: @Composable () -> Unit,
+    activity: @Composable () -> Unit,
     health: @Composable () -> Unit,
 ) {
     val pager = rememberPagerState { PAGES }
@@ -433,6 +475,7 @@ private fun WatchPager(
     Box(Modifier.fillMaxSize()) {
         HorizontalPager(state = pager, modifier = Modifier.fillMaxSize()) { page ->
             when (page) {
+                ACTIVITY_PAGE -> activity()
                 HEALTH_PAGE -> health()
                 else -> chat()
             }
@@ -456,7 +499,13 @@ private fun PageDots(count: Int, current: Int, onSelect: (Int) -> Unit, modifier
                 modifier = Modifier
                     .size(width = 24.dp, height = 20.dp)
                     .clickable { onSelect(page) }
-                    .semantics { contentDescription = if (page == HEALTH_PAGE) "Здоровье" else "Разговор" },
+                    .semantics {
+                        contentDescription = when (page) {
+                            ACTIVITY_PAGE -> "Активность"
+                            HEALTH_PAGE -> "Здоровье"
+                            else -> "Разговор"
+                        }
+                    },
                 contentAlignment = Alignment.Center,
             ) {
                 Box(
@@ -467,6 +516,139 @@ private fun PageDots(count: Int, current: Int, onSelect: (Int) -> Unit, modifier
                 )
             }
         }
+    }
+}
+
+/**
+ * Экран активности: кольца Новы, как в приложении — шаги, время активности и калории.
+ *
+ * Цифры приходят с телефона: за день шаги считает он. Если телефон не ответил, кольца строятся
+ * по шагам самих часов, и подпись честно говорит, откуда они.
+ */
+@Composable
+private fun WatchActivityScreen(
+    rings: ai.nova.core.health.WearRings.State?,
+    fromPhone: Boolean,
+    busy: Boolean,
+    onRefresh: () -> Unit,
+) {
+    val c = MaterialTheme.colorScheme
+    val goals = ai.nova.core.health.ActivityRings
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(start = 22.dp, end = 22.dp, top = 22.dp, bottom = 26.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        ActivityRings(
+            steps = rings?.steps ?: 0,
+            activeMinutes = rings?.activeMinutes ?: 0,
+            calories = rings?.calories ?: 0,
+            stepsGoal = goals.STEPS_GOAL,
+            activeGoal = goals.ACTIVE_MINUTES_GOAL,
+            caloriesGoal = goals.CALORIES_GOAL,
+        )
+        Spacer(Modifier.height(6.dp))
+        LegendRow("Активность", "${rings?.activeMinutes ?: 0} / ${goals.ACTIVE_MINUTES_GOAL} мин", Color(0xFF7BA9D8))
+        LegendRow("Калории", "${rings?.calories ?: 0} / ${goals.CALORIES_GOAL}", Color(0xFFD8B47B))
+        Spacer(Modifier.height(4.dp))
+        Text(
+            when {
+                busy -> "Спрашиваю телефон…"
+                rings == null -> "Телефон не ответил"
+                fromPhone -> "Как в приложении"
+                else -> "Считаю по шагам часов"
+            },
+            style = MaterialTheme.typography.bodySmall.copy(fontSize = 9.sp, lineHeight = 11.sp),
+            color = c.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.height(6.dp))
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(14.dp))
+                .background(Color(0xFF1B2624))
+                .clickable(enabled = !busy) { onRefresh() }
+                .padding(horizontal = 14.dp, vertical = 6.dp),
+        ) {
+            Text("Обновить", style = MaterialTheme.typography.labelMedium, color = if (busy) c.onSurfaceVariant else Color(0xFF7BD8C0))
+        }
+    }
+}
+
+/**
+ * Три кольца одно внутри другого: шаги, активность, калории. В центре — шаги, потому что это
+ * единственная цифра, которую человек узнаёт с одного взгляда.
+ */
+@Composable
+private fun ActivityRings(
+    steps: Int,
+    activeMinutes: Int,
+    calories: Int,
+    stepsGoal: Int,
+    activeGoal: Int,
+    caloriesGoal: Int,
+) {
+    val ringWidth = 9.dp
+    val gap = 3.dp
+    Box(Modifier.size(116.dp), contentAlignment = Alignment.Center) {
+        Canvas(Modifier.fillMaxSize()) {
+            val stroke = ringWidth.toPx()
+            val gapPx = gap.toPx()
+            // От внешнего кольца внутрь: шаги → активность → калории.
+            val radii = listOf(
+                size.minDimension / 2f - stroke / 2f,
+                size.minDimension / 2f - stroke - gapPx - stroke / 2f,
+                size.minDimension / 2f - 2 * (stroke + gapPx) - stroke / 2f,
+            )
+            val rings = listOf(
+                Triple(steps, stepsGoal, Color(0xFF7BD8C0)),
+                Triple(activeMinutes, activeGoal, Color(0xFF7BA9D8)),
+                Triple(calories, caloriesGoal, Color(0xFFD8B47B)),
+            )
+            rings.forEachIndexed { index, (value, goal, color) ->
+                val radius = radii.getOrNull(index) ?: return@forEachIndexed
+                // Дорожка кольца: видно, сколько ещё осталось до цели.
+                drawCircle(color = Color(0xFF1F2A28), radius = radius, style = Stroke(stroke))
+                val progress = if (goal <= 0) 0f else (value.toFloat() / goal).coerceIn(0f, 1f)
+                if (progress > 0f) {
+                    drawArc(
+                        color = color,
+                        startAngle = -90f,
+                        sweepAngle = 360f * progress,
+                        useCenter = false,
+                        style = Stroke(stroke, cap = StrokeCap.Round),
+                        topLeft = Offset(center.x - radius, center.y - radius),
+                        size = Size(radius * 2f, radius * 2f),
+                    )
+                }
+            }
+        }
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                steps.toString(),
+                style = MaterialTheme.typography.titleMedium,
+                color = Color(0xFFE6F1EE),
+            )
+            Text(
+                "шагов",
+                style = MaterialTheme.typography.bodySmall.copy(fontSize = 8.sp, lineHeight = 9.sp),
+                color = Color(0xFF9DB5AE),
+            )
+        }
+    }
+}
+
+/** Подпись кольца: что это и сколько из цели. */
+@Composable
+private fun LegendRow(title: String, value: String, color: Color) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 1.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(5.dp).clip(CircleShape).background(color))
+        Spacer(Modifier.width(5.dp))
+        Text(title, style = MaterialTheme.typography.bodySmall.copy(fontSize = 9.sp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.weight(1f))
+        Text(value, style = MaterialTheme.typography.bodySmall.copy(fontSize = 9.sp), color = MaterialTheme.colorScheme.onSurface)
     }
 }
 
@@ -503,7 +685,7 @@ private fun WatchHealthScreen(
         )
         Spacer(Modifier.height(8.dp))
         Text(
-            if (measuring) "Меряю…" else status.ifBlank { "Данных пока нет" },
+            if (measuring) "Измеряю…" else status.ifBlank { "Данных пока нет" },
             style = MaterialTheme.typography.bodySmall.copy(fontSize = 9.sp, lineHeight = 11.sp),
             color = c.onSurfaceVariant,
             textAlign = TextAlign.Center,

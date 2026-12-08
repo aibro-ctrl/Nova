@@ -52,6 +52,16 @@
             </intent-filter>
         </service>
 
+        <!-- Ответ телефона на просьбу показать кольца активности. -->
+        <service
+            android:name=".RingsService"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.google.android.gms.wearable.MESSAGE_RECEIVED" />
+                <data android:scheme="wear" android:host="*" android:pathPrefix="/nova/rings" />
+            </intent-filter>
+        </service>
+
         <!-- Ожидание «Нова»: микрофон работает в переднем сервисе, пока его не выключат. -->
         <service
             android:name=".WakeWordService"
