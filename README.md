@@ -28,13 +28,36 @@
 
 <p align="center">
   <img src="docs/screenshots/phone-home.png" height="400" alt="Главный экран">
+  <img src="docs/screenshots/phone-health.png" height="400" alt="Здоровье">
+  <img src="docs/screenshots/phone-plans.png" height="400" alt="Планы">
   <img src="docs/screenshots/phone-expenses.png" height="400" alt="Расходы">
+</p>
+
+<p align="center">
+  <i>Телефон: главная со сферой · здоровье с кольцами и графиком · планы · расходы и категории</i>
+</p>
+
+<p align="center">
   <img src="docs/screenshots/phone-skills.png" height="400" alt="Что умеет Нова">
   <img src="docs/screenshots/phone-whats-new.png" height="400" alt="Что нового">
 </p>
 
 <p align="center">
-  <i>Телефон: главная со сферой · расходы и категории · «Что умеет Нова» · «Что нового»</i>
+  <i>Телефон: «Что умеет Нова» · «Что нового»</i>
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/desktop-home.png" height="300" alt="Компьютер: главный экран">
+  <img src="docs/screenshots/desktop-health.png" height="300" alt="Компьютер: здоровье">
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/desktop-plans.png" height="300" alt="Компьютер: планы">
+  <img src="docs/screenshots/desktop-expenses.png" height="300" alt="Компьютер: финансы">
+</p>
+
+<p align="center">
+  <i>Компьютер: главная с подсказками · здоровье с телефона и часов · планы · финансы</i>
 </p>
 
 <p align="center">
@@ -401,18 +424,12 @@ NOVA_VERSION_NAME=X.XX.X ./gradlew :app:assembleRelease
 ./gradlew -Pnova.skipAndroid=true :desktop:packageMsi
 ./gradlew -Pnova.skipAndroid=true :desktop:packageDmg
 ./scripts/prepare-desktop-resources.sh && ./gradlew -Pnova.skipAndroid=true :desktop:packageDeb :desktop:packageRpm
+
+# Скриншоты клиента для компьютера: окно рисуется офскрин, на временных данных
+./gradlew -Pnova.skipAndroid=true :desktop:screenshots
 ```
 
 Полезные свойства: `-Pnova.skipAndroid=true`, `-Pnova.skipDesktop=true`, `-Pnova.emulator=true`.
-
-### Как выходит релиз
-
-`git tag vX.Y.Z && git push origin vX.Y.Z` запускает [release.yml](.github/workflows/release.yml).
-Сначала отдельные задачи собирают пакеты каждой платформы (APK телефона, APK часов, MSI, DMG, deb, rpm),
-и только последняя задача `publish` создаёт релиз — сразу со всеми файлами и одним `SHA256SUMS.txt`.
-
-1. **Пока не собрались все платформы, релиза нет** — никому не прилетит версия с половиной файлов.
-2. **Вышедший релиз нельзя перезаписать** другим коммитом: сумма на руках должна совпадать с релизом. Нужно переделать — поднимайте версию.
 
 ---
 

@@ -161,6 +161,21 @@ dependencies {
     testImplementation(libs.kotlinx.coroutines.test)
 }
 
+/**
+ * Скриншоты для README: окно клиента рисуется офскрин (см. DocsScreenshots.kt), без окна и без
+ * разрешения «Запись экрана». Данные — во временной папке, чтобы в документацию не попали личные записи.
+ */
+tasks.register<JavaExec>("screenshots") {
+    group = "documentation"
+    description = "Рисует скриншоты клиента для компьютера в docs/screenshots"
+    mainClass = "ai.nova.desktop.DocsScreenshotsKt"
+    classpath = sourceSets["main"].runtimeClasspath
+    systemProperty("java.awt.headless", "true")
+    workingDir = rootProject.projectDir
+    // Русский текст в интерфейсе и в подписях путей — читаем файлы и выводим как UTF-8.
+    jvmArgs("-Dfile.encoding=UTF-8", "-Dsun.stdout.encoding=UTF-8")
+}
+
 tasks.test {
     testLogging {
         events("failed")
