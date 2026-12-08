@@ -169,6 +169,8 @@ data class AppSettings(
     val birthday: String = "",
     /** Возраст, когда дату рождения не назвали; 0 — не задан. */
     val ageYears: Int = 0,
+    /** Пол: `male` или `female`; пусто — не выбран. От него зависит род обращения. */
+    val gender: String = "",
     /** Размеры для поиска товаров: обувь, верх и низ одежды. Пусто — Нова спросит один раз. */
     val shoeSize: String = "",
     val topSize: String = "",
@@ -339,6 +341,7 @@ class SettingsRepository(context: Context, scope: CoroutineScope) : ProfileSync 
         val city = stringPreferencesKey("city")
         val birthday = stringPreferencesKey("birthday")
         val ageYears = intPreferencesKey("age_years")
+        val gender = stringPreferencesKey("gender")
         val shoeSize = stringPreferencesKey("shoe_size")
         val topSize = stringPreferencesKey("top_size")
         val bottomSize = stringPreferencesKey("bottom_size")
@@ -431,6 +434,7 @@ class SettingsRepository(context: Context, scope: CoroutineScope) : ProfileSync 
             city = p[K.city].orEmpty(),
             birthday = p[K.birthday].orEmpty(),
             ageYears = p[K.ageYears] ?: 0,
+            gender = p[K.gender].orEmpty(),
             shoeSize = p[K.shoeSize].orEmpty(),
             topSize = p[K.topSize].orEmpty(),
             bottomSize = p[K.bottomSize].orEmpty(),
@@ -608,6 +612,9 @@ class SettingsRepository(context: Context, scope: CoroutineScope) : ProfileSync 
         it.touchProfile()
     }
 
+    /** Пол — часть профиля: род обращения одинаковый на всех устройствах. */
+    suspend fun setGender(v: String) = store.edit { it[K.gender] = v.trim().take(10); it.touchProfile() }
+
     // Размеры — тоже часть профиля: они нужны поиску товаров на любом устройстве.
     suspend fun setShoeSize(v: String) = store.edit { it[K.shoeSize] = v.trim().take(8); it.touchProfile() }
     suspend fun setTopSize(v: String) = store.edit { it[K.topSize] = v.trim().take(8); it.touchProfile() }
@@ -662,6 +669,7 @@ class SettingsRepository(context: Context, scope: CoroutineScope) : ProfileSync 
             // День рождения и возраст — часть профиля: заполнили на телефоне, появились на компьютере.
             put("birthday", s.birthday)
             put("age_years", s.ageYears)
+            put("gender", s.gender)
             put("shoe_size", s.shoeSize)
             put("top_size", s.topSize)
             put("bottom_size", s.bottomSize)
@@ -684,6 +692,7 @@ class SettingsRepository(context: Context, scope: CoroutineScope) : ProfileSync 
             s("city")?.takeIf { it.isNotBlank() }?.let { p[K.city] = it }
             s("birthday")?.let { p[K.birthday] = it }
             s("age_years")?.toIntOrNull()?.let { p[K.ageYears] = it.coerceIn(0, 120) }
+            ai.nova.core.nlp.Gender.ofWire(s("gender"))?.let { p[K.gender] = it.wire }
             s("shoe_size")?.let { p[K.shoeSize] = it.take(8) }
             s("top_size")?.let { p[K.topSize] = it.take(8) }
             s("bottom_size")?.let { p[K.bottomSize] = it.take(8) }

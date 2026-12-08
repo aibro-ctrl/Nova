@@ -1,11 +1,21 @@
 package ai.nova.app.ui.screens
 
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Badge
 import androidx.compose.material.icons.rounded.Cake
 import androidx.compose.material.icons.rounded.Checkroom
 import androidx.compose.material.icons.rounded.LocationCity
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Straighten
 import androidx.compose.material.icons.rounded.Timelapse
 import androidx.compose.runtime.Composable
@@ -26,6 +36,7 @@ import ai.nova.app.ui.components.NovaScreen
 import ai.nova.app.ui.components.SectionLabel
 import ai.nova.app.ui.components.ValueItem
 import ai.nova.app.ui.components.rememberResumeTick
+import ai.nova.core.nlp.Gender
 import ai.nova.core.personal.Birthday
 import ai.nova.core.personal.UserProfile
 import kotlinx.coroutines.launch
@@ -49,10 +60,12 @@ internal fun ProfilePage(c: AppContainer, onBack: () -> Unit) {
     val profile = UserProfile(
         name = s.userName, city = s.city, birthday = birthday,
         ageYears = s.ageYears.takeIf { it > 0 },
+        gender = Gender.ofWire(s.gender),
     )
     val age = profile.age(LocalDate.now())
 
     when (edit) {
+        "gender" -> GenderDialog(s.gender, { v -> scope.launch { c.settings.setGender(v) } }) { edit = null }
         "user" -> TextDialog(
             "Как вас зовут", s.userName,
             hint = "${s.assistantName} будет обращаться к вам по имени и в вашем роде. Можно и голосом: «называй меня …»",
@@ -105,6 +118,9 @@ internal fun ProfilePage(c: AppContainer, onBack: () -> Unit) {
                 GroupDivider(inset = 66.dp)
                 ValueItem("Мой город", s.city.ifBlank { "по геолокации" }, Icons.Rounded.LocationCity) { edit = "city" }
                 GroupDivider(inset = 66.dp)
+                // Пол — для рода обращения: «вы сказали» нейтрально, а «вы готовы» уже нет.
+                ValueItem("Пол", Gender.ofWire(s.gender)?.label?.replaceFirstChar { it.uppercase() } ?: "не указан", Icons.Rounded.Person) { edit = "gender" }
+                GroupDivider(inset = 66.dp)
                 ValueItem(
                     "День рождения",
                     birthday?.text() ?: "не указан",
@@ -124,9 +140,9 @@ internal fun ProfilePage(c: AppContainer, onBack: () -> Unit) {
             }
             Hint(
                 if (age != null) "Сейчас вам $age ${ai.nova.core.assistant.RuFormat.count(age, "год", "года", "лет")}. " +
-                    "Имя, город, день рождения и размеры хранятся в профиле — в памяти они не дублируются."
-                else "Имя, город, день рождения и размеры хранятся в профиле — в памяти они не дублируются. " +
-                    "Сказать можно и голосом: «называй меня Аня», «я живу в Казани», «мой день рождения 5 мая 1990», «у меня 42 размер обуви».",
+                    "Имя, пол, город, день рождения и размеры хранятся в профиле — в памяти они не дублируются."
+                else "Имя, пол, город, день рождения и размеры хранятся в профиле — в памяти они не дублируются. " +
+                    "Сказать можно и голосом: «называй меня Аня», «я живу в Казани», «мой день рождения 5 мая 1990», «я женщина».",
             )
         }
         item(key = "why") {
@@ -142,4 +158,37 @@ internal fun ProfilePage(c: AppContainer, onBack: () -> Unit) {
             }
         }
     }
+}
+
+/** Выбор пола: два варианта, без свободного ввода — так ответ всегда однозначный. */
+@Composable
+private fun GenderDialog(current: String, onPick: (String) -> Unit, onDismiss: () -> Unit) {
+    val chosen = Gender.ofWire(current)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Пол") },
+        text = {
+            Column {
+                Text(
+                    "Пол нужен, чтобы Нова говорила о вас в правильном роде: «ты пришёл» или «ты пришла».",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                listOf(Gender.MASCULINE, Gender.FEMININE).forEach { g ->
+                    Row(
+                        Modifier.fillMaxWidth().padding(top = 8.dp)
+                            .clickable { onPick(g.wire); onDismiss() },
+                    ) {
+                        RadioButton(selected = chosen == g, onClick = { onPick(g.wire); onDismiss() })
+                        Text(
+                            g.label.replaceFirstChar { it.uppercase() },
+                            style = MaterialTheme.typography.bodyLarge,
+                            modifier = Modifier.padding(start = 4.dp, top = 12.dp),
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Закрыть") } },
+    )
 }

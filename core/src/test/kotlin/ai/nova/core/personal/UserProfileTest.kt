@@ -165,6 +165,31 @@ class UserProfileTest {
         assertTrue(age.contains("5 мая 1990") || age.contains("36"), age)
     }
 
+    @Test fun genderMakesAddressingRight() {
+        // «Саша» может быть и мужчиной, и женщиной — названный пол главнее догадки по имени.
+        assertEquals(ai.nova.core.nlp.Gender.MASCULINE, ai.nova.core.nlp.Gender.ofWire("male"))
+        assertEquals(ai.nova.core.nlp.Gender.FEMININE, ai.nova.core.nlp.Gender.ofWire(" FEMALE "))
+        assertNull(ai.nova.core.nlp.Gender.ofWire(""))
+        assertNull(ai.nova.core.nlp.Gender.ofWire(null))
+
+        val male = UserProfile(name = "Саша", gender = ai.nova.core.nlp.Gender.MASCULINE)
+        assertTrue(male.facts(today).any { it.contains("мужской") }, male.facts(today).toString())
+        assertEquals("male", male.gender?.wire)
+
+        val prompt = ai.nova.core.ai.LocalChat.systemPrompt("Нова", "Саша", userGender = male.gender)
+        assertTrue(prompt.contains("Это мужчина"), prompt)
+    }
+
+    @Test fun genderComesFromWords() {
+        assertEquals(UserProfile(gender = ai.nova.core.nlp.Gender.FEMININE), ProfilePrefill.parseOne("я женщина"))
+        assertEquals(UserProfile(gender = ai.nova.core.nlp.Gender.MASCULINE), ProfilePrefill.parseOne("мужской пол"))
+        assertNull(ProfilePrefill.parseOne("я живу в Казани").gender)
+        // Заполненный человеком пол не перезаписывается найденным в памяти.
+        val kept = UserProfile(gender = ai.nova.core.nlp.Gender.MASCULINE)
+            .fillFrom(UserProfile(gender = ai.nova.core.nlp.Gender.FEMININE))
+        assertEquals(ai.nova.core.nlp.Gender.MASCULINE, kept.gender)
+    }
+
     @Test fun reviewSectionsRoundTrip() {
         assertEquals(ReviewSection.ALL, ReviewSection.parse(""))
         assertEquals(ReviewSection.ALL, ReviewSection.parse(null))

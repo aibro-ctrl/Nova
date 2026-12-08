@@ -94,12 +94,14 @@ interface LocalChat {
             userName: String?,
             tone: String = "",
             intent: ai.nova.core.nlp.QueryIntent? = null,
+            userGender: ai.nova.core.nlp.Gender? = null,
         ): String {
             // Род берём из имени: «Джарвис» говорит о себе «записал», «Нова» — «записала».
             val male = ai.nova.core.nlp.Gender.ofAssistant(assistantName).isMasculine
             val selfMask = if (male) "мужского" else "женского"
             val created = if (male) "создан" else "создана"
-            val userMask = when (ai.nova.core.nlp.Gender.of(userName)) {
+            // Пол из профиля главнее догадки по имени: «Саша» может быть и мужчиной, и женщиной.
+            val userMask = when (userGender ?: ai.nova.core.nlp.Gender.of(userName).takeIf { it != ai.nova.core.nlp.Gender.NEUTRAL }) {
                 ai.nova.core.nlp.Gender.FEMININE -> "Это женщина — обращайся к ней в женском роде."
                 ai.nova.core.nlp.Gender.MASCULINE -> "Это мужчина — обращайся к нему в мужском роде."
                 else -> ""

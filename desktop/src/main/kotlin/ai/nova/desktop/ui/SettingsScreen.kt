@@ -137,7 +137,9 @@ fun SettingsScreen(c: DesktopContainer, initial: SettingsSection = SettingsSecti
                 horizontalArrangement = Arrangement.spacedBy(NovaSpace.s, Alignment.Start),
                 verticalArrangement = Arrangement.spacedBy(NovaSpace.s),
             ) {
-                SettingsSection.entries.forEach { item -> SectionChip(item, item == section) { section = item } }
+                // Google живёт внутри «Аккаунта»: это часть связки сервисов, а не отдельный раздел.
+                SettingsSection.entries.filter { it != SettingsSection.GOOGLE }
+                    .forEach { item -> SectionChip(item, item == section) { section = item } }
             }
         }
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
@@ -148,7 +150,11 @@ fun SettingsScreen(c: DesktopContainer, initial: SettingsSection = SettingsSecti
             ) {
                 item(key = "title-${section.name}") { PageHeader(section.title, section.subtitle) }
                 when (section) {
-                    SettingsSection.ACCOUNT -> item { AccountSection(c) }
+                    SettingsSection.ACCOUNT -> {
+                        item { AccountSection(c) }
+                        // Таблица и календарь — рядом с аккаунтом: раньше это был отдельный раздел-дубль.
+                        item { GoogleSection(c, s) }
+                    }
                     SettingsSection.PROFILE -> item { ProfileSection(c, s) }
                     SettingsSection.VOICE -> item { VoiceSection(c, s) }
                     SettingsSection.AI -> {
@@ -159,7 +165,11 @@ fun SettingsScreen(c: DesktopContainer, initial: SettingsSection = SettingsSecti
                     SettingsSection.HOTKEYS -> item { HotkeysSection(c, s) }
                     SettingsSection.ROUTINES -> item { RoutinesSection(c, s) }
                     SettingsSection.MUSIC -> item { MusicSection(c, s) }
-                    SettingsSection.GOOGLE -> item { GoogleSection(c, s) }
+                    // Прямой заход в «Google» (например, по старой ссылке) показывает тот же «Аккаунт».
+                    SettingsSection.GOOGLE -> {
+                        item { AccountSection(c) }
+                        item { GoogleSection(c, s) }
+                    }
                     SettingsSection.APPEARANCE -> item { AppearanceSection(c, s) }
                     SettingsSection.BACKUP -> item { BackupSection(c, s) }
                     SettingsSection.ABILITIES -> item { AbilitiesSection(s) }
@@ -278,6 +288,16 @@ private fun ProfileSection(c: DesktopContainer, s: DesktopSettings.Values) {
                 Field(s.userName, { v -> c.settings.update { it.copy(userName = v.take(40)) } }, "Как вас называть", "Например, Аня", modifier = Modifier.weight(1f))
                 Field(s.city, { v -> c.settings.update { it.copy(city = v.take(60)) } }, "Город для погоды", "Например, Казань", modifier = Modifier.weight(1f))
             }
+            Text(
+                "Пол — чтобы обращаться в вашем роде",
+                style = MaterialTheme.typography.labelMedium.copy(color = palette.muted),
+                modifier = Modifier.padding(top = 12.dp, bottom = 6.dp),
+            )
+            FlowChips(
+                ai.nova.core.nlp.Gender.entries.filter { it != ai.nova.core.nlp.Gender.NEUTRAL }.map { it.wire to it.label.replaceFirstChar { ch -> ch.uppercase() } },
+                s.gender,
+                { v -> c.settings.update { it.copy(gender = if (s.gender == v) "" else v) } },
+            )
             val birthday = ai.nova.core.personal.Birthday.fromIso(s.birthday)
             val today = LocalDate.now()
             Row(horizontalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.padding(top = 12.dp)) {
@@ -309,7 +329,7 @@ private fun ProfileSection(c: DesktopContainer, s: DesktopSettings.Values) {
                 style = MaterialTheme.typography.labelSmall.copy(color = palette.muted),
                 modifier = Modifier.padding(top = 6.dp),
             )
-            Hint("Можно и голосом: «называй меня Лёша», «я живу в Казани», «мой день рождения 5 мая 1990».")
+            Hint("Можно и голосом: «называй меня Лёша», «я живу в Казани», «мой день рождения 5 мая 1990», «я мужчина».")
             Hint("Эти данные Нова берёт из профиля, а не из памяти: одна запись — никаких дублей.")
         }
         Panel {

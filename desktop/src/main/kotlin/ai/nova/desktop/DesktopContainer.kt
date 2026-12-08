@@ -398,6 +398,7 @@ class DesktopContainer(val dataDir: File = defaultDataDir()) {
             name = it.userName, city = it.city,
             birthday = ai.nova.core.personal.Birthday.fromIso(it.birthday),
             ageYears = it.ageYears.takeIf { a -> a > 0 },
+            gender = ai.nova.core.nlp.Gender.ofWire(it.gender),
         )
     }
 
@@ -408,6 +409,7 @@ class DesktopContainer(val dataDir: File = defaultDataDir()) {
             city = p.city.trim().take(60),
             birthday = p.birthday?.iso().orEmpty(),
             ageYears = p.ageYears?.coerceIn(1, 120) ?: 0,
+            gender = p.gender?.wire.orEmpty(),
         )
     }
 
@@ -426,6 +428,7 @@ class DesktopContainer(val dataDir: File = defaultDataDir()) {
 
     fun assistantSettings(): AssistantSettings = settings.value.let {
         AssistantSettings(
+            gender = ai.nova.core.nlp.Gender.ofWire(settings.value.gender),
             assistantName = it.assistantName, useAI = aiReady, dialogMode = it.dialogMode,
             userName = it.userName.ifBlank { null }, city = it.city.ifBlank { null }, persona = Persona.of(it.persona),
             birthday = ai.nova.core.personal.Birthday.fromIso(it.birthday),

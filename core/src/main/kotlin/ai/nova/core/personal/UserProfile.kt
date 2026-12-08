@@ -1,5 +1,6 @@
 package ai.nova.core.personal
 
+import ai.nova.core.nlp.Gender
 import ai.nova.core.nlp.RuTokenizer
 import java.time.LocalDate
 
@@ -87,8 +88,10 @@ data class UserProfile(
     val birthday: Birthday? = null,
     /** Возраст, если дату рождения не назвали: «мне 30 лет». */
     val ageYears: Int? = null,
+    /** Мужской или женский: от него зависит род обращения. */
+    val gender: Gender? = null,
 ) {
-    val isEmpty: Boolean get() = name.isBlank() && city.isBlank() && birthday == null && ageYears == null
+    val isEmpty: Boolean get() = name.isBlank() && city.isBlank() && birthday == null && ageYears == null && gender == null
 
     /** Возраст на сегодня: из даты рождения, иначе — из названного возраста. */
     fun age(today: LocalDate = LocalDate.now()): Int? = birthday?.age(today) ?: ageYears
@@ -102,6 +105,7 @@ data class UserProfile(
             if (b.year != null && age != null) "День рождения: ${b.text()}, возраст $age" else "День рождения: ${b.text()}"
         },
         ageYears.takeIf { birthday == null }?.let { "Возраст: $it" },
+        gender?.let { "Пол: ${it.label}. ${it.address}" },
     )
 
     /** Дополнить пустые поля найденным: профиль, заполненный человеком, никогда не перезаписываем. */
@@ -110,6 +114,7 @@ data class UserProfile(
         city = city.ifBlank { other.city },
         birthday = birthday ?: other.birthday,
         ageYears = ageYears ?: other.ageYears,
+        gender = gender ?: other.gender,
     )
 }
 
@@ -119,6 +124,7 @@ enum class ProfileField(val title: String) {
     CITY("город"),
     BIRTHDAY("день рождения"),
     AGE("возраст"),
+    GENDER("пол"),
 }
 
 /**
@@ -184,6 +190,7 @@ object ProfilePrefill {
         if (Regex("""^(?:у\s+меня\s+|мой\s+|моя\s+|я\s+родил(?:ся|ась)\s+|день\s+рождения\s+|др\s+)""").containsMatchIn(n)) {
             Birthday.parse(o)?.let { return UserProfile(birthday = it) }
         }
+        Gender.ofWords(n)?.let { return UserProfile(gender = it) }
         Regex("""^(?:мне|возраст)\s+(\d{1,3})\s*(?:лет|года|год)?$""").find(n)?.let { m ->
             m.groupValues[1].toIntOrNull()?.takeIf { it in 1..120 }?.let { return UserProfile(ageYears = it) }
         }

@@ -51,7 +51,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -101,15 +100,16 @@ fun HomeScreen(c: DesktopContainer, onOpenChat: () -> Unit, openSettings: (Setti
     val busy by c.busy.collectAsState()
     val update by c.updates.state.collectAsState()
     val voice by c.voice.state.collectAsState()
-    val scope = rememberCoroutineScope()
     var input by remember { mutableStateOf("") }
 
+    // Отправка живёт в области приложения: главную сменяет чат, и локальная область умерла бы
+    // вместе с ней — фраза не уходила, а поле уже очищалось.
     fun send(text: String) {
         val t = text.trim()
         if (t.isEmpty() || busy) return
         input = ""
         onOpenChat()
-        scope.launch { c.send(t) }
+        c.scope.launch { c.send(t) }
     }
 
     Column(

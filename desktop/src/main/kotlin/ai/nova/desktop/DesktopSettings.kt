@@ -22,6 +22,8 @@ class DesktopSettings(private val file: File) {
         val birthday: String = "",
         /** Возраст, когда дату рождения не назвали; 0 — не задан. */
         val ageYears: Int = 0,
+        /** Пол: `male` или `female`; пусто — не выбран. От него зависит род обращения. */
+        val gender: String = "",
         /** Размеры для поиска товаров: обувь, верх и низ одежды. Пусто — не заполнено. */
         val shoeSize: String = "",
         val topSize: String = "",
@@ -199,6 +201,7 @@ class DesktopSettings(private val file: File) {
             v.musicFolder.takeIf { it.isNotBlank() }?.let { p["musicFolder"] = it }
             v.birthday.takeIf { it.isNotBlank() }?.let { p["birthday"] = it }
             if (v.ageYears > 0) p["ageYears"] = v.ageYears.toString()
+            v.gender.takeIf { it.isNotBlank() }?.let { p["gender"] = it }
             v.shoeSize.takeIf { it.isNotBlank() }?.let { p["shoeSize"] = it }
             v.topSize.takeIf { it.isNotBlank() }?.let { p["topSize"] = it }
             v.bottomSize.takeIf { it.isNotBlank() }?.let { p["bottomSize"] = it }
@@ -272,6 +275,7 @@ class DesktopSettings(private val file: File) {
             musicFolder = p.getProperty("musicFolder").orEmpty(),
             birthday = p.getProperty("birthday").orEmpty(),
             ageYears = p.getProperty("ageYears")?.toIntOrNull()?.coerceIn(0, 120) ?: 0,
+            gender = p.getProperty("gender").orEmpty(),
             shoeSize = p.getProperty("shoeSize").orEmpty(),
             topSize = p.getProperty("topSize").orEmpty(),
             bottomSize = p.getProperty("bottomSize").orEmpty(),

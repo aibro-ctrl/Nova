@@ -44,6 +44,8 @@ data class AssistantSettings(
     val birthday: ai.nova.core.personal.Birthday? = null,
     /** Возраст, если дату рождения не назвали. */
     val ageYears: Int? = null,
+    /** Пол из профиля: род обращения к человеку. null — угадываем по имени. */
+    val gender: ai.nova.core.nlp.Gender? = null,
     /** Что включать в «Итоги недели»; пусто — всё. */
     val reviewSections: Set<ai.nova.core.review.ReviewSection> = ai.nova.core.review.ReviewSection.ALL,
     /** Правила экрана блокировки (null — телефон разблокирован или правила не заданы). */
@@ -498,7 +500,7 @@ class AssistantEngine(
         // Что именно спросили — до генерации: «какая версия» и «что такое» требуют разных ответов.
         val intent = ai.nova.core.nlp.IntentResolver.of(text, (context.topicEntity ?: entity)?.name)
         val base = ai.nova.core.ai.LocalChat.systemPrompt(
-            cfg.assistantName, cfg.userName, cfg.persona.personality.localPrompt, intent,
+            cfg.assistantName, cfg.userName, cfg.persona.personality.localPrompt, intent, cfg.gender,
         )
         // Ответ, который могут переписать после проверки, вслух не читаем: иначе человек слышит его дважды.
         val turn = conversationAnswer(text, cfg, entity, worldOnly = true, intent = intent) { question, found, stream ->
@@ -893,7 +895,7 @@ class AssistantEngine(
         // Что именно спросили — до генерации, как и на телефоне.
         val intent = ai.nova.core.nlp.IntentResolver.of(text, (context.topicEntity ?: entity)?.name)
         val base = ai.nova.core.ai.LocalChat.systemPrompt(
-            cfg.assistantName, cfg.userName, cfg.persona.personality.localPrompt, intent,
+            cfg.assistantName, cfg.userName, cfg.persona.personality.localPrompt, intent, cfg.gender,
         )
         // История — тот же разговор с Новой, что и на телефоне: после перезапуска «а почему он?»
         // должно пониматься так же. На блокировке историю не отдаём: в ней могут быть личные данные.

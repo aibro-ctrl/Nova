@@ -489,6 +489,7 @@ class AppContainer(private val context: Context) {
                 s.assistantName,
                 s.userName.takeIf { n -> n.isNotBlank() },
                 ai.nova.core.assistant.Persona.of(s.persona).personality.localPrompt,
+                userGender = ai.nova.core.nlp.Gender.ofWire(s.gender),
             )
         }
     }
@@ -703,6 +704,7 @@ class AppContainer(private val context: Context) {
             it.assistantName, it.useAI, it.dialogModeEnabled, locked = isLocked() || appLocked(),
             userName = it.userName.takeIf { n -> n.isNotBlank() }, city = it.city.takeIf { c -> c.isNotBlank() },
             birthday = ai.nova.core.personal.Birthday.fromIso(it.birthday),
+            gender = ai.nova.core.nlp.Gender.ofWire(it.gender),
             ageYears = it.ageYears.takeIf { a -> a > 0 },
             reviewSections = ai.nova.core.review.ReviewSection.parse(it.reviewSections),
             lockPolicy = lockPolicy(),
@@ -720,6 +722,7 @@ class AppContainer(private val context: Context) {
         ai.nova.core.personal.UserProfile(
             name = st.userName.orEmpty(), city = st.city.orEmpty(),
             birthday = st.birthday, ageYears = st.ageYears,
+            gender = st.gender,
         )
 
     /** Сохранить профиль целиком — из окна настроек. */
@@ -729,6 +732,7 @@ class AppContainer(private val context: Context) {
             settings.setCity(p.city)
             p.birthday?.let { settings.setBirthday(it.iso()) } ?: settings.setBirthday("")
             if (p.birthday == null) settings.setAgeYears(p.ageYears ?: 0)
+            settings.setGender(p.gender?.wire.orEmpty())
         }
     }
 

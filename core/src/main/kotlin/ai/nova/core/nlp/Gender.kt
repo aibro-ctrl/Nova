@@ -18,6 +18,25 @@ enum class Gender {
     val isMasculine: Boolean get() = this == MASCULINE
     val isFeminine: Boolean get() = this == FEMININE
 
+    /**
+     * Как пол хранится в настройках и на сервере: `male` или `female`. Пустая строка — не выбран:
+     * тогда род угадывается по имени, как раньше.
+     */
+    val wire: String
+        get() = when (this) {
+            FEMININE -> "female"
+            MASCULINE -> "male"
+            NEUTRAL -> ""
+        }
+
+    /** «Обращайся к человеку в женском роде» — то, что получает модель. */
+    val address: String
+        get() = when (this) {
+            FEMININE -> "Обращайся к человеку в женском роде."
+            MASCULINE -> "Обращайся к человеку в мужском роде."
+            NEUTRAL -> ""
+        }
+
     /** «женский», «мужской» — для подписей в настройках. */
     val label: String
         get() = when (this) {
@@ -62,5 +81,23 @@ enum class Gender {
          * на всякий случай женский, потому что так Нова и задумана.
          */
         fun ofAssistant(name: String?): Gender = of(name).takeIf { it != NEUTRAL } ?: FEMININE
+
+        /** Обратное к [wire]: из настроек или профиля аккаунта. */
+        fun ofWire(value: String?): Gender? = when (value?.trim()?.lowercase()) {
+            "male", "m", "м", "мужской", "мужчина" -> MASCULINE
+            "female", "f", "ж", "женский", "женщина" -> FEMININE
+            else -> null
+        }
+
+        /** Пол из фразы: «я мужчина», «женский пол», «я девушка». */
+        fun ofWords(text: String?): Gender? {
+            val n = text?.trim()?.lowercase().orEmpty()
+            if (n.isEmpty()) return null
+            return when {
+                n.contains("мужчин") || n.contains("мужской") || n == "парень" || n == "я парень" -> MASCULINE
+                n.contains("женщин") || n.contains("женский") || n == "девушка" || n == "я девушка" -> FEMININE
+                else -> null
+            }
+        }
     }
 }

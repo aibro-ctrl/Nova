@@ -175,7 +175,7 @@ fun SettingsScreen(
         SettingsPage.AI -> AiPage(c, onBack, openProvider = { type -> openRoute("settings/ai/${type.id}") })
         SettingsPage.APPEARANCE -> AppearancePage(c, onBack)
         SettingsPage.ACCESS -> AccessPage(c, onBack)
-        SettingsPage.ACCOUNT -> AccountPage(c, onBack, onOpenAuth)
+        SettingsPage.ACCOUNT -> AccountPage(c, onBack, onOpenAuth, open)
         SettingsPage.SHEETS -> SheetsPage(c, onBack)
         SettingsPage.CALENDAR -> CalendarPage(c, onBack)
         SettingsPage.BACKUP -> BackupPage(c, onBack)
@@ -346,15 +346,17 @@ private fun SettingsRoot(c: AppContainer, open: (SettingsPage) -> Unit) {
         item(key = "pages") {
             SectionLabel("Ещё")
             Group {
-                // Профиль стоит в «Обо мне» — второй раз его здесь не показываем.
-                SettingsPage.entries.filter { it.main && it != SettingsPage.PROFILE }.forEachIndexed { i, p ->
+                // Профиль стоит в «Обо мне», Google — в «Аккаунте»: второй раз не показываем.
+                SettingsPage.entries.filter { it.main && it != SettingsPage.PROFILE && it != SettingsPage.SHEETS && it != SettingsPage.CALENDAR }
+                    .forEachIndexed { i, p ->
                     if (i > 0) GroupDivider(inset = 66.dp)
                     RowItem(title = p.title, subtitle = p.subtitle, icon = p.icon, chevron = true, onClick = { open(p) })
                 }
             }
             Group(Modifier.padding(top = 16.dp)) {
-                // CLOCK уже в карточке Нова, PROFILE — в «Обо мне»: второй раз не показываем.
-                SettingsPage.entries.filter { !it.main && it != SettingsPage.CLOCK && it != SettingsPage.PROFILE }.forEachIndexed { i, p ->
+                // CLOCK уже в карточке Нова, PROFILE — в «Обо мне», Google — в «Аккаунте».
+                SettingsPage.entries.filter { !it.main && it != SettingsPage.CLOCK && it != SettingsPage.PROFILE && it != SettingsPage.SHEETS && it != SettingsPage.CALENDAR }
+                    .forEachIndexed { i, p ->
                     if (i > 0) GroupDivider(inset = 66.dp)
                     RowItem(title = p.title, icon = p.icon, chevron = true, onClick = { open(p) })
                 }

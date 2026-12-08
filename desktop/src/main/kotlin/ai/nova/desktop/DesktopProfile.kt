@@ -26,6 +26,7 @@ class DesktopProfile(private val settings: DesktopSettings) : ProfileSync {
             put("city", v.city)
             put("birthday", v.birthday)
             put("age_years", v.ageYears)
+            put("gender", v.gender)
             put("shoe_size", v.shoeSize)
             put("top_size", v.topSize)
             put("bottom_size", v.bottomSize)
@@ -52,6 +53,8 @@ class DesktopProfile(private val settings: DesktopSettings) : ProfileSync {
                 city = s("city")?.takeIf { it.isNotBlank() } ?: v.city,
                 birthday = s("birthday") ?: v.birthday,
                 ageYears = s("age_years")?.toIntOrNull()?.coerceIn(0, 120) ?: v.ageYears,
+                // Пол заполняют на любом устройстве: род обращения одинаковый.
+                gender = (ai.nova.core.nlp.Gender.ofWire(s("gender"))?.wire ?: v.gender),
                 // Размеры приезжают с телефона: заполнили один раз — поиск товаров работает на обоих устройствах.
                 shoeSize = s("shoe_size") ?: v.shoeSize,
                 topSize = s("top_size") ?: v.topSize,

@@ -155,7 +155,12 @@ internal fun syncTime(at: Instant?): String {
 }
 
 @Composable
-internal fun AccountPage(c: AppContainer, onBack: () -> Unit, onOpenAuth: () -> Unit) {
+internal fun AccountPage(
+    c: AppContainer,
+    onBack: () -> Unit,
+    onOpenAuth: () -> Unit,
+    open: (SettingsPage) -> Unit,
+) {
     val auth by c.auth.state.collectAsStateWithLifecycle()
     val sync by c.syncEngine.status.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
@@ -285,6 +290,28 @@ internal fun AccountPage(c: AppContainer, onBack: () -> Unit, onOpenAuth: () -> 
                         modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth())
                 }
             }
+        }
+        item(key = "google") {
+            // Google — часть аккаунта: вход один раз, дальше Нова пишет в вашу таблицу и календарь.
+            SectionLabel("Google")
+            Group {
+                RowItem(
+                    title = "Google Таблицы",
+                    subtitle = "Напоминания и заметки в вашей таблице",
+                    icon = Icons.Rounded.TableChart,
+                    chevron = true,
+                    onClick = { open(SettingsPage.SHEETS) },
+                )
+                GroupDivider(inset = 66.dp)
+                RowItem(
+                    title = "Google Календарь",
+                    subtitle = "Напоминания в календаре телефона",
+                    icon = Icons.Rounded.Event,
+                    chevron = true,
+                    onClick = { open(SettingsPage.CALENDAR) },
+                )
+            }
+            Hint("Оба раздела работают с вашим аккаунтом Google: Нова не хранит пароль, а пишет в таблицу и календарь по вашему разрешению.")
         }
         item(key = "more") { MoreToggle(advancedServer, { advancedServer = !advancedServer }, "Для разработчиков") }
         if (advancedServer) item(key = "server") {
