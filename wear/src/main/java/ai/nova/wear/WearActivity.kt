@@ -11,8 +11,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -57,6 +57,8 @@ class WearActivity : ComponentActivity() {
     private var lastQuestion by mutableStateOf("")
     /** Строка под сферой: что случилось, если разговор не начался или ответ не пришёл. */
     private var notice by mutableStateOf("")
+    /** Идёт проверка: повторное долгое нажатие не должно запускать вторую. */
+    private var checking by mutableStateOf(false)
 
     private var listenJob: Job? = null
     private var askJob: Job? = null
@@ -88,7 +90,13 @@ class WearActivity : ComponentActivity() {
         initTts()
         setContent {
             NovaWearTheme {
-                WatchScreen(mode = mode, level = level, notice = notice, onTap = { onOrbTap() })
+                WatchScreen(
+                    mode = mode,
+                    level = level,
+                    notice = notice,
+                    onTap = { onOrbTap() },
+                    onLongPress = { showCheck() },
+                )
             }
         }
         // Ожидание имени включаем сами: приложение открыли — значит, человек им пользуется.
@@ -103,6 +111,35 @@ class WearActivity : ComponentActivity() {
             }
         }
     }
+
+    /**
+     * Долгое нажатие — проверка часов: что на них работает, а что нет.
+     * Нужна, чтобы на новых часах и в эмуляторе было видно, где именно обрыв: микрофон,
+     * распознавание, связь с телефоном или датчики.
+     */
+    private fun showCheck() {
+        if (checking) return
+        checking = true
+        lifecycleScope.launch {
+            val lines = buildList {
+                add("Распознавание речи: " + if (voice.available()) "есть" else "нет (нужно Google-приложение)")
+                add("Микрофон: " + if (micAllowed()) "разрешён" else "нет разрешения")
+                add("Телефон: " + if (chat.phoneConnected()) "подключён" else "не подключён")
+                val sensors = buildList {
+                    if (health.hasSteps()) add("шаги")
+                    if (health.hasPulse()) add("пульс")
+                }.joinToString(" и ").ifEmpty { "нет" }
+                add("Датчики: $sensors")
+                add("Озвучка: " + if (tts != null) "есть" else "нет")
+            }
+            notice = lines.joinToString("\n")
+            vibrate()
+            checking = false
+        }
+    }
+
+    private fun micAllowed(): Boolean =
+        ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
     /** Одно касание сферы: начали говорить или остановили всё, что сейчас происходит. */
     private fun onOrbTap() {
@@ -291,16 +328,18 @@ class WearActivity : ComponentActivity() {
 
 /** Весь экран — одна сфера: касание в любом месте запускает или останавливает разговор. */
 @Composable
-private fun WatchScreen(mode: OrbMode, level: Float, notice: String, onTap: () -> Unit) {
+private fun WatchScreen(mode: OrbMode, level: Float, notice: String, onTap: () -> Unit, onLongPress: () -> Unit) {
     Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .clickable(
-                    interactionSource = MutableInteractionSource(),
-                    indication = null,
-                    onClick = onTap,
-                )
+                .pointerInput(Unit) {
+                    // Касание — разговор, долгое нажатие — проверка часов: так видно, что именно не работает.
+                    detectTapGestures(
+                        onTap = { onTap() },
+                        onLongPress = { onLongPress() },
+                    )
+                }
                 .background(Color.Transparent),
             contentAlignment = Alignment.Center,
         ) {
@@ -312,9 +351,9 @@ private fun WatchScreen(mode: OrbMode, level: Float, notice: String, onTap: () -
                     style = MaterialTheme.typography.bodySmall,
                     color = Color(0xFF9DB5AE),
                     textAlign = TextAlign.Center,
-                    maxLines = 4,
+                    maxLines = 9,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.fillMaxSize().padding(top = 168.dp, start = 28.dp, end = 28.dp),
+                    modifier = Modifier.fillMaxSize().padding(top = 150.dp, start = 24.dp, end = 24.dp),
                 )
             }
         }

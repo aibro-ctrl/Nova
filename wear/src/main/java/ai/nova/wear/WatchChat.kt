@@ -23,6 +23,10 @@ class WatchChat(context: Context) {
     private val messageClient: MessageClient get() = Wearable.getMessageClient(ctx)
     private val nodeClient: NodeClient get() = Wearable.getNodeClient(ctx)
 
+    /** Есть ли на связи телефон — для проверки на часах: связаны ли устройства вообще. */
+    suspend fun phoneConnected(): Boolean =
+        runCatching { nodeClient.connectedNodes.await().isNotEmpty() }.getOrDefault(false)
+
     suspend fun ask(text: String): Outcome {
         val nodes = runCatching { nodeClient.connectedNodes.await() }.getOrNull().orEmpty()
         if (nodes.isEmpty()) return Outcome("Телефон не подключён. Проверьте Bluetooth.", ok = false)
