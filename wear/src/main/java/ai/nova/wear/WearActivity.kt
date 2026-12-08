@@ -11,8 +11,21 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.background
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.heightIn
@@ -41,6 +54,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -65,6 +79,11 @@ import java.util.Locale
 /** Сколько знаков ещё читается по дуге вокруг сферы: дальше подсказка уходит в окно. */
 private const val ARC_LIMIT = 34
 
+/** Экраны часов: разговор и здоровье. */
+private const val PAGES = 2
+private const val HEALTH_PAGE = 1
+private const val CHAT_PAGE = 0
+
 class WearActivity : ComponentActivity() {
 
     private val health by lazy { WatchHealth(this) }
@@ -80,6 +99,13 @@ class WearActivity : ComponentActivity() {
     private var notice by mutableStateOf("")
     /** Идёт проверка: повторное долгое нажатие не должно запускать вторую. */
     private var checking by mutableStateOf(false)
+
+    /** Что часы собрали в последний раз — этим живёт экран здоровья. */
+    private var sample by mutableStateOf<ai.nova.core.health.WearHealth.Sample?>(null)
+    /** Чем закончилась отправка телефону: «отправлено», «телефон не подключён». */
+    private var sampleStatus by mutableStateOf("")
+    /** Идёт измерение: пульс читается несколько секунд, кнопку на это время не дёргаем. */
+    private var measuring by mutableStateOf(false)
 
     private var listenJob: Job? = null
     private var askJob: Job? = null
@@ -111,12 +137,25 @@ class WearActivity : ComponentActivity() {
         initTts()
         setContent {
             NovaWearTheme {
-                WatchScreen(
-                    mode = mode,
-                    level = level,
-                    notice = notice,
-                    onTap = { onOrbTap() },
-                    onLongPress = { showCheck() },
+                WatchPager(
+                    onPageChange = { page -> if (page == HEALTH_PAGE) refreshHealth() },
+                    chat = {
+                        WatchScreen(
+                            mode = mode,
+                            level = level,
+                            notice = notice,
+                            onTap = { onOrbTap() },
+                            onLongPress = { showCheck() },
+                        )
+                    },
+                    health = {
+                        WatchHealthScreen(
+                            sample = sample,
+                            status = sampleStatus,
+                            measuring = measuring,
+                            onRefresh = { refreshHealth() },
+                        )
+                    },
                 )
             }
         }
@@ -125,12 +164,7 @@ class WearActivity : ComponentActivity() {
             WakeWordService.start(this)
         }
         // Шаги и пульс уходят телефону при открытии — без отдельной кнопки и без экрана.
-        lifecycleScope.launch {
-            runCatching {
-                val sample = health.sample()
-                sender.send(sample)
-            }
-        }
+        refreshHealth()
     }
 
     /**
@@ -156,6 +190,24 @@ class WearActivity : ComponentActivity() {
             notice = lines.joinToString("\n")
             vibrate()
             checking = false
+        }
+    }
+
+    /**
+     * Снять показания и отправить телефону. Тихо: без нажатий и без экрана.
+     * Результат остаётся в [sample] и [sampleStatus] — его показывает экран здоровья.
+     */
+    private fun refreshHealth() {
+        if (measuring) return
+        measuring = true
+        lifecycleScope.launch {
+            val fresh = runCatching { health.sample() }.getOrNull()
+            if (fresh != null) sample = fresh
+            sampleStatus = when {
+                fresh == null -> "Датчики не ответили"
+                else -> runCatching { sender.send(fresh) }.getOrElse { "Телефон не подключён" }
+            }
+            measuring = false
         }
     }
 
@@ -364,6 +416,129 @@ class WearActivity : ComponentActivity() {
 }
 
 /**
+ * Два экрана часов: разговор и здоровье. Листаются вбок свайпом, а точки внизу — те же экраны
+ * по нажатию: на маленьком экране свайп не всегда очевиден, кнопка-точка подсказывает, что рядом есть второй экран.
+ */
+@Composable
+private fun WatchPager(
+    onPageChange: (Int) -> Unit,
+    chat: @Composable () -> Unit,
+    health: @Composable () -> Unit,
+) {
+    val pager = rememberPagerState { PAGES }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(pager) {
+        snapshotFlow { pager.settledPage }.collect(onPageChange)
+    }
+    Box(Modifier.fillMaxSize()) {
+        HorizontalPager(state = pager, modifier = Modifier.fillMaxSize()) { page ->
+            when (page) {
+                HEALTH_PAGE -> health()
+                else -> chat()
+            }
+        }
+        PageDots(
+            count = PAGES,
+            current = pager.currentPage,
+            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 4.dp),
+            onSelect = { page -> scope.launch { pager.animateScrollToPage(page) } },
+        )
+    }
+}
+
+/** Точки-переключатели: две маленькие, но с площадкой под палец и подсказкой для озвучки. */
+@Composable
+private fun PageDots(count: Int, current: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
+    Row(modifier, horizontalArrangement = Arrangement.Center) {
+        repeat(count) { page ->
+            val active = page == current
+            Box(
+                modifier = Modifier
+                    .size(width = 24.dp, height = 20.dp)
+                    .clickable { onSelect(page) }
+                    .semantics { contentDescription = if (page == HEALTH_PAGE) "Здоровье" else "Разговор" },
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    Modifier
+                        .size(if (active) 6.dp else 4.dp)
+                        .clip(CircleShape)
+                        .background(if (active) Color(0xFF7BD8C0) else Color(0xFF57635F)),
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Экран здоровья: что часы собирают и куда это уходит.
+ *
+ * Показываем ровно те показатели, которые часы умеют читать сами, и строку о том, что с ними
+ * происходит дальше. Сон приходит с телефона — поэтому здесь он честно «—», а не выдуманное число.
+ */
+@Composable
+private fun WatchHealthScreen(
+    sample: ai.nova.core.health.WearHealth.Sample?,
+    status: String,
+    measuring: Boolean,
+    onRefresh: () -> Unit,
+) {
+    val c = MaterialTheme.colorScheme
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(start = 26.dp, end = 26.dp, top = 30.dp, bottom = 26.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text("Здоровье", style = MaterialTheme.typography.titleSmall, color = Color(0xFF7BD8C0))
+        Spacer(Modifier.height(6.dp))
+        Metric("Шаги", sample?.steps?.takeIf { it > 0 }?.toString() ?: "—", c.onSurface)
+        Metric("Пульс", sample?.pulse?.takeIf { it > 0 }?.let { "$it" } ?: "—", c.onSurface)
+        // Сон часы не измеряют: его считает телефон, поэтому так и подписано.
+        Metric(
+            "Сон",
+            sample?.sleepHours?.takeIf { it > 0.0 }?.let { String.format(Locale.US, "%.1f ч", it) } ?: "с телефона",
+            c.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(8.dp))
+        Text(
+            if (measuring) "Меряю…" else status.ifBlank { "Данных пока нет" },
+            style = MaterialTheme.typography.bodySmall.copy(fontSize = 9.sp, lineHeight = 11.sp),
+            color = c.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.height(8.dp))
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(14.dp))
+                .background(Color(0xFF1B2624))
+                .clickable(enabled = !measuring) { onRefresh() }
+                .padding(horizontal = 14.dp, vertical = 6.dp),
+        ) {
+            Text(
+                "Обновить",
+                style = MaterialTheme.typography.labelMedium,
+                color = if (measuring) c.onSurfaceVariant else Color(0xFF7BD8C0),
+            )
+        }
+    }
+}
+
+/** Строка показателя: подпись слева, значение справа — так цифры видно, не читая подписи. */
+@Composable
+private fun Metric(title: String, value: String, valueColor: Color) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(title, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.weight(1f))
+        Text(value, style = MaterialTheme.typography.bodyMedium, color = valueColor)
+    }
+}
+
+/**
  * Весь экран — одна сфера: касание в любом месте запускает или останавливает разговор.
  *
  * Подсказка не ложится поверх сферы: короткая идёт дугой вокруг неё, длинная — отдельным окном.
@@ -403,7 +578,7 @@ private fun WatchScreen(mode: OrbMode, level: Float, notice: String, onTap: () -
             if (asCard) {
                 NoticeCard(
                     text = notice,
-                    modifier = Modifier.align(Alignment.BottomCenter).padding(start = 8.dp, end = 8.dp, bottom = 6.dp),
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(start = 8.dp, end = 8.dp, bottom = 22.dp),
                 )
             }
         }
