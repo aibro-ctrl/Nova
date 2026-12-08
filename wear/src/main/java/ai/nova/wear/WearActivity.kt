@@ -128,6 +128,9 @@ class WearActivity : ComponentActivity() {
     /** Пульс в реальном времени: пока экран «Активность» открыт, цифра обновляется сама. */
     private var livePulse by mutableStateOf(0)
     private var pulseJob: Job? = null
+    /** Темп в шагах в минуту: считается по шагомеру, пока открыт экран «Здоровье». */
+    private var liveCadence by mutableStateOf(0)
+    private var cadenceJob: Job? = null
 
     private var listenJob: Job? = null
     private var askJob: Job? = null
@@ -196,9 +199,11 @@ class WearActivity : ComponentActivity() {
                     health = {
                         WatchHealthScreen(
                             sample = sample,
+                            cadence = liveCadence,
                             status = sampleStatus,
                             measuring = measuring,
                             sleepNote = sleepNote,
+                            onLive = { on -> if (on) startLiveCadence() else stopLiveCadence() },
                             onSleep = { askSleepPermission(again = true) },
                             onRefresh = { refreshHealth() },
                         )
@@ -302,6 +307,20 @@ class WearActivity : ComponentActivity() {
     }
 
     /** Пока экран «Активность» на виду, пульс читается с датчика без остановки. */
+    /** Пока экран «Здоровье» на виду, темп считается сам: это единственная цифра, которой нет на кольцах. */
+    private fun startLiveCadence() {
+        if (cadenceJob != null) return
+        cadenceJob = lifecycleScope.launch {
+            runCatching { health.cadenceUpdates().collect { liveCadence = it } }
+        }
+    }
+
+    private fun stopLiveCadence() {
+        cadenceJob?.cancel()
+        cadenceJob = null
+        liveCadence = 0
+    }
+
     private fun startLivePulse() {
         if (pulseJob != null) return
         pulseJob = lifecycleScope.launch {
@@ -654,9 +673,8 @@ private fun WatchActivityScreen(
  * потому что это единственная цифра экрана, которую человек узнаёт с одного взгляда
  * и которая живёт сама, без телефона.
  *
- * Цифра и подпись идут дугой по внутреннему кругу, как на циферблате: прямая строка в центре
- * цепляла кольца углами. Кольца тоньше, а внутренний круг больше — поэтому и «—», и «125»
- * помещаются целиком, не задевая дуги.
+ * Цифра стоит по центру, единицы — мелкой строкой под ней. Кольца тоньше, а внутренний круг
+ * больше, поэтому и «—», и «125» с подписью помещаются целиком, не задевая дорожки.
  */
 @Composable
 private fun ActivityRings(
@@ -710,61 +728,20 @@ private fun ActivityRings(
                 }
             }
         }
-        // В центре живёт пульс: он меняется каждую секунду, поэтому идёт дугой и без единиц в цифре.
-        InnerArc(
-            text = if (pulse > 0) pulse.toString() else "—",
-            radius = 18.dp,
-            style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.sp, fontWeight = FontWeight.Medium),
-            color = if (pulse > 0) Color(0xFFFF8A80) else Color(0xFF6F827D),
-        )
-        InnerArc(
-            text = "уд/мин",
-            radius = 21.dp,
-            style = MaterialTheme.typography.bodySmall.copy(fontSize = 7.sp),
-            color = Color(0xFF6F827D),
-            bottom = true,
-        )
-    }
-}
-
-/**
- * Строка по внутреннему кругу: каждая буква повёрнута по касательной, поэтому текст повторяет
- * форму циферблата и не задевает кольца углами, как это делала прямая строка.
- *
- * [bottom] — подпись снизу: там буквы переворачиваются, иначе строка читалась бы вверх ногами.
- */
-@Composable
-private fun InnerArc(
-    text: String,
-    radius: Dp,
-    style: TextStyle,
-    color: Color,
-    bottom: Boolean = false,
-) {
-    val measurer = rememberTextMeasurer()
-    val glyphs = remember(text, style) { text.map { ch -> measurer.measure(AnnotatedString(ch.toString()), style) } }
-    // Текст рисуется на холсте, поэтому озвучка живёт на самом кольце, а не на буквах.
-    Canvas(Modifier.fillMaxSize()) {
-        val r = radius.toPx()
-        if (r <= 0f || glyphs.isEmpty()) return@Canvas
-        // Ширина буквы в радианах: дуга равна ширине, делённой на радиус.
-        val steps = glyphs.map { it.size.width.toFloat() / r }
-        val total = steps.sum()
-        // Сверху ведём слева направо через верхнюю точку, снизу — тоже слева направо, но в обратную сторону угла.
-        var angle = if (bottom) PI.toFloat() / 2f + total / 2f else -PI.toFloat() / 2f - total / 2f
-        glyphs.forEachIndexed { index, glyph ->
-            angle += if (bottom) -steps[index] / 2f else steps[index] / 2f
-            val x = center.x + r * cos(angle)
-            val y = center.y + r * sin(angle)
-            val degrees = angle * 180f / PI.toFloat()
-            rotate(degrees = if (bottom) degrees - 90f else degrees + 90f, pivot = Offset(x, y)) {
-                drawText(
-                    textLayoutResult = glyph,
-                    color = color,
-                    topLeft = Offset(x - glyph.size.width / 2f, y - glyph.size.height / 2f),
-                )
-            }
-            angle += if (bottom) -steps[index] / 2f else steps[index] / 2f
+        // Пульс стоит ровно по центру, единицы — мелкой строкой под ним: цифру читают с одного взгляда.
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                if (pulse > 0) pulse.toString() else "—",
+                style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium),
+                color = if (pulse > 0) Color(0xFFFF8A80) else Color(0xFF6F827D),
+                textAlign = TextAlign.Center,
+            )
+            Text(
+                "уд/мин",
+                style = MaterialTheme.typography.bodySmall.copy(fontSize = 7.sp, lineHeight = 8.sp),
+                color = Color(0xFF6F827D),
+                textAlign = TextAlign.Center,
+            )
         }
     }
 }
@@ -784,20 +761,27 @@ private fun LegendRow(title: String, value: String, color: Color) {
 /**
  * Экран здоровья: что часы собирают и куда это уходит.
  *
- * Все три показателя — с самих часов: шаги читает датчик (расстояние считается из них по длине шага),
- * сон берётся из Health Connect на часах (ночь считает сама система часов). Пульса здесь нет:
- * он живёт в кольцах активности, чтобы одна и та же цифра не встречалась дважды.
+ * Все показатели — с самих часов: шаги читает датчик, темп считается по шагомеру прямо на экране,
+ * сон берётся из Health Connect на часах (ночь считает сама система часов). Пульса и расстояния
+ * здесь нет: они живут в кольцах активности, и одна и та же цифра не встречается дважды.
  */
 @Composable
 private fun WatchHealthScreen(
     sample: ai.nova.core.health.WearHealth.Sample?,
+    cadence: Int,
     status: String,
     measuring: Boolean,
     sleepNote: String,
+    onLive: (Boolean) -> Unit,
     onSleep: () -> Unit,
     onRefresh: () -> Unit,
 ) {
     val c = MaterialTheme.colorScheme
+    // Темп считается только пока экран видно: ушли — шагомер не опрашивается.
+    DisposableEffect(Unit) {
+        onLive(true)
+        onDispose { onLive(false) }
+    }
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -808,14 +792,8 @@ private fun WatchHealthScreen(
         Text("Здоровье", style = MaterialTheme.typography.titleSmall, color = Color(0xFF7BD8C0))
         Spacer(Modifier.height(4.dp))
         Metric("Шаги", sample?.steps?.takeIf { it > 0 }?.toString() ?: "—", c.onSurface)
-        // Пульс на часах уже виден в кольцах — здесь расстояние, его больше нигде нет.
-        Metric(
-            "Расстояние",
-            sample?.steps?.takeIf { it > 0 }
-                ?.let { ai.nova.core.health.ActivityRings.kmLabel(ai.nova.core.health.ActivityRings.of(it).distanceMeters) + " км" }
-                ?: "—",
-            c.onSurface,
-        )
+        // Темп — единственный показатель часов, которого нет на кольцах и на телефоне: он про «сейчас».
+        Metric("Темп", cadence.takeIf { it > 0 }?.let { "$it шаг/мин" } ?: "—", c.onSurface)
         Metric(
             "Сон",
             sample?.sleepHours?.takeIf { it > 0.0 }?.let { String.format(Locale("ru"), "%.1f ч", it) } ?: "—",

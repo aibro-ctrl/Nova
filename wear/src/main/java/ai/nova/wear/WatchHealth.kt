@@ -7,6 +7,9 @@ import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import ai.nova.core.health.WearHealth
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
@@ -19,7 +22,7 @@ import java.time.LocalDate
 import kotlin.coroutines.resume
 
 /**
- * Датчики часов: шаги (TYPE_STEP_COUNTER) и пульс (TYPE_HEART_RATE).
+ * Датчики часов: шаги (TYPE_STEP_COUNTER), темп (TYPE_STEP_DETECTOR) и пульс (TYPE_HEART_RATE).
  *
  * Часы отдают «сколько прошёл с загрузки», поэтому точку отсчёта за день храним сами —
  * как это делает Нова на телефоне. Пульс меряем коротким окном, чтобы не жечь батарею.
@@ -62,6 +65,47 @@ class WatchHealth(private val context: Context) {
             return@callbackFlow
         }
         awaitClose { manager.unregisterListener(listener) }
+    }.conflate()
+
+    /**
+     * Темп в шагах в минуту: сколько шагов человек делает прямо сейчас.
+     *
+     * Считаем по событиям шагомера за скользящее окно в 20 секунд и обновляем цифру каждые 5 секунд.
+     * Пока человек стоит, окно пустеет — экран показывает прочерк, а не «0 шагов в минуту».
+     * Часы это умеют всегда: шагомер есть даже там, где нет пульсометра.
+     */
+    fun cadenceUpdates(): Flow<Int> = callbackFlow {
+        val manager = manager()
+        val sensor = manager?.getDefaultSensor(Sensor.TYPE_STEP_DETECTOR)
+        if (manager == null || sensor == null) {
+            close()
+            return@callbackFlow
+        }
+        val stamps = java.util.ArrayDeque<Long>()
+        val listener = object : SensorEventListener {
+            override fun onSensorChanged(event: SensorEvent) {
+                if ((event.values.firstOrNull() ?: 0f) > 0f) stamps.addLast(System.currentTimeMillis())
+            }
+
+            override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+        }
+        if (!manager.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_UI)) {
+            close()
+            return@callbackFlow
+        }
+        val ticker = launch {
+            while (isActive) {
+                delay(CADENCE_STEP_MS)
+                val now = System.currentTimeMillis()
+                while (stamps.isNotEmpty() && now - stamps.first > CADENCE_WINDOW_MS) stamps.removeFirst()
+                // Шаги за окно, приведённые к минуте: так «3 шага за 20 секунд» читается как «9 шагов в минуту».
+                trySend((stamps.size * 60_000L / CADENCE_WINDOW_MS).toInt())
+            }
+        }
+        awaitClose {
+            ticker.cancel()
+            manager.unregisterListener(listener)
+        }
     }.conflate()
 
     suspend fun sample(): WearHealth.Sample {
@@ -140,6 +184,10 @@ class WatchHealth(private val context: Context) {
     }
 
     private companion object {
+        /** Окно подсчёта темпа: короткое — цифра живая, но не дёргается от одного шага. */
+        const val CADENCE_WINDOW_MS = 20_000L
+        /** Как часто пересчитываем темп: чаще глазами не уследить. */
+        const val CADENCE_STEP_MS = 5_000L
         const val PREFS = "nova_wear_health"
         const val KEY_DAY = "step_day"
         const val KEY_BASE = "step_base"
