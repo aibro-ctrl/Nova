@@ -29,6 +29,8 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -59,6 +61,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -423,6 +426,28 @@ private fun NovaRoot(c: AppContainer, listenRequest: MutableStateFlow<Int>, open
     }
 
     val nav = rememberNavigator()
+    // Разделы листаются вбок свайпом, как страницы: меню и свайп ведут к одному и тому же экрану.
+    val pager = rememberPagerState(initialPage = nav.tab.ordinal) { Tab.entries.size }
+    // Страницу двигает то меню, то палец. Пока двигает меню, свайп не должен перебивать его своей вкладкой.
+    var pageMovedByMenu by remember { mutableStateOf(false) }
+    // Переключились меню или карточкой — страница едет следом, а не прыгает.
+    LaunchedEffect(nav.tab) {
+        val target = nav.tab.ordinal
+        if (pager.settledPage == target) return@LaunchedEffect
+        pageMovedByMenu = true
+        try {
+            pager.animateScrollToPage(target)
+        } finally {
+            pageMovedByMenu = false
+        }
+    }
+    // Долистали пальцем до соседнего раздела — он и становится текущим. На вложенных экранах свайпа нет.
+    LaunchedEffect(pager) {
+        snapshotFlow { pager.settledPage to pager.isScrollInProgress }.collect { (page, scrolling) ->
+            val target = Tab.entries[page]
+            if (!scrolling && !pageMovedByMenu && nav.route == null && nav.tab != target) nav.showRoot(target)
+        }
+    }
     // Выбранные разделы внутри вкладок — общие, чтобы главная могла открыть, например, «Напоминания».
     val recordsSegment = rememberSaveable { mutableIntStateOf(0) }
     val plansSegment = rememberSaveable { mutableIntStateOf(0) }
@@ -484,35 +509,40 @@ private fun NovaRoot(c: AppContainer, listenRequest: MutableStateFlow<Int>, open
         bottomBar = { if (!imeVisible && nav.route?.startsWith("chat") != true) BottomBar(nav) },
     ) { padding ->
         val holder = rememberSaveableStateHolder()
-        AnimatedContent(
-            targetState = nav.tab to nav.route,
-            transitionSpec = {
-                val (fromTab, fromRoute) = initialState
-                val (toTab, toRoute) = targetState
-                when {
-                    // Чат выезжает снизу, как отдельное окно, и уезжает вниз.
-                    toRoute?.startsWith("chat") == true && fromRoute == null ->
-                        (slideInVertically(tween(320)) { it / 2 } + fadeIn(tween(220))) togetherWith fadeOut(tween(200))
-                    fromRoute?.startsWith("chat") == true && toRoute == null ->
-                        fadeIn(tween(220)) togetherWith (slideOutVertically(tween(280)) { it / 2 } + fadeOut(tween(220)))
-                    // Вложенный экран открывается справа, «Назад» — уезжает вправо.
-                    fromTab == toTab && fromRoute == null && toRoute != null ->
-                        (slideInHorizontally(tween(280)) { it / 3 } + fadeIn(tween(220))) togetherWith (slideOutHorizontally(tween(280)) { -it / 8 } + fadeOut(tween(180)))
-                    fromTab == toTab && fromRoute != null && toRoute == null ->
-                        (slideInHorizontally(tween(280)) { -it / 8 } + fadeIn(tween(220))) togetherWith (slideOutHorizontally(tween(280)) { it / 3 } + fadeOut(tween(180)))
-                    // Смена вкладки — мягкое проявление с лёгким масштабом.
-                    else -> (fadeIn(tween(220)) + scaleIn(tween(260), initialScale = 0.97f)) togetherWith fadeOut(tween(140))
-                }
-            },
+        HorizontalPager(
+            state = pager,
+            // Свайп только на корне раздела: внутри уже свои жесты (списки, календарь, чат).
+            userScrollEnabled = nav.route == null,
+            key = { page -> Tab.entries[page].name },
             modifier = Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding),
-            label = "screens",
-        ) { (tab, route) ->
+        ) { page ->
+            val tab = Tab.entries[page]
+            val route = if (tab == nav.tab) nav.route else null
             holder.SaveableStateProvider("${tab.name}/${route.orEmpty()}") {
-                // На планшете и в альбомной ориентации содержимое не растягивается во всю ширину.
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-                    Box(Modifier.fillMaxHeight().widthIn(max = 720.dp).fillMaxWidth()) {
-                    Screen(c, nav, tab, route, listen, recordsSegment.intValue, { recordsSegment.intValue = it },
-                        plansSegment.intValue, { plansSegment.intValue = it }, onOpenAuth = { showAuth = true })
+                AnimatedContent(
+                    targetState = route,
+                    transitionSpec = {
+                        when {
+                            // Чат выезжает снизу, как отдельное окно, и уезжает вниз.
+                            targetState?.startsWith("chat") == true ->
+                                (slideInVertically(tween(320)) { it / 2 } + fadeIn(tween(220))) togetherWith fadeOut(tween(200))
+                            initialState?.startsWith("chat") == true ->
+                                fadeIn(tween(220)) togetherWith (slideOutVertically(tween(280)) { it / 2 } + fadeOut(tween(220)))
+                            // Вложенный экран открывается справа, «Назад» — уезжает вправо.
+                            targetState != null ->
+                                (slideInHorizontally(tween(280)) { it / 3 } + fadeIn(tween(220))) togetherWith (slideOutHorizontally(tween(280)) { -it / 8 } + fadeOut(tween(180)))
+                            else ->
+                                (slideInHorizontally(tween(280)) { -it / 8 } + fadeIn(tween(220))) togetherWith (slideOutHorizontally(tween(280)) { it / 3 } + fadeOut(tween(180)))
+                        }
+                    },
+                    label = "screens",
+                ) { innerRoute ->
+                    // На планшете и в альбомной ориентации содержимое не растягивается во всю ширину.
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                        Box(Modifier.fillMaxHeight().widthIn(max = 720.dp).fillMaxWidth()) {
+                            Screen(c, nav, tab, innerRoute, listen, recordsSegment.intValue, { recordsSegment.intValue = it },
+                                plansSegment.intValue, { plansSegment.intValue = it }, onOpenAuth = { showAuth = true })
+                        }
                     }
                 }
             }

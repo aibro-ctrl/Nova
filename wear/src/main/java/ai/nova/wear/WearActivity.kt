@@ -10,7 +10,25 @@ import android.speech.tts.UtteranceProgressListener
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.sp
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.Box
@@ -22,13 +40,13 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
@@ -44,6 +62,9 @@ import java.util.Locale
  * и читается вслух; сфера при этом двигается, поэтому состояние видно без слов.
  * Шаги и пульс по-прежнему уходят телефону, но тихо, без экрана и без нажатий.
  */
+/** Сколько знаков ещё читается по дуге вокруг сферы: дальше подсказка уходит в окно. */
+private const val ARC_LIMIT = 34
+
 class WearActivity : ComponentActivity() {
 
     private val health by lazy { WatchHealth(this) }
@@ -342,9 +363,15 @@ class WearActivity : ComponentActivity() {
     }
 }
 
-/** Весь экран — одна сфера: касание в любом месте запускает или останавливает разговор. */
+/**
+ * Весь экран — одна сфера: касание в любом месте запускает или останавливает разговор.
+ *
+ * Подсказка не ложится поверх сферы: короткая идёт дугой вокруг неё, длинная — отдельным окном.
+ * По дуге фраза из нескольких строк не читается, поэтому её видно окном, которое можно листать.
+ */
 @Composable
 private fun WatchScreen(mode: OrbMode, level: Float, notice: String, onTap: () -> Unit, onLongPress: () -> Unit) {
+    val asCard = notice.isNotBlank() && (notice.length > ARC_LIMIT || notice.contains('\n'))
     Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
         Box(
             modifier = Modifier
@@ -359,20 +386,77 @@ private fun WatchScreen(mode: OrbMode, level: Float, notice: String, onTap: () -
                 .background(Color.Transparent),
             contentAlignment = Alignment.Center,
         ) {
-            NovaOrb(mode = mode, level = level, size = 176.dp)
-            if (notice.isNotBlank()) {
-                // Подсказка под сферой: на часах иначе непонятно, почему разговор не начался.
-                Text(
-                    notice,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Color(0xFF9DB5AE),
-                    textAlign = TextAlign.Center,
-                    maxLines = 9,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.fillMaxSize().padding(top = 150.dp, start = 24.dp, end = 24.dp),
+            // С окном сфера уходит выше и становится меньше: текст читается, а разговор остаётся узнаваемым.
+            NovaOrb(
+                mode = mode,
+                level = level,
+                size = if (asCard) 116.dp else 176.dp,
+                modifier = if (asCard) Modifier.align(Alignment.TopCenter).padding(top = 18.dp) else Modifier.align(Alignment.Center),
+            )
+            if (notice.isNotBlank() && !asCard) {
+                ArcText(
+                    text = notice,
+                    radius = 100.dp,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+            if (asCard) {
+                NoticeCard(
+                    text = notice,
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(start = 8.dp, end = 8.dp, bottom = 6.dp),
                 )
             }
         }
+    }
+}
+
+/**
+ * Текст по дуге вокруг сферы: каждая буква стоит на окружности и повёрнута по касательной,
+ * поэтому строка повторяет окружность и не наезжает на сферу. Так читаются короткие подсказки.
+ */
+@Composable
+private fun ArcText(text: String, radius: Dp, modifier: Modifier = Modifier) {
+    val measurer = rememberTextMeasurer()
+    val style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp, fontWeight = FontWeight.Medium)
+    val color = Color(0xFF9DB5AE)
+    val glyphs = remember(text, style) { text.map { ch -> measurer.measure(AnnotatedString(ch.toString()), style) } }
+    Canvas(modifier.semantics { contentDescription = text }) {
+        val r = radius.toPx()
+        if (r <= 0f || glyphs.isEmpty()) return@Canvas
+        // Ширина буквы в радианах: дуга равна ширине, делённой на радиус.
+        val steps = glyphs.map { it.size.width.toFloat() / r }
+        // Строку ведём от левого верха окружности через верх к правому верху: так фраза читается.
+        var angle = -PI.toFloat() / 2f - steps.sum() / 2f
+        glyphs.forEachIndexed { index, glyph ->
+            angle += steps[index] / 2f
+            val x = center.x + r * cos(angle)
+            val y = center.y + r * sin(angle)
+            rotate(degrees = angle * 180f / PI.toFloat() + 90f, pivot = Offset(x, y)) {
+                drawText(
+                    textLayoutResult = glyph,
+                    color = color,
+                    topLeft = Offset(x - glyph.size.width / 2f, y - glyph.size.height / 2f),
+                )
+            }
+            angle += steps[index] / 2f
+        }
+    }
+}
+
+/** Окно с читаемым текстом: длинную подсказку не втискиваем на экран, а даём пролистать. */
+@Composable
+private fun NoticeCard(text: String, modifier: Modifier = Modifier) {
+    Surface(color = Color(0xF016211F), shape = RoundedCornerShape(18.dp), modifier = modifier) {
+        Text(
+            text,
+            style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp, lineHeight = 14.sp),
+            color = Color(0xFFD3E5E0),
+            textAlign = TextAlign.Center,
+            modifier = Modifier
+                .heightIn(max = 132.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 12.dp, vertical = 9.dp),
+        )
     }
 }
 
