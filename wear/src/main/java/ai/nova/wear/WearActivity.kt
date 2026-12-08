@@ -192,6 +192,7 @@ class WearActivity : ComponentActivity() {
                             status = sampleStatus,
                             measuring = measuring,
                             sleepNote = sleepNote,
+                            onSleep = { askSleepPermission(again = true) },
                             onRefresh = { refreshHealth() },
                         )
                     },
@@ -245,8 +246,8 @@ class WearActivity : ComponentActivity() {
             val slept = runCatching { sleep.lastNightHours() }.getOrNull()
             sleepNote = when {
                 slept != null -> ""
-                !sleep.available() -> "Сон: на часах нет Health Connect"
-                else -> "Сон: нужен доступ к Health Connect"
+                !sleep.available() -> "Сон: нет Health Connect"
+                else -> "Сон: нужен доступ"
             }
             val fresh = measured?.copy(sleepHours = slept ?: 0.0)
             if (fresh != null) sample = fresh
@@ -258,18 +259,21 @@ class WearActivity : ComponentActivity() {
         }
     }
 
-    /** Спросить доступ ко сну: без него часы могут показать только шаги и пульс. */
-    private fun askSleepPermission() {
-        if (sleepAsked) return
+    /**
+     * Спросить доступ ко сну: без него часы могут показать только шаги и пульс.
+     * [again] — человек сам нажал на строку про сон, значит спросить надо ещё раз.
+     */
+    private fun askSleepPermission(again: Boolean = false) {
+        if (sleepAsked && !again) return
         sleepAsked = true
         if (!sleep.available()) {
-            sleepNote = "Сон: на часах нет Health Connect"
+            sleepNote = "Сон: нет Health Connect"
             return
         }
         lifecycleScope.launch {
-            if (sleep.granted()) return@launch
+            if (!again && sleep.granted()) return@launch
             runCatching { sleepPermission.launch(sleep.permissions) }
-                .onFailure { sleepNote = "Сон: нужен доступ к Health Connect" }
+                .onFailure { sleepNote = "Сон: нужен доступ" }
         }
     }
 
@@ -707,6 +711,7 @@ private fun WatchHealthScreen(
     status: String,
     measuring: Boolean,
     sleepNote: String,
+    onSleep: () -> Unit,
     onRefresh: () -> Unit,
 ) {
     val c = MaterialTheme.colorScheme
@@ -714,11 +719,11 @@ private fun WatchHealthScreen(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(start = 24.dp, end = 24.dp, top = 24.dp, bottom = 22.dp),
+            .padding(start = 24.dp, end = 24.dp, top = 14.dp, bottom = 18.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text("Здоровье", style = MaterialTheme.typography.titleSmall, color = Color(0xFF7BD8C0))
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(4.dp))
         Metric("Шаги", sample?.steps?.takeIf { it > 0 }?.toString() ?: "—", c.onSurface)
         Metric("Пульс", sample?.pulse?.takeIf { it > 0 }?.let { "$it" } ?: "—", c.onSurface)
         Metric(
@@ -727,22 +732,27 @@ private fun WatchHealthScreen(
             c.onSurface,
         )
         if (sleepNote.isNotBlank()) {
+            // Нажатие на строку ещё раз просит доступ: отказ не должен быть приговором.
             Text(
                 sleepNote,
                 style = MaterialTheme.typography.bodySmall.copy(fontSize = 8.sp, lineHeight = 10.sp),
-                color = c.onSurfaceVariant,
+                color = Color(0xFF9DB5AE),
                 textAlign = TextAlign.Center,
-                modifier = Modifier.padding(top = 2.dp),
+                modifier = Modifier
+                    .padding(top = 2.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable { onSleep() }
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
             )
         }
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(2.dp))
         Text(
             if (measuring) "Измеряю…" else status.ifBlank { "Данных пока нет" },
             style = MaterialTheme.typography.bodySmall.copy(fontSize = 9.sp, lineHeight = 11.sp),
             color = c.onSurfaceVariant,
             textAlign = TextAlign.Center,
         )
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(4.dp))
         Box(
             modifier = Modifier
                 .clip(RoundedCornerShape(14.dp))
@@ -763,7 +773,7 @@ private fun WatchHealthScreen(
 @Composable
 private fun Metric(title: String, value: String, valueColor: Color) {
     Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
+        modifier = Modifier.fillMaxWidth().padding(vertical = 1.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(title, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
