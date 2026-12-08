@@ -31,13 +31,6 @@
   <img src="docs/screenshots/phone-health.png" height="400" alt="Здоровье">
   <img src="docs/screenshots/phone-plans.png" height="400" alt="Планы">
   <img src="docs/screenshots/phone-expenses.png" height="400" alt="Расходы">
-</p>
-
-<p align="center">
-  <i>Телефон: главная со сферой · здоровье с кольцами и графиком · планы · расходы и категории</i>
-</p>
-
-<p align="center">
   <img src="docs/screenshots/phone-skills.png" height="400" alt="Что умеет Нова">
   <img src="docs/screenshots/phone-whats-new.png" height="400" alt="Что нового">
 </p>
