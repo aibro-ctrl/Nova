@@ -15,8 +15,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -25,6 +27,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
@@ -51,6 +55,8 @@ class WearActivity : ComponentActivity() {
     private var mode by mutableStateOf(OrbMode.IDLE)
     private var level by mutableStateOf(0f)
     private var lastQuestion by mutableStateOf("")
+    /** Строка под сферой: что случилось, если разговор не начался или ответ не пришёл. */
+    private var notice by mutableStateOf("")
 
     private var listenJob: Job? = null
     private var askJob: Job? = null
@@ -82,7 +88,7 @@ class WearActivity : ComponentActivity() {
         initTts()
         setContent {
             NovaWearTheme {
-                WatchScreen(mode = mode, level = level, onTap = { onOrbTap() })
+                WatchScreen(mode = mode, level = level, notice = notice, onTap = { onOrbTap() })
             }
         }
         // Ожидание имени включаем сами: приложение открыли — значит, человек им пользуется.
@@ -117,12 +123,18 @@ class WearActivity : ComponentActivity() {
             micPermission.launch(Manifest.permission.RECORD_AUDIO)
             return
         }
+        // На часах без Google-приложения распознавания нет: молчать об этом нельзя, иначе выглядит как поломка.
+        if (!voice.available()) {
+            explain("На этих часах нет распознавания речи. Скажите Нове на телефоне.")
+            return
+        }
         // Пока говорим мы, ожидание имени не нужно: иначе часы услышат сами себя.
         WakeWordService.pause(this)
         stopSpeaking()
         resetJob?.cancel()
         listenJob?.cancel()
         lastQuestion = ""
+        notice = ""
         level = 0f
         mode = OrbMode.LISTENING
         var partial = ""
@@ -133,7 +145,17 @@ class WearActivity : ComponentActivity() {
                 if (said.isEmpty()) flashError() else ask(said)
             },
             onError = { code ->
-                if (code == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) flashError() else flashError()
+                // Ошибку распознавания показываем словами: вибрация без объяснения выглядит как поломка.
+                explain(
+                    when (code) {
+                        SpeechRecognizer.ERROR_NO_MATCH -> "Не расслышала. Скажите ещё раз."
+                        SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Не дождалась голоса. Попробуйте снова."
+                        SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
+                            "Распознаванию нужна сеть или офлайн-модель в Google-приложении."
+                        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Нет разрешения на микрофон: включите его в настройках часов."
+                        else -> "Распознавание не сработало. Попробуйте ещё раз."
+                    },
+                )
             },
             onLevel = { value -> level = value },
         )
@@ -145,7 +167,8 @@ class WearActivity : ComponentActivity() {
         askJob = lifecycleScope.launch {
             val outcome = chat.ask(question)
             if (!outcome.ok) {
-                flashError()
+                // Текст объясняет причину: «телефон не подключён», «Нова не ответила».
+                explain(outcome.text)
                 return@launch
             }
             speak(outcome.text)
@@ -155,9 +178,8 @@ class WearActivity : ComponentActivity() {
     private fun speak(text: String) {
         val engine = tts
         if (engine == null || text.isBlank()) {
-            // Озвучки на часах нет — хотя бы подтверждаем касанием, что ответ пришёл.
-            vibrate()
-            flashError()
+            // Озвучки на часах нет — ответ показываем словами, а не только вибрацией.
+            explain(text.ifBlank { "Ответ пришёл, но озвучки на этих часах нет." })
             return
         }
         mode = OrbMode.SPEAKING
@@ -168,6 +190,8 @@ class WearActivity : ComponentActivity() {
     private fun goIdle() {
         mode = OrbMode.IDLE
         level = 0f
+        // Подсказку держим, пока человек не начнёт заново: иначе причина исчезает через секунду.
+
         WakeWordService.resume(this)
     }
 
@@ -181,6 +205,15 @@ class WearActivity : ComponentActivity() {
 
     private fun stopSpeaking() {
         runCatching { tts?.stop() }
+    }
+
+    /** Сказать, что случилось: строка под сферой, озвучка и короткая вибрация. */
+    private fun explain(text: String) {
+        notice = text
+        vibrate()
+        val engine = tts
+        if (engine != null) runCatching { engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, UTTERANCE) }
+        flashError()
     }
 
     /** Ошибка без слов: короткая вибрация, сфера на секунду меняет цвет. */
@@ -258,7 +291,7 @@ class WearActivity : ComponentActivity() {
 
 /** Весь экран — одна сфера: касание в любом месте запускает или останавливает разговор. */
 @Composable
-private fun WatchScreen(mode: OrbMode, level: Float, onTap: () -> Unit) {
+private fun WatchScreen(mode: OrbMode, level: Float, notice: String, onTap: () -> Unit) {
     Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
         Box(
             modifier = Modifier
@@ -272,6 +305,18 @@ private fun WatchScreen(mode: OrbMode, level: Float, onTap: () -> Unit) {
             contentAlignment = Alignment.Center,
         ) {
             NovaOrb(mode = mode, level = level, size = 176.dp)
+            if (notice.isNotBlank()) {
+                // Подсказка под сферой: на часах иначе непонятно, почему разговор не начался.
+                Text(
+                    notice,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color(0xFF9DB5AE),
+                    textAlign = TextAlign.Center,
+                    maxLines = 4,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.fillMaxSize().padding(top = 168.dp, start = 28.dp, end = 28.dp),
+                )
+            }
         }
     }
 }
