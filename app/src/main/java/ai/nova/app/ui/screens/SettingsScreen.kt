@@ -141,6 +141,7 @@ import ai.nova.app.ui.components.bodySecondaryStyle
 import androidx.compose.material.icons.rounded.OpenInNew
 
 enum class SettingsPage(val route: String, val title: String, val subtitle: String, val icon: ImageVector, val main: Boolean = true) {
+    PROFILE("settings/profile", "Профиль", "Имя, город, день рождения: то, что нужно Нова", Icons.Rounded.Badge),
     VOICE("settings/voice", "Голос и речь", "Кто говорит, характер голоса и громкость", Icons.Rounded.RecordVoiceOver),
     AI("settings/ai", "AI", "Необязательно: ответы на любые вопросы, пересказ, сказки", Icons.Rounded.AutoAwesome),
     // Сценарии и Действия — сразу после AI: это тоже «как Нова понимает и что делает», а не безопасность.
@@ -169,6 +170,7 @@ fun SettingsScreen(
 ) {
     when (page) {
         null -> SettingsRoot(c, open)
+        SettingsPage.PROFILE -> ProfilePage(c, onBack)
         SettingsPage.VOICE -> VoiceSpeechPage(c, onBack)
         SettingsPage.AI -> AiPage(c, onBack, openProvider = { type -> openRoute("settings/ai/${type.id}") })
         SettingsPage.APPEARANCE -> AppearancePage(c, onBack)
@@ -200,6 +202,7 @@ private fun SettingsRoot(c: AppContainer, open: (SettingsPage) -> Unit) {
     // После смены имени сменился и голос — а голос с другим словарём заговорит только после перезапуска.
     var restartVoice by remember { mutableStateOf<ai.nova.app.voice.NovaVoiceModels.Voice?>(null) }
     var edit by remember { mutableStateOf<String?>(null) }
+    // Места живут здесь, а не в профиле: это напоминания «когда буду дома», а не данные о человеке.
     var placesTick by remember { mutableIntStateOf(0) }
     // Финансовый помощник: раздел виден, только если он стоит на телефоне (и подписан своим ключом).
     var finance by remember { mutableStateOf<ai.nova.app.device.FinanceBridge.Status?>(null) }
@@ -222,16 +225,6 @@ private fun SettingsRoot(c: AppContainer, open: (SettingsPage) -> Unit) {
                 if (c.novaVoiceModels.isReady(voice) && c.novaVoice.needsRestart(voice)) restartVoice = c.novaVoiceModels.voice(voice)
                 if (WakeWordService.running) { WakeWordService.stop(context); WakeWordService.start(context) }
             }
-        }
-        "user" -> TextDialog(
-            "Как вас зовут", s.userName,
-            hint = "${s.assistantName} будет обращаться к вам по имени и в вашем роде. Можно и голосом: «называй меня …»",
-            onDismiss = { edit = null },
-        ) { v ->
-            scope.launch { c.settings.setUserName(v) }
-        }
-        "city" -> TextDialog("Ваш город", s.city, hint = "Для погоды, когда геолокация выключена. Можно и голосом: «я живу в …»", onDismiss = { edit = null }) { v ->
-            scope.launch { c.settings.setCity(v) }
         }
         "places" -> PlacesDialog(c, onDismiss = { edit = null; placesTick++ })
     }
@@ -315,10 +308,16 @@ private fun SettingsRoot(c: AppContainer, open: (SettingsPage) -> Unit) {
         item(key = "me") {
             SectionLabel("Обо мне")
             Group {
-                ValueItem("Как вас зовут", s.userName.ifBlank { "не указано" }, Icons.Rounded.Badge) { edit = "user" }
+                val birthday = ai.nova.core.personal.Birthday.fromIso(s.birthday)
+                val subtitle = listOfNotNull(
+                    s.userName.ifBlank { null },
+                    s.city.ifBlank { null },
+                    birthday?.text(),
+                ).joinToString(" · ").ifBlank { "Имя, город, день рождения, размеры" }
+                RowItem("Профиль", subtitle, Icons.Rounded.Badge, chevron = true, onClick = { open(SettingsPage.PROFILE) })
                 GroupDivider(inset = 66.dp)
-                ValueItem("Мой город", s.city.ifBlank { "по геолокации" }, Icons.Rounded.LocationCity) { edit = "city" }
-                GroupDivider(inset = 66.dp)
+                // Места — про напоминания «когда буду дома», поэтому стоят здесь, рядом с профилем,
+                // а не внутри него: это не данные о человеке, а точки на карте.
                 val places = remember(resumeTick, placesTick) { c.geo.places() }
                 ValueItem("Места", places.joinToString { it.name }.ifBlank { "не заданы" }, Icons.Rounded.Place) { edit = "places" }
             }
@@ -347,14 +346,15 @@ private fun SettingsRoot(c: AppContainer, open: (SettingsPage) -> Unit) {
         item(key = "pages") {
             SectionLabel("Ещё")
             Group {
-                SettingsPage.entries.filter { it.main }.forEachIndexed { i, p ->
+                // Профиль стоит в «Обо мне» — второй раз его здесь не показываем.
+                SettingsPage.entries.filter { it.main && it != SettingsPage.PROFILE }.forEachIndexed { i, p ->
                     if (i > 0) GroupDivider(inset = 66.dp)
                     RowItem(title = p.title, subtitle = p.subtitle, icon = p.icon, chevron = true, onClick = { open(p) })
                 }
             }
             Group(Modifier.padding(top = 16.dp)) {
-                // CLOCK уже в карточке Нова — второй раз не показываем.
-                SettingsPage.entries.filter { !it.main && it != SettingsPage.CLOCK }.forEachIndexed { i, p ->
+                // CLOCK уже в карточке Нова, PROFILE — в «Обо мне»: второй раз не показываем.
+                SettingsPage.entries.filter { !it.main && it != SettingsPage.CLOCK && it != SettingsPage.PROFILE }.forEachIndexed { i, p ->
                     if (i > 0) GroupDivider(inset = 66.dp)
                     RowItem(title = p.title, icon = p.icon, chevron = true, onClick = { open(p) })
                 }
@@ -499,580 +499,6 @@ private fun AccentSwatch(a: AccentColor, selected: Boolean, onClick: () -> Unit)
         contentAlignment = Alignment.Center,
     ) {
         if (selected) Icon(Icons.Rounded.Check, contentDescription = a.title, tint = if (color.luminance() > 0.5f) androidx.compose.ui.graphics.Color.Black else androidx.compose.ui.graphics.Color.White)
-    }
-}
-
-// ------------------------------------------------------------------ Аккаунт
-
-/** Время последней связи устройства: сегодня — часы, раньше — день и часы. */
-private fun syncTime(at: Instant?): String {
-    if (at == null) return "—"
-    val zoned = at.atZone(ZoneId.systemDefault())
-    val format = if (zoned.toLocalDate() == LocalDate.now()) {
-        DateTimeFormatter.ofPattern("HH:mm")
-    } else {
-        DateTimeFormatter.ofPattern("d MMM, HH:mm", java.util.Locale("ru"))
-    }
-    return format.format(zoned)
-}
-
-@Composable
-private fun AccountPage(c: AppContainer, onBack: () -> Unit, onOpenAuth: () -> Unit) {
-    val auth by c.auth.state.collectAsStateWithLifecycle()
-    val sync by c.syncEngine.status.collectAsStateWithLifecycle()
-    val scope = rememberCoroutineScope()
-    var pending by remember { mutableIntStateOf(0) }
-    var refresh by remember { mutableIntStateOf(0) }
-    var devices by remember { mutableStateOf<List<ai.nova.core.sync.SyncDevice>?>(null) }
-    var unlinking by remember { mutableStateOf<String?>(null) }
-    val me = remember { c.deviceIdentity() }
-    LaunchedEffect(sync, refresh) {
-        pending = c.store.pendingChanges()
-        devices = c.syncedDevices()
-    }
-    var confirmOut by remember { mutableStateOf(false) }
-    var outError by remember { mutableStateOf<String?>(null) }
-    var advancedServer by rememberSaveable { mutableStateOf(false) }
-    var scanner by remember { mutableStateOf(false) }
-    var keyTick by remember { mutableIntStateOf(0) }
-    var keyPrompt by remember { mutableStateOf(false) }
-    var keyPassword by remember { mutableStateOf("") }
-    var keyError by remember { mutableStateOf<String?>(null) }
-    var confirmDisconnect by remember { mutableStateOf(false) }
-    var confirmDelete by remember { mutableStateOf(false) }
-    var wipeBusy by remember { mutableStateOf(false) }
-    var wipeMessage by remember { mutableStateOf<String?>(null) }
-    if (scanner) {
-        QrLinkScreen(c, onClose = { scanner = false }, onDone = { refresh++ })
-        return
-    }
-    NovaScreen(title = "Аккаунт", subtitle = "Синхронизация между устройствами", onBack = onBack) {
-        item(key = "account") {
-            when (val a = auth) {
-                is AuthState.SignedIn -> {
-                    // Состояние ключа читается в композиции: после ввода пароля экран должен обновиться.
-                    val unlocked = remember(keyTick) { c.dataKeys.unlocked }
-                    Group(Modifier.padding(top = 4.dp)) {
-                        ValueItem("Аккаунт", a.email)
-                        GroupDivider()
-                        ValueItem("Ключ шифрования", if (unlocked) "на этом устройстве ✓" else "нужен пароль", onClick = {
-                            if (!unlocked) { keyPrompt = true; keyError = null }
-                        })
-                        GroupDivider()
-                        ValueItem("Не отправлено", "$pending")
-                        GroupDivider()
-                        val status = when (val st = sync) {
-                            SyncStatus.Idle -> "ещё не выполнялась"
-                            SyncStatus.Running -> "идёт…"
-                            is SyncStatus.Done -> st.report.finishedAt?.let {
-                                DateTimeFormatter.ofPattern("HH:mm").withZone(ZoneId.systemDefault()).format(it)
-                            }.orEmpty() + if (st.report.ok) " ✓" else " — ${st.report.error}"
-                        }
-                        ValueItem("Последний обмен", status)
-                    }
-                    if (!unlocked) {
-                        Hint("Записи в базе зашифрованы ключом, которого нет на сервере. Введите пароль аккаунта, чтобы развернуть ключ на этом устройстве.")
-                        PrimaryButton("Ввести пароль", { keyPrompt = true; keyError = null }, modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth())
-                    }
-                    SectionLabel("Устройства")
-                    Group(Modifier.padding(top = 2.dp)) {
-                        val list = devices
-                        when {
-                            list == null -> RowItem(title = "Загружаю список…")
-                            list.isEmpty() -> RowItem(
-                                title = c.deviceIdentity()?.name ?: "Это устройство",
-                                subtitle = "Пока только оно: список пополнится после обмена с сервером",
-                                trailing = { Text("это устройство", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) },
-                            )
-                            else -> list.forEachIndexed { index, d ->
-                                if (index > 0) GroupDivider()
-                                RowItem(
-                                    title = "${d.name.ifBlank { if (d.platform == "windows") "Компьютер" else "Устройство" }} · ${syncTime(d.lastSeen)}",
-                                    trailing = if (d.id == me?.id) {
-                                        { Text("это устройство", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                                    } else {
-                                        {
-                                            Pill(
-                                                text = if (unlinking == d.id) "Отвязываю…" else "Отвязать",
-                                                color = MaterialTheme.colorScheme.error,
-                                                onClick = if (unlinking == null) ({
-                                                    scope.launch {
-                                                        unlinking = d.id
-                                                        c.unlinkDevice(d.id)
-                                                        devices = c.syncedDevices()
-                                                        unlinking = null
-                                                    }
-                                                }) else null,
-                                            )
-                                        }
-                                    },
-                                )
-                            }
-                        }
-                    }
-                    Hint("Отвязанное устройство выйдет из аккаунта при следующем обмене и забудет ключ. Записи на телефоне остаются.")
-                    Group(Modifier.padding(top = 12.dp)) {
-                        RowItem(
-                            title = "Подключить компьютер",
-                            subtitle = "Вход на Windows по QR-коду — без пароля и без ключа",
-                            icon = Icons.Rounded.QrCode2,
-                            onClick = { scanner = true },
-                        )
-                    }
-                    Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        PrimaryButton("Синхронизировать", { scope.launch { c.syncNow(); c.rescheduleReminders(); refresh++ } }, enabled = sync !is SyncStatus.Running)
-                        SecondaryButton("Выйти", { confirmOut = true })
-                    }
-                    SectionLabel("Управление синхронизацией")
-                    Group {
-                        RowItem(
-                            title = "Отключить синхронизацию",
-                            subtitle = "Записи останутся на телефоне, обмен с облаком прекратится",
-                            icon = Icons.Rounded.CloudOff,
-                            onClick = { confirmDisconnect = true },
-                        )
-                        GroupDivider(inset = 66.dp)
-                        RowItem(
-                            title = "Удалить данные из облака",
-                            subtitle = "Записи этого аккаунта исчезнут с сервера, на телефоне останутся",
-                            icon = Icons.Rounded.DeleteOutline,
-                            onClick = { confirmDelete = true },
-                        )
-                    }
-                    Hint("Нова не может прочитать ваши записи: ключ хранится только на ваших устройствах. Если пароль утерян и ключа нет ни на одном устройстве, расшифровать облачную копию невозможно — локальные записи на телефоне при этом целы.")
-                }
-                else -> {
-                    Hint("Сейчас данные хранятся только на этом устройстве. Войдите, чтобы они синхронизировались между телефонами и сохранялись в облаке.")
-                    PrimaryButton("Войти или зарегистрироваться", { scope.launch { c.settings.setLocalOnly(false) }; onOpenAuth() },
-                        modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth())
-                }
-            }
-        }
-        item(key = "more") { MoreToggle(advancedServer, { advancedServer = !advancedServer }, "Для разработчиков") }
-        if (advancedServer) item(key = "server") {
-            SectionLabel("Сервер")
-            ServerConfig(c)
-        }
-    }
-    if (keyPrompt) {
-        PromptDialog(
-            title = "Пароль аккаунта",
-            text = "Пароль нужен только чтобы развернуть ключ шифрования. На сервер он не отправляется.",
-            value = keyPassword,
-            onChange = { keyPassword = it },
-            error = keyError,
-            keyboardType = KeyboardType.Password,
-            visualTransformation = PasswordVisualTransformation(),
-            onConfirm = {
-                scope.launch {
-                    val ok = c.unlockEncryption(keyPassword)
-                    if (ok) { keyPassword = ""; keyPrompt = false; keyError = null; keyTick++ }
-                    else keyError = "Пароль не подошёл к сохранённой копии"
-                }
-            },
-            onDismiss = { keyPrompt = false; keyPassword = ""; keyError = null },
-        )
-    }
-    if (confirmDisconnect) {
-        ConfirmDialog(
-            title = "Отключить синхронизацию?",
-            text = "Нова выйдет из аккаунта на этом телефоне. Все записи останутся и продолжат работать без облака. Подключить аккаунт снова можно в любой момент.",
-            confirm = "Отключить",
-            onConfirm = {
-                confirmDisconnect = false
-                scope.launch {
-                    c.disconnectSync()
-                    onBack()
-                }
-            },
-            onDismiss = { confirmDisconnect = false },
-        )
-    }
-    if (confirmDelete) {
-        ConfirmDialog(
-            title = "Удалить данные из облака?",
-            text = wipeMessage ?: "Записи этого аккаунта будут удалены с сервера, а также ключ шифрования. На этом телефоне всё останется. Действие необратимо.",
-            confirm = if (wipeBusy) "Удаляю…" else "Удалить",
-            onConfirm = {
-                if (wipeBusy) return@ConfirmDialog
-                wipeBusy = true
-                scope.launch {
-                    val result = c.deleteCloudData()
-                    wipeBusy = false
-                    if (result.isSuccess) {
-                        confirmDelete = false
-                        wipeMessage = null
-                        onBack()
-                    } else {
-                        wipeMessage = "Не удалось удалить: ${result.exceptionOrNull()?.message ?: "нет связи"}. Проверьте интернет и попробуйте ещё раз."
-                        confirmDelete = true
-                    }
-                }
-            },
-            onDismiss = { if (!wipeBusy) { confirmDelete = false; wipeMessage = null } },
-        )
-    }
-    if (confirmOut) {
-        ConfirmDialog(
-            title = "Выйти из аккаунта?",
-            text = outError ?: "Данные останутся в облаке, а с этого устройства будут удалены.",
-            confirm = if (outError != null) "Выйти и удалить" else "Выйти",
-            onConfirm = {
-                scope.launch {
-                    if (outError != null) { c.forceSignOutDiscardingLocal(); outError = null }
-                    else if (!c.signOut()) {
-                        outError = "Не удалось отправить $pending несинхронизированных изменений (нет сети). Выйти всё равно и потерять их?"
-                        confirmOut = true
-                    }
-                }
-            },
-            onDismiss = { confirmOut = false },
-        )
-    }
-}
-
-@Composable
-fun ServerConfig(c: AppContainer) {
-    val s by c.settings.settings.collectAsStateWithLifecycle()
-    val scope = rememberCoroutineScope()
-    var expanded by remember { mutableStateOf(false) }
-    val cfg = c.supabaseConfig()
-    Group {
-        ValueItem("Supabase", if (cfg.isConfigured) cfg.url.removePrefix("https://").take(32) else "не настроен", onClick = { expanded = !expanded })
-        AnimatedVisibility(expanded) {
-            var url by remember { mutableStateOf(s.supabaseUrlOverride) }
-            var key by remember { mutableStateOf("") }
-            Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                NovaField(url, { url = it.trim() }, "Адрес проекта", placeholder = "https://….supabase.co", keyboardType = KeyboardType.Uri,
-                    supporting = "Оставьте пустым, чтобы использовать сервер из сборки")
-                NovaField(key, { key = it.trim() }, "anon / publishable key", keyboardType = KeyboardType.Password, visualTransformation = PasswordVisualTransformation())
-                PrimaryButton("Применить", {
-                    scope.launch {
-                        c.settings.setSupabaseUrl(url)
-                        if (key.isNotBlank()) c.secrets.put(KeystoreSecretStore.SUPABASE_ANON_OVERRIDE, key)
-                        if (url.isBlank()) c.secrets.put(KeystoreSecretStore.SUPABASE_ANON_OVERRIDE, null)
-                        c.auth.restore()
-                    }
-                    expanded = false
-                }, modifier = Modifier.fillMaxWidth())
-            }
-        }
-    }
-    Hint(
-        "Своя база — если не хотите пользоваться общим сервером.\n" +
-            "1. Создайте проект на supabase.com (бесплатного тарифа достаточно).\n" +
-            "2. В разделе SQL Editor по очереди выполните файлы из папки supabase/migrations — они создают таблицы и правила доступа.\n" +
-            "3. Скопируйте Project URL и publishable (anon) key из Settings → API.\n" +
-            "4. Вставьте их выше и нажмите «Применить».\n" +
-            "5. Войдите в аккаунт заново — ключ шифрования создастся уже для новой базы, старые записи останутся на телефоне.",
-    )
-}
-
-// ------------------------------------------------------------------ Разрешения
-
-/**
- * Разрешения одним блоком: сначала то, чего не хватает (с кнопкой «Разрешить»), выданное — одной строкой.
- * Большинство разрешений Нова и так спрашивает сама в момент, когда функция понадобилась.
- */
-@Composable
-fun PermissionsGroup(c: AppContainer) {
-    val context = LocalContext.current
-    val settings by c.settings.settings.collectAsStateWithLifecycle()
-    val name = settings.assistantName
-    val resumeTick = rememberResumeTick()
-    var refresh by remember { mutableIntStateOf(0) }
-    val tick = resumeTick + refresh
-    fun has(p: String) = ContextCompat.checkSelfPermission(context, p) == PackageManager.PERMISSION_GRANTED
-    val mic = remember(tick) { has(Manifest.permission.RECORD_AUDIO) }
-    val notif = remember(tick) { Build.VERSION.SDK_INT < 33 || has(Manifest.permission.POST_NOTIFICATIONS) }
-    val exact = remember(tick) { c.reminderScheduler.canScheduleExact() }
-    val overlay = remember(tick) { c.launcher.canLaunchFromBackground() }
-    val battery = remember(tick) { isBatteryExempt(context) }
-    val contacts = remember(tick) { has(Manifest.permission.READ_CONTACTS) }
-    val messages = remember(tick) { ai.nova.app.notify.NovaNotificationListener.enabled(context) }
-    val location = remember(tick) { has(Manifest.permission.ACCESS_COARSE_LOCATION) }
-    val calls = remember(tick) { has(Manifest.permission.CALL_PHONE) }
-    val a11y = remember(tick) { ai.nova.app.device.NovaAccessibilityService.isEnabled }
-    val askMic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { refresh++ }
-    val askNotif = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { refresh++ }
-    val askContacts = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { refresh++ }
-    val askLocation = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { refresh++ }
-    val askCalls = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { refresh++ }
-    val askCalendar = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { refresh++ }
-    val calendar = remember(tick) {
-        has(Manifest.permission.READ_CALENDAR) && has(Manifest.permission.WRITE_CALENDAR)
-    }
-
-    data class P(val ok: Boolean, val important: Boolean, val title: String, val why: String, val icon: ImageVector, val fix: () -> Unit)
-    val all = listOf(
-        P(mic, true, "Микрофон", "Голосовые команды", Icons.Rounded.Mic) { askMic.launch(Manifest.permission.RECORD_AUDIO) },
-        P(notif, true, "Уведомления", "Напоминания и таймеры", Icons.Rounded.Notifications) { if (Build.VERSION.SDK_INT >= 33) askNotif.launch(Manifest.permission.POST_NOTIFICATIONS) },
-        P(exact, true, "Точные напоминания", "Иначе Android может задержать напоминание", Icons.Rounded.Alarm) {
-            if (Build.VERSION.SDK_INT >= 31) runCatching { context.startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:${context.packageName}"))) }
-        },
-        P(battery, true, "Работа в фоне", "Чтобы напоминания и «Нова» в фоне не засыпали", Icons.Rounded.BatteryChargingFull) { requestBatteryExemption(context) },
-        P(overlay, false, "Поверх других приложений", "Открывать приложения и звонки, когда Нова свёрнута", Icons.Rounded.Layers) {
-            runCatching { context.startActivity(BackgroundLauncher.overlaySettings(context)) }
-        },
-        P(messages, false, "Сообщения", "«Прочитай сообщения», «ответь Маше…»", Icons.Rounded.Notifications) {
-            runCatching { context.startActivity(ai.nova.app.notify.NovaNotificationListener.settingsIntent(context)) }
-        },
-        P(contacts, false, "Контакты", "«Позвони маме», «какой номер у папы»", Icons.Rounded.Contacts) { askContacts.launch(Manifest.permission.READ_CONTACTS) },
-        P(calendar, false, "Календарь", "Дублировать напоминания в Google Календарь", Icons.Rounded.Event) {
-            askCalendar.launch(arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR))
-        },
-        P(calls, false, "Звонки", "«Позвони маме» — Нова нажимает вызов сама", Icons.Rounded.Call) { askCalls.launch(Manifest.permission.CALL_PHONE) },
-        P(location, false, "Геолокация", "Погода «здесь» и напоминания «когда буду дома»", Icons.Rounded.Place) { askLocation.launch(Manifest.permission.ACCESS_COARSE_LOCATION) },
-        P(a11y, false, "Спецвозможности", "Кнопки громкости, «назад», «что на экране»", Icons.Rounded.TouchApp) { openAccessibility(context) },
-    )
-    val missingImportant = all.filter { !it.ok && it.important }
-    val optional = all.filter { !it.ok && !it.important }
-    var showOptional by remember { mutableStateOf(false) }
-    SectionLabel("Разрешения")
-    Group {
-        RowItem(
-            title = if (missingImportant.isEmpty()) "Всё нужное разрешено" else "Не хватает: ${missingImportant.size}",
-            subtitle = if (missingImportant.isEmpty()) "Остальное $name спросит сама, когда понадобится" else "Нажмите «Разрешить» у каждого пункта",
-            icon = if (missingImportant.isEmpty()) Icons.Rounded.CheckCircle else Icons.Rounded.Lock,
-        )
-        missingImportant.forEach { p ->
-            GroupDivider(inset = 66.dp)
-            RowItem(title = p.title, subtitle = p.why, icon = p.icon, trailing = { TextButton(onClick = p.fix) { Text("Разрешить") } })
-        }
-        if (optional.isNotEmpty()) {
-            GroupDivider(inset = 66.dp)
-            RowItem(
-                title = "Для отдельных функций: ${optional.size}",
-                subtitle = if (showOptional) "Скрыть" else optional.joinToString { it.title.lowercase() },
-                icon = Icons.Rounded.Info,
-                onClick = { showOptional = !showOptional },
-            )
-            if (showOptional) optional.forEach { p ->
-                GroupDivider(inset = 66.dp)
-                RowItem(title = p.title, subtitle = p.why, icon = p.icon, trailing = { TextButton(onClick = p.fix) { Text("Разрешить") } })
-            }
-        }
-    }
-}
-
-// ------------------------------------------------------------------ О приложении
-
-/** Итог сверки установленной сборки с опубликованной в релизе. */
-private sealed interface CheckState {
-    data object Idle : CheckState
-    data object Running : CheckState
-    data object Same : CheckState
-    data object Different : CheckState
-    data object NoRelease : CheckState
-    data class Failed(val message: String) : CheckState
-}
-
-@Composable
-private fun AboutPage(c: AppContainer, onBack: () -> Unit) {
-    val s by c.settings.settings.collectAsStateWithLifecycle()
-    val update by c.updates.state.collectAsStateWithLifecycle()
-    val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
-    val scope = rememberCoroutineScope()
-    NovaScreen(title = "О приложении", onBack = onBack) {
-        item(key = "update") {
-            SectionLabel("Обновления")
-            UpdateCard(c)
-            var whatsNew by remember { mutableStateOf(false) }
-            val notes = remember { ai.nova.app.ui.WhatsNew(appContext) }
-            Group {
-                RowItem(
-                    title = "Что нового",
-                    subtitle = "История последних ${ai.nova.app.ui.Changelog.releases.size} версий · ${ai.nova.app.ui.Changelog.latest.version}: ${ai.nova.app.ui.Changelog.latest.title}",
-                    icon = Icons.Rounded.AutoAwesome,
-                    onClick = { whatsNew = true },
-                )
-                GroupDivider()
-                ValueItem("Версия", c.updates.currentVersion)
-                GroupDivider()
-                // Исходники открыты: сборка с изменённым кодом может выглядеть как Нова. Настоящая — только с этим отпечатком.
-                val fingerprint = remember { ai.nova.app.security.AppSignature.fingerprint(appContext) }
-                RowItem(
-                    title = "Подпись приложения",
-                    subtitle = fingerprint?.let { "SHA-256 ключа: $it. Сверьте с docs/SIGNING.md в репозитории — у сборки из другого источника отпечаток другой" }
-                        ?: "Не удалось прочитать подпись",
-                    icon = Icons.Rounded.Shield,
-                    trailing = {
-                        if (fingerprint != null) TextButton(onClick = {
-                            val cm = appContext.getSystemService(android.content.ClipboardManager::class.java)
-                            cm?.setPrimaryClip(android.content.ClipData.newPlainText("signature", fingerprint))
-                        }) { Text("Копировать") }
-                    },
-                )
-                GroupDivider()
-                // Отпечаток ключа один и тот же во всех релизах — так и должно быть, иначе Android не поставит
-                // обновление. Поэтому рядом показываем сумму самой сборки: она новая в каждом релизе.
-                var checksum by remember { mutableStateOf<String?>(null) }
-                var check by remember { mutableStateOf<CheckState>(CheckState.Idle) }
-                LaunchedEffect(Unit) { checksum = ai.nova.app.security.AppSignature.checksum(appContext) }
-                RowItem(
-                    title = "Контрольная сумма сборки",
-                    subtitle = when {
-                        checksum == null -> "Считаю SHA-256 установленного приложения…"
-                        else -> "SHA-256: $checksum. Меняется в каждом релизе — сверьте с SHA256SUMS.txt в релизе на GitHub"
-                    },
-                    icon = Icons.Rounded.Fingerprint,
-                    trailing = {
-                        if (checksum != null) TextButton(onClick = {
-                            val cm = appContext.getSystemService(android.content.ClipboardManager::class.java)
-                            cm?.setPrimaryClip(android.content.ClipData.newPlainText("checksum", checksum))
-                        }) { Text("Копировать") }
-                    },
-                )
-                GroupDivider()
-                RowItem(
-                    title = "Сверить с GitHub",
-                    subtitle = when (val c = check) {
-                        CheckState.Idle -> "Проверить, что установленное приложение совпадает с опубликованным в релизе"
-                        CheckState.Running -> "Сверяю…"
-                        CheckState.Same -> "Совпадает: установлена сборка из официального релиза"
-                        CheckState.Different -> "Не совпадает: сборка отличается от опубликованной. Если релиз пересобрали — скачайте приложение заново; если нет — не вводите коды и пароли"
-                        CheckState.NoRelease -> "Этой версии нет среди релизов (превью-сборка) — сверять не с чем"
-                        is CheckState.Failed -> c.message
-                    },
-                    icon = Icons.Rounded.VerifiedUser,
-                    onClick = {
-                        if (check == CheckState.Running) return@RowItem
-                        check = CheckState.Running
-                        scope.launch {
-                            val mine = checksum ?: ai.nova.app.security.AppSignature.checksum(appContext)
-                            check = c.updates.publishedChecksum().fold(
-                                onSuccess = { published ->
-                                    when {
-                                        published == null -> CheckState.NoRelease
-                                        mine != null && published.equals(mine, ignoreCase = true) -> CheckState.Same
-                                        else -> CheckState.Different
-                                    }
-                                },
-                                onFailure = { CheckState.Failed(it.message ?: "Не удалось проверить") },
-                            )
-                        }
-                    },
-                )
-                GroupDivider()
-                SwitchItem("Обновлять автоматически", "Проверять раз в 12 часов, скачивать и устанавливать новые версии", s.autoUpdate) { v ->
-                    scope.launch { c.settings.setAutoUpdate(v) }
-                }
-                GroupDivider()
-                var mirror by remember { mutableStateOf(c.updates.mirror) }
-                var editMirror by remember { mutableStateOf(false) }
-                RowItem(
-                    title = "Зеркало",
-                    subtitle = mirror.ifBlank { "не задано — GitHub напрямую" },
-                    icon = Icons.Rounded.Language,
-                    trailing = { TextButton(onClick = { editMirror = true }) { Text("Изменить") } },
-                )
-                if (editMirror) {
-                    // В некоторых сетях api.github.com подменяется — тогда помогает зеркало.
-                    TextDialog(
-                        "Зеркало GitHub", mirror,
-                        hint = "Если обновления не проверяются из-за блокировки, укажите адрес зеркала: он подставляется перед адресом GitHub.",
-                        onDismiss = { editMirror = false },
-                    ) { v -> mirror = v; c.updates.mirror = v; editMirror = false }
-                }
-                GroupDivider()
-                RowItem(
-                    title = "Проверить обновления",
-                    subtitle = when (val u = update) {
-                        UpdateState.Checking -> "Проверяю…"
-                        UpdateState.UpToDate -> "Установлена последняя версия"
-                        is UpdateState.Error -> u.message
-                        else -> c.updates.lastCheckedAt.takeIf { it > 0 }?.let {
-                            "Проверено " + DateTimeFormatter.ofPattern("d MMM, HH:mm", java.util.Locale("ru")).withZone(ZoneId.systemDefault()).format(java.time.Instant.ofEpochMilli(it))
-                        }
-                    },
-                    icon = Icons.Rounded.SystemUpdate,
-                    onClick = { scope.launch { c.updates.check() } },
-                )
-            }
-            if (whatsNew) {
-                ai.nova.app.ui.components.WhatsNewSheet(ai.nova.app.ui.Changelog.releases) {
-                    notes.markSeen()
-                    whatsNew = false
-                }
-            }
-        }
-        item(key = "feedback") {
-            val context = LocalContext.current
-            // Счётчик перечитываем при каждом возвращении на экран: новые фразы появляются после разговора с Новой.
-            var phrases by remember(rememberResumeTick()) { mutableStateOf(ai.nova.app.diagnostics.Diagnostics.unknownPhrases(context)) }
-            var showPhrases by remember { mutableStateOf(false) }
-            var journal by remember(rememberResumeTick()) { mutableStateOf(c.journal.entries()) }
-            SectionLabel("Помочь улучшить ${s.assistantName}")
-            Group {
-                RowItem(
-                    title = "Непонятые фразы: ${phrases.size}",
-                    subtitle = if (phrases.isEmpty()) "Здесь появятся фразы, которые ${s.assistantName} не поняла. Хранятся только на телефоне"
-                    else "Список — источник новых правил: посмотрите, что именно не понято. Последняя: «${phrases.last().take(60)}»",
-                    icon = Icons.Rounded.Lightbulb,
-                    onClick = { if (phrases.isNotEmpty()) showPhrases = true },
-                    trailing = {
-                        if (phrases.isNotEmpty()) TextButton(onClick = {
-                            val body = phrases.joinToString("\n") { "- $it" }
-                            runCatching { context.startActivity(ai.nova.app.diagnostics.Diagnostics.issueIntent("Непонятые фразы (${phrases.size})", body)) }
-                                .onFailure { runCatching { context.startActivity(ai.nova.app.diagnostics.Diagnostics.shareIntent("Непонятые фразы", body)) } }
-                        }) { Text("Отправить") }
-                    },
-                )
-                if (phrases.isNotEmpty()) {
-                    GroupDivider()
-                    RowItem(title = "Очистить список", onClick = { ai.nova.app.diagnostics.Diagnostics.clearUnknown(context); phrases = emptyList() })
-                }
-                GroupDivider()
-                RowItem(
-                    title = "Журнал действий: ${journal.size}",
-                    subtitle = if (journal.isEmpty()) "Здесь будет видно, что и когда ${s.assistantName} выполнила. Только на телефоне"
-                    else journal.first().label(),
-                    icon = Icons.Rounded.Check,
-                    onClick = { if (journal.isNotEmpty()) showPhrases = false },
-                    trailing = {
-                        if (journal.isNotEmpty()) TextButton(onClick = { c.journal.clear(); journal = emptyList() }) { Text("Очистить") }
-                    },
-                )
-                if (journal.isNotEmpty()) {
-                    GroupDivider()
-                    Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
-                        journal.take(6).forEach { e ->
-                            Text(e.label(), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 2.dp))
-                        }
-                    }
-                }
-            }
-            if (showPhrases && phrases.isNotEmpty()) {
-                androidx.compose.material3.AlertDialog(
-                    onDismissRequest = { showPhrases = false },
-                    confirmButton = { TextButton(onClick = { showPhrases = false }) { Text("Закрыть") } },
-                    title = { Text("Непонятые фразы") },
-                    text = {
-                        Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
-                            phrases.takeLast(40).reversed().forEach { p ->
-                                Text("«$p»", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 3.dp))
-                            }
-                        }
-                    },
-                )
-            }
-        }
-        item(key = "security") {
-            SectionLabel("Безопасность")
-            Group {
-                listOf(
-                    "Локальная база зашифрована (SQLCipher, AES-256), ключ защищён Android Keystore.",
-                    "API-ключи и токены хранятся только в зашифрованном виде и не синхронизируются.",
-                    "Облачные данные защищены Row Level Security: доступны только вашему аккаунту.",
-                    "Голос в фоне и офлайн-распознавание работают на устройстве; в AI отправляется только текст команды.",
-                    "Секреты и тексты команд не пишутся в журналы.",
-                ).forEachIndexed { i, t ->
-                    if (i > 0) GroupDivider()
-                    RowItem(title = t)
-                }
-            }
-        }
-
     }
 }
 

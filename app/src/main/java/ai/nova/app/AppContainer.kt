@@ -1,5 +1,6 @@
 package ai.nova.app
 
+import ai.nova.core.skills.agendaExtras
 import android.content.Context
 import ai.nova.app.data.DatabaseFactory
 import ai.nova.app.device.AndroidDeviceController
@@ -168,6 +169,29 @@ class AppContainer(private val context: Context) {
     /** Список устройств, которые синхронизируются с этим аккаунтом, и время их последней связи. */
     val deviceRegistry: ai.nova.core.sync.RemoteDeviceRegistry
         get() = ai.nova.core.sync.RemoteDeviceRegistry(PostgrestRemote(http, supabaseConfig()) { force -> auth.accessToken(force) })
+
+    /** Команды с других устройств: компьютер просит телефон отозваться — «найди телефон». */
+    val phoneCommands: ai.nova.core.sync.PhoneCommands
+        get() = ai.nova.core.sync.PhoneCommands({ PostgrestRemote(http, supabaseConfig()) { force -> auth.accessToken(force) } })
+
+    /** Выполнить команды, пришедшие с других устройств. Возвращает число выполненных. */
+    suspend fun runPhoneCommands(): Int {
+        if (auth.userId == null) return 0
+        var done = 0
+        for (command in phoneCommands.pending()) {
+            if (command.isRing) {
+                ai.nova.app.media.RingService.start(
+                    context,
+                    "Я здесь!",
+                    listOf(command.note.ifBlank { "Нова ищет телефон" }, "Коснитесь, чтобы остановить.").joinToString(". "),
+                    loud = true,
+                    flash = true,
+                )
+            }
+            if (phoneCommands.consume(command.id)) done++
+        }
+        return done
+    }
 
     /** Постоянный id телефона и понятное имя — так устройство видно в списке на других устройствах. */
     fun deviceIdentity(): ai.nova.core.sync.DeviceIdentity? {
@@ -413,6 +437,15 @@ class AppContainer(private val context: Context) {
         context, permissions, launcher, timers, geo,
         onUserName = { n -> appScope.launch { settings.setUserName(n.orEmpty()) } },
         onCity = { c -> appScope.launch { settings.setCity(c.orEmpty()) } },
+        onBirthday = { b -> appScope.launch { settings.setBirthday(b?.iso().orEmpty()) } },
+        onAgeYears = { years -> appScope.launch { settings.setAgeYears(years ?: 0) } },
+        sizes = {
+            val v = settings.settings.value
+            ai.nova.core.shopping.BodySizes.of(v.shoeSize, v.topSize, v.bottomSize)
+        },
+        onShoeSize = { v -> appScope.launch { settings.setShoeSize(v) } },
+        onTopSize = { v -> appScope.launch { settings.setTopSize(v) } },
+        onBottomSize = { v -> appScope.launch { settings.setBottomSize(v) } },
         finance = finance,
         financePendingSince = { since -> store.expenses.all().filter { it.createdAt.isAfter(since) && finance.known(it.id) } },
         saveNoteTo = { title, content ->
@@ -433,6 +466,7 @@ class AppContainer(private val context: Context) {
         },
         screenAiConsent = { settings.settings.value.screenAiConsent },
         cloudAiConfigured = { cloudActive() || (settings.settings.value.useAI && aiConfigs().any { it.isComplete }) },
+        productWatches = store.productWatches,
     )
     /** Площадки для покупок: выбранные в настройках, иначе обе. */
     fun shoppingMarketplaces(): Set<ai.nova.core.shopping.Marketplace> {
@@ -484,11 +518,10 @@ class AppContainer(private val context: Context) {
             store.notes, expenses, store.tasks, store.reminders, store.memories, search, resolver, reminderScheduler, time, device,
             lockPolicy = { lockPolicy() }, shopping = store.shopping, routines = store.routines, secrets = store.secrets,
             userFacts = {
-                // Имя, город и места живут в настройках; на заблокированном экране их не показываем.
+                // Профиль (имя, город, день рождения) и сохранённые места; на блокировке их не показываем.
                 val st = assistantSettings()
                 if (st.locked) emptyList() else listOfNotNull(
-                    st.userName?.takeIf { it.isNotBlank() }?.let { "Имя: $it" },
-                    st.city?.takeIf { it.isNotBlank() }?.let { "Город: $it" },
+                    *profile(st).facts().toTypedArray(),
                     runCatching { geo.places().joinToString(", ") { p -> p.name } }.getOrNull()
                         ?.takeIf { it.isNotBlank() }?.let { "Места: $it" },
                 )
@@ -572,10 +605,14 @@ class AppContainer(private val context: Context) {
         appScope.launch {
             settings.settings.collect { ai.nova.app.reminders.Notifications.infoEnabled = it.notificationsEnabled }
         }
+        // Отслеживание товаров проверяется раз в сутки: «следи за часами Samsung не дороже 5000».
+        runCatching { ai.nova.app.reminders.ProductWatchScheduler.schedule(context) }
         // Шаги обновляем на старте: настройки к этому моменту прочитаны.
         appScope.launch {
             settings.loaded.first { it }
             refreshHealth()
+            // Профиль добираем из памяти один раз: дальше он живёт в настройках и не дублируется.
+            adoptProfileFromMemory()
         }
         // И каждый раз, когда приложение снова выходит на экран: счётчик читаем только пока оно живо.
         runCatching {
@@ -665,6 +702,9 @@ class AppContainer(private val context: Context) {
         AssistantSettings(
             it.assistantName, it.useAI, it.dialogModeEnabled, locked = isLocked() || appLocked(),
             userName = it.userName.takeIf { n -> n.isNotBlank() }, city = it.city.takeIf { c -> c.isNotBlank() },
+            birthday = ai.nova.core.personal.Birthday.fromIso(it.birthday),
+            ageYears = it.ageYears.takeIf { a -> a > 0 },
+            reviewSections = ai.nova.core.review.ReviewSection.parse(it.reviewSections),
             lockPolicy = lockPolicy(),
             persona = ai.nova.core.assistant.Persona.of(it.persona),
             newsScope = ai.nova.core.skills.NewsScope.of(it.newsScope),
@@ -673,6 +713,35 @@ class AppContainer(private val context: Context) {
             webMode = ai.nova.core.web.WebMode.of(it.webMode),
             wakeWord = it.wakeWordEnabled,
         )
+    }
+
+    /** Профиль человека: имя, город, день рождения. Источник правды — настройки, а не память. */
+    fun profile(st: AssistantSettings = assistantSettings()): ai.nova.core.personal.UserProfile =
+        ai.nova.core.personal.UserProfile(
+            name = st.userName.orEmpty(), city = st.city.orEmpty(),
+            birthday = st.birthday, ageYears = st.ageYears,
+        )
+
+    /** Сохранить профиль целиком — из окна настроек. */
+    fun saveProfile(p: ai.nova.core.personal.UserProfile) {
+        appScope.launch {
+            settings.setUserName(p.name)
+            settings.setCity(p.city)
+            p.birthday?.let { settings.setBirthday(it.iso()) } ?: settings.setBirthday("")
+            if (p.birthday == null) settings.setAgeYears(p.ageYears ?: 0)
+        }
+    }
+
+    /**
+     * Имя, город и день рождения раньше жили в памяти общими записями: «Меня зовут Аня», «Мне 30 лет».
+     * Переносим их в профиль и удаляем ставшие дублем записи — в промпт они больше не попадут дважды.
+     */
+    fun adoptProfileFromMemory() = appScope.launch {
+        val items = runCatching { store.memories.all() }.getOrElse { emptyList() }
+        val found = ai.nova.core.personal.ProfilePrefill.fromMemory(items.map { it.id to it.content })
+        val merged = profile().fillFrom(found.profile)
+        if (merged != profile()) saveProfile(merged)
+        found.usedMemoryIds.forEach { id -> runCatching { store.memories.delete(id) } }
     }
 
     // --- Голос ---
@@ -807,6 +876,8 @@ class AppContainer(private val context: Context) {
                     storeListenersAttached = true
                 }
                 s.changes.addListener { if (auth.state.value is AuthState.SignedIn) syncScheduler.requestSoon() }
+                // Строки здоровья, попавшие в заметки старыми сборками, убираем сразу: они не записи человека.
+                runCatching { s.purgeForeignRows() }
                 // Таблица включена — правки уезжают туда сами, не дожидаясь ручной кнопки.
                 s.changes.addListener { if (settings.settings.value.sheetsAutoSync) sheetsScheduler.requestSoon() }
                 // Напоминание создали, изменили, отменили или оно сработало — приводим календарь в соответствие.

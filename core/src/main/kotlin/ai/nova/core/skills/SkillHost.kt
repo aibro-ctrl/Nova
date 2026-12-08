@@ -114,6 +114,19 @@ interface SkillHost {
 
     fun setUserName(name: String?) {}
     fun setCity(city: String?) {}
+    /** День рождения в профиле; null — убрать. */
+    fun setBirthday(birthday: ai.nova.core.personal.Birthday?) {}
+    /** Возраст без даты рождения. */
+    fun setAgeYears(years: Int?) {}
+
+    /**
+     * Размеры человека из профиля (не из памяти): обувь, верх и низ одежды.
+     * Нужны поиску товаров, чтобы не спрашивать размер каждой покупки.
+     */
+    fun userSizes(): ai.nova.core.shopping.BodySizes = ai.nova.core.shopping.BodySizes()
+
+    /** Сохранить размер в профиль (не в память): он нужен поиску товаров на всех устройствах. */
+    fun setBodySize(kind: ai.nova.core.shopping.BodySizeKind, value: String) {}
 
     /** Сохранить заметку (например, найденный рецепт). true — записала. */
     suspend fun saveNote(title: String, content: String): Boolean = false
@@ -135,6 +148,12 @@ interface SkillHost {
     /** Открыть страницу товара или поиск на площадке. */
     suspend fun openShoppingUrl(url: String): Boolean = false
 
+    /**
+     * Обычный поиск в интернете — им Нова находит карточки товаров на площадках, закрытых
+     * для приложений. Пусто — поиск недоступен или молчит.
+     */
+    suspend fun webSearch(query: String, limit: Int = 8): List<ai.nova.core.web.WebHit> = emptyList()
+
     /** Площадки, которые человек выбрал в настройках; пусто — обе доступные. */
     fun shoppingMarketplaces(): Set<ai.nova.core.shopping.Marketplace> = emptySet()
 
@@ -143,6 +162,23 @@ interface SkillHost {
      * поэтому выбранное остаётся карточкой со ценой, фотографией и ссылкой: человек откроет и купит сам.
      */
     suspend fun addToShoppingList(product: ai.nova.core.shopping.ShoppingProduct): Boolean = false
+
+    // --- Отслеживание товаров: «следи за часами Samsung не дороже 5000» ---
+
+    /** Отслеживания, сохранённые на этом устройстве. */
+    suspend fun productWatches(): List<ai.nova.core.shopping.ProductWatch> = emptyList()
+
+    /** Сохранить (или обновить) отслеживание. false — хранилище недоступно, обещать слежение нельзя. */
+    suspend fun saveProductWatch(watch: ai.nova.core.shopping.ProductWatch): Boolean = false
+
+    /** Убрать отслеживание по ключу, который вернул [productWatches]. */
+    suspend fun removeProductWatch(id: String): Boolean = false
+
+    /**
+     * Умеет ли устройство показывать карточки товаров. На компьютере карточек нет — товары
+     * перечисляются строками в ответе, поэтому текст ответа собирается по-разному.
+     */
+    val showsProductCards: Boolean get() = false
 }
 
 object NoSkillHost : SkillHost

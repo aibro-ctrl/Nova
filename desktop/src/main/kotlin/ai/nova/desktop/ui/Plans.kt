@@ -1,6 +1,7 @@
 package ai.nova.desktop.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -41,6 +43,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -57,6 +60,7 @@ import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
+import java.time.YearMonth
 import java.time.ZoneId
 
 /** На компьютере будильников нет: напоминания проверяет ReminderTicker по базе. */
@@ -78,8 +82,17 @@ fun PlansScreen(c: DesktopContainer) {
     var editTask by remember { mutableStateOf<TaskItem?>(null) }
     var newTask by remember { mutableStateOf(false) }
     var newReminder by remember { mutableStateOf(false) }
+    // День, на который создаём напоминание из календаря: подставляется в поле «Когда».
+    var newReminderOn by remember { mutableStateOf<LocalDate?>(null) }
     var openReminder by remember { mutableStateOf<Reminder?>(null) }
     var newItems by remember { mutableStateOf(false) }
+    // Календарь живёт в «Напоминаниях»: месяц сеткой, как в настольном календаре, и год — обзором по месяцам.
+    var calMode by remember { mutableStateOf(0) }
+    // Как показывать напоминания: 0 — списком, 1 — календарём с днём справа.
+    var remMode by remember { mutableStateOf(0) }
+    var calMonth by remember { mutableStateOf(YearMonth.now()) }
+    var calDay by remember { mutableStateOf<LocalDate?>(LocalDate.now()) }
+    val marks = remember(tasks, reminders) { dayMarks(tasks, reminders, ZoneId.systemDefault()) }
     val scope = rememberCoroutineScope()
     val today = LocalDate.now()
     val now = LocalTime.now()
@@ -108,7 +121,7 @@ fun PlansScreen(c: DesktopContainer) {
                         when (segment) {
                             0 -> AccentButton("Новая задача", { newTask = true }, icon = Icons.Rounded.Add)
                             1 -> AccentButton("Новое напоминание", { newReminder = true }, icon = Icons.Rounded.Add)
-                            else -> AccentButton("Добавить в список", { newItems = true }, icon = Icons.Rounded.Add)
+                            2 -> AccentButton("Добавить в список", { newItems = true }, icon = Icons.Rounded.Add)
                         }
                     }
                     Segmented(listOf(0 to "Задачи", 1 to "Напоминания", 2 to "Покупки"), segment, { segment = it })
@@ -143,21 +156,77 @@ fun PlansScreen(c: DesktopContainer) {
                             QuickAddBar(c, listOf(QuickAdd.Kind.REMINDER to "Напоминание"), mapOf(QuickAdd.Kind.REMINDER to "Быстро: «завтра в 9 позвонить маме», «через 20 минут чай» — и Enter"), toast)
                         }
                         item {
-                            Panel {
-                                SectionLabel("Запланированные")
-                                if (upcoming.isEmpty()) Text("Напоминаний нет. Добавьте выше или скажите: «$name, напомни завтра в 10 позвонить маме».", style = MaterialTheme.typography.bodyMedium.copy(color = p.muted))
-                                upcoming.forEachIndexed { i, r ->
-                                    if (i > 0) Divider(Modifier.padding(vertical = 2.dp))
-                                    ReminderRow(r, zone, active = true) { openReminder = r }
-                                }
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Text("Отображать", style = MaterialTheme.typography.labelLarge.copy(color = p.muted))
+                                Segmented(listOf(0 to "Список", 1 to "Календарь"), remMode, { remMode = it })
                             }
                         }
-                        if (past.isNotEmpty()) item {
-                            Panel {
-                                SectionLabel("Прошедшие и отключённые")
-                                past.forEachIndexed { i, r ->
-                                    if (i > 0) Divider(Modifier.padding(vertical = 2.dp))
-                                    ReminderRow(r, zone, active = false) { openReminder = r }
+                        if (remMode == 1) {
+                            // Календарь и день рядом: клик по дате сразу меняет то, что справа, — искать список ниже не нужно.
+                            item {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                                    Panel(Modifier.weight(1.75f)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text(
+                                                if (calMode == 0) monthTitle(calMonth) else calMonth.year.toString(),
+                                                style = MaterialTheme.typography.titleMedium,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                            GhostButton("‹", { if (calMode == 0) calMonth = calMonth.minusMonths(1) else calMonth = calMonth.minusYears(1) })
+                                            Box(Modifier.width(6.dp))
+                                            GhostButton("Сегодня", { calMonth = YearMonth.now(); calDay = LocalDate.now() })
+                                            Box(Modifier.width(6.dp))
+                                            GhostButton("›", { if (calMode == 0) calMonth = calMonth.plusMonths(1) else calMonth = calMonth.plusYears(1) })
+                                        }
+                                        Segmented(listOf(0 to "Месяц", 1 to "Год"), calMode, { calMode = it }, Modifier.padding(top = 12.dp))
+                                        if (calMode == 0) {
+                                            MonthGrid(calMonth, today, calDay, marks) { d -> calDay = d; calMonth = YearMonth.from(d) }
+                                        } else {
+                                            YearGrid(calMonth.year, today, marks) { m ->
+                                                calMonth = YearMonth.of(calMonth.year, m)
+                                                calMode = 0
+                                            }
+                                        }
+                                    }
+                                    DayAgenda(
+                                        modifier = Modifier.weight(1f),
+                                        day = calDay ?: today,
+                                        tasks = tasks,
+                                        reminders = shown,
+                                        zone = zone,
+                                        today = today,
+                                        now = now,
+                                        onToggleTask = { t ->
+                                            scope.launch {
+                                                val upd = c.store.tasks.setDone(t.id, !t.done) ?: return@launch
+                                                if (upd.done) TaskReminders.cancel(upd.title, c.store.reminders, NoScheduler)
+                                                else TaskReminders.schedule(upd, c.store.reminders, NoScheduler, c.time.zone(), c.time.now())
+                                            }
+                                        },
+                                        onOpenTask = { editTask = it },
+                                        onOpenReminder = { openReminder = it },
+                                        onAddReminder = { newReminderOn = it },
+                                    )
+                                }
+                            }
+                        } else {
+                            item {
+                                Panel {
+                                    SectionLabel("Запланированные")
+                                    if (upcoming.isEmpty()) Text("Напоминаний нет. Добавьте выше или скажите: «$name, напомни завтра в 10 позвонить маме».", style = MaterialTheme.typography.bodyMedium.copy(color = p.muted))
+                                    upcoming.forEachIndexed { i, r ->
+                                        if (i > 0) Divider(Modifier.padding(vertical = 2.dp))
+                                        ReminderRow(r, zone, active = true) { openReminder = r }
+                                    }
+                                }
+                            }
+                            if (past.isNotEmpty()) item {
+                                Panel {
+                                    SectionLabel("Прошедшие и отключённые")
+                                    past.forEachIndexed { i, r ->
+                                        if (i > 0) Divider(Modifier.padding(vertical = 2.dp))
+                                        ReminderRow(r, zone, active = false) { openReminder = r }
+                                    }
                                 }
                             }
                         }
@@ -192,14 +261,19 @@ fun PlansScreen(c: DesktopContainer) {
             }
         }
         if (newTask || editTask != null) TaskEditor(c, editTask, onDone = toast, onDismiss = { newTask = false; editTask = null })
-        if (newReminder) ReminderCreator(c, onDone = toast, onDismiss = { newReminder = false })
+        if (newReminder || newReminderOn != null) ReminderCreator(
+            c,
+            prefill = newReminderOn?.let { prefillWhen(it, today) },
+            onDone = toast,
+            onDismiss = { newReminder = false; newReminderOn = null },
+        )
         openReminder?.let { r -> ReminderDetails(c, r, onDone = toast, onDismiss = { openReminder = null }) }
         if (newItems) ShoppingAdder(c, onDone = toast, onDismiss = { newItems = false })
     }
 }
 
 @Composable
-private fun TaskRow(t: TaskItem, today: LocalDate, now: LocalTime, onToggle: () -> Unit, onOpen: () -> Unit) {
+internal fun TaskRow(t: TaskItem, today: LocalDate, now: LocalTime, onToggle: () -> Unit, onOpen: () -> Unit) {
     val p = palette
     val src = remember { MutableInteractionSource() }
     val hovered by src.collectIsHoveredAsState()
@@ -230,7 +304,7 @@ private fun TaskRow(t: TaskItem, today: LocalDate, now: LocalTime, onToggle: () 
 }
 
 @Composable
-private fun ReminderRow(r: Reminder, zone: ZoneId, active: Boolean, onClick: () -> Unit) {
+internal fun ReminderRow(r: Reminder, zone: ZoneId, active: Boolean, onClick: () -> Unit) {
     val p = palette
     val src = remember { MutableInteractionSource() }
     val hovered by src.collectIsHoveredAsState()
@@ -347,12 +421,18 @@ private fun TaskEditor(c: DesktopContainer, task: TaskItem?, onDone: (Pair<Boole
 
 /** Новое напоминание: о чём и когда — словами, с проверкой «Сработает …» сразу при вводе. */
 @Composable
-private fun ReminderCreator(c: DesktopContainer, onDone: (Pair<Boolean, String>) -> Unit, onDismiss: () -> Unit) {
+private fun ReminderCreator(
+    c: DesktopContainer,
+    prefill: String? = null,
+    onDone: (Pair<Boolean, String>) -> Unit,
+    onDismiss: () -> Unit,
+) {
     val p = palette
     val scope = rememberCoroutineScope()
     val zone = c.time.zone()
     var text by remember { mutableStateOf("") }
-    var whenText by remember { mutableStateOf("") }
+    // «Напомнить» из календаря приходит с готовой датой — остаётся назвать время.
+    var whenText by remember { mutableStateOf(prefill.orEmpty()) }
     val parser = remember { RuDateTimeParser() }
     val spec = remember(whenText) { parser.parse(whenText, LocalDate.now()).spec }
     val trigger = remember(spec) { parser.resolveTrigger(spec, c.time.now(), zone) }

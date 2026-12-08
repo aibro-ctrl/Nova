@@ -5,10 +5,12 @@ import ai.nova.core.shopping.CartResult
 import ai.nova.core.shopping.Marketplace
 import ai.nova.core.shopping.ShoppingActionValidator
 import ai.nova.core.shopping.ShoppingCategory
+import ai.nova.core.shopping.BodySizeKind
 import ai.nova.core.shopping.ShoppingFacts
 import ai.nova.core.shopping.ShoppingIntent
 import ai.nova.core.shopping.ShoppingProduct
 import ai.nova.core.shopping.ShoppingProfile
+import ai.nova.core.shopping.ProductWatch
 import ai.nova.core.shopping.ShoppingQuery
 import ai.nova.core.shopping.ShoppingRanking
 import ai.nova.core.shopping.ShoppingSearchResult
@@ -64,9 +66,17 @@ class ShoppingSkills(
         val p = profile ?: return SkillOutcome.Say("Память покупок сейчас недоступна.")
         if (forget != null) {
             val attribute = attributeOf(forget) ?: return SkillOutcome.Say("Не поняла, какой факт забыть: размер, бренд или питомца?")
+            // Размеры живут в профиле: там же их и стираем, иначе «забудь размер» ничего не меняет.
+            val cleared = runCatching {
+                when (attribute) {
+                    "shoe_size" -> { host.setBodySize(BodySizeKind.SHOES, ""); true }
+                    "clothes_size" -> { host.setBodySize(BodySizeKind.TOP, ""); host.setBodySize(BodySizeKind.BOTTOM, ""); true }
+                    else -> false
+                }
+            }.getOrDefault(false)
             val removed = p.forget(attribute)
             return SkillOutcome.Say(
-                if (removed > 0) "Забыла: ${attributeLabel(attribute)}. Больше не буду это учитывать."
+                if (removed > 0 || cleared) "Забыла: ${attributeLabel(attribute)}. Больше не буду это учитывать."
                 else "Такого в памяти покупок и не было.",
             )
         }
@@ -120,7 +130,8 @@ class ShoppingSkills(
     // ------------------------------------------------------------------ Поиск и ответ
 
     private suspend fun start(query: ShoppingQuery): SkillOutcome.Say {
-        val facts = profile?.facts() ?: ShoppingFacts()
+        // Профиль главнее памяти: размеры из настроек человек заполнил осознанно.
+        val facts = (profile?.facts() ?: ShoppingFacts()).withProfile(host.userSizes())
         val questions = query.questions(facts)
         if (questions.isNotEmpty()) {
             val q = questions.first()
@@ -152,22 +163,30 @@ class ShoppingSkills(
     }
 
     /**
-     * Показывать нечего. Причина у каждой площадки своя: «каталог молчит» и «под ваши условия ничего
-     * нет» — разные вещи, и человеку нужна именно она. Браузер сами не открываем: ссылка на поиск
-     * остаётся в ответе и в истории, открывает её человек, когда захочет.
+     * Показывать нечего. Причина у каждой площадки своя: «каталог закрыт» и «под ваши условия ничего
+     * нет» — разные вещи, и человеку нужна именно она, а не непонятное окно браузера.
+     *
+     * Страницу поиска Нова открывает только там, где это уместно (телефон: `openShoppingUrl` отвечает
+     * true). На компьютере вместо окна остаётся нажимаемая ссылка: человек просил список товаров.
      */
     private suspend fun nothingFound(query: ShoppingQuery, result: ShoppingSearchResult): SkillOutcome.Say {
         session = ShoppingSession(query = query, question = null, at = time.now())
+        val target = firstMarketplace(query)
         val failed = result.problems.map { it.marketplace }
         val reason = when {
             result.products.isNotEmpty() -> "Под ваши условия ничего не нашлось."
-            failed.isNotEmpty() -> "${failed.joinToString(" и ") { it.title }} сейчас не открыл" +
-                (if (failed.size == 1) "ся." else "ись.")
-            else -> "Каталог не открылся."
+            failed.size > 1 -> "${failed.joinToString(" и ") { it.title }} не отдали каталог: он закрыт для приложений."
+            failed.size == 1 -> "${failed.first().title} не отдал каталог: он закрыт для приложений."
+            else -> "Каталоги площадок сейчас не ответили."
         }
-        val target = firstMarketplace(query)
-        val text = "$reason Поиск «${query.searchText()}» на ${target.title} — по ссылке."
-        return SkillOutcome.Say(text, link = searchUrl(query))
+        // Подсказка о том, что делать дальше: каталог не нашёлся — ищем глазами по ссылке.
+        val url = searchUrl(query)
+        val opened = runCatching { host.openShoppingUrl(url) }.getOrDefault(false)
+        val text = when {
+            opened -> "$reason Открыла поиск «${query.searchText()}» на ${target.title} в браузере."
+            else -> "$reason Список товаров пуст. Поиск «${query.searchText()}» на ${target.title} — по ссылке."
+        }
+        return SkillOutcome.Say(text, link = url)
     }
 
     /** Страница поиска на площадке: её же оставляем ссылкой в истории. */
@@ -210,8 +229,21 @@ class ShoppingSkills(
             .takeIf { it.isNotEmpty() && it.size < query.marketplaces.size }
             ?.let { " ${it.joinToString(" и ")} не ответил${if (it.size == 1) "" else "и"}." }
             .orEmpty()
-        val tail = " Скажите «положи первый в корзину»."
-        return head + pricePart + bestPart + failedPart + tail
+        val tail = " Скажите «положи первый в корзину» — или «следи», и я буду проверять новинки каждый день."
+        return head + pricePart + bestPart + failedPart + tail + productsAsText(products)
+    }
+
+    /**
+     * Товары строками — для компьютера: карточек с фотографиями там нет, поэтому названия и цены
+     * идут в самом ответе ссылками. Телефон рисует карточки, и дублировать их текстом не нужно.
+     */
+    private fun productsAsText(products: List<ShoppingProduct>): String {
+        if (host.showsProductCards) return ""
+        val lines = products.take(5).mapIndexed { i, p ->
+            val price = p.priceLabel
+            "${i + 1}. [${p.speechTitle}](${p.url}) — $price (${p.marketplace.title})"
+        }
+        return "\n" + lines.joinToString("\n")
     }
 
     private fun productWord(count: Int): String = when {
@@ -265,6 +297,107 @@ class ShoppingSkills(
         return products.singleOrNull() ?: products.firstOrNull().takeIf { products.size == 1 }
     }
 
+    // ------------------------------------------------------------------ Отслеживание товаров
+
+    /**
+     * «Следи за часами Samsung не дороже 5000» — ежедневная проверка новых товаров.
+     *
+     * Если товара в просьбе нет («следи»), берём прошлый поиск: человек только что смотрел подборку.
+     * Сразу после сохранения делаем проверку — человек видит, что уже есть, а не обещание на завтра.
+     */
+    suspend fun watch(query: ShoppingQuery?): SkillOutcome.Say {
+        // Товар должен быть назван словами: у пустой просьбы searchText() подставляет категорию «товары»,
+        // и слежение за «товары» — это не то, что просил человек.
+        val base = query?.takeIf { it.text.isNotBlank() } ?: session?.query?.takeIf { it.text.isNotBlank() }
+            ?: return SkillOutcome.Say(
+                "Скажите, за чем следить: например, «следи за часами Samsung не дороже 5000».",
+            )
+        val chosen = runCatching { host.shoppingMarketplaces() }.getOrDefault(emptySet())
+        val marketplaces = base.marketplaces.ifEmpty { chosen.ifEmpty { Marketplace.entries.toSet() } }
+        val text = base.searchText()
+        val watch = ProductWatch(
+            id = ProductWatch.idOf(text, base.priceTo),
+            text = text,
+            priceTo = base.priceTo,
+            marketplaces = marketplaces,
+            createdAt = time.now(),
+        )
+        val saved = runCatching { host.saveProductWatch(watch) }.getOrDefault(false)
+        if (!saved) return SkillOutcome.Say("Отслеживание сейчас недоступно: хранилище не отвечает. Попробуйте позже.")
+        val head = "Слежу за «${watch.speech()}». Проверяю раз в день и говорю, что появилось нового."
+        // Проверка сразу: человек должен увидеть, что уже есть по этой просьбе.
+        val result = runCatching { withTimeoutOrNull(SEARCH_TIMEOUT_MS) { host.searchProducts(base.copy(marketplaces = marketplaces)) } }
+            .getOrNull() ?: ShoppingSearchResult(query = base, results = emptyList())
+        val found = result.products
+            .filter { watch.matches(it) }
+            .distinctBy { ProductWatch.key(it) }
+            .take(5)
+        runCatching {
+            host.saveProductWatch(
+                watch.copy(
+                    seen = result.products.map { ProductWatch.key(it) }.takeLast(ProductWatch.SEEN_LIMIT).toSet(),
+                    lastCheckedAt = time.now(),
+                ),
+            )
+        }
+        if (found.isEmpty()) {
+            return SkillOutcome.Say(
+                "$head Сейчас подходящих товаров нет — напишу, когда появятся.",
+                followUp = false,
+            )
+        }
+        val cheapest = found.mapNotNull { it.price }.minOrNull()
+        val pricePart = cheapest?.let { " Дешевле всего — ${ShoppingProduct.formatMoney(it)} ₽." }.orEmpty()
+        return SkillOutcome.Say(
+            "$head Сейчас есть ${found.size} ${productWord(found.size)}.$pricePart" + productsAsText(found),
+            followUp = false,
+            products = found,
+        )
+    }
+
+    /** «Мои отслеживания» — что проверяем каждый день. */
+    suspend fun watches(): SkillOutcome.Say {
+        val list = runCatching { host.productWatches() }.getOrDefault(emptyList())
+        if (list.isEmpty()) {
+            return SkillOutcome.Say(
+                "Пока ничего не отслеживаю. Скажите «следи за часами Samsung не дороже 5000» — начну проверять.",
+            )
+        }
+        val lines = list.map { w ->
+            val checked = w.lastCheckedAt?.let { at ->
+                " (проверено ${ai.nova.core.assistant.RuFormat.dateTime(at, time.zone(), time.now())})"
+            }.orEmpty()
+            "• ${w.speech()}$checked"
+        }
+        return SkillOutcome.Say("Отслеживаю ${list.size} ${watchWord(list.size)}:\n" + lines.joinToString("\n"))
+    }
+
+    /** «Хватит следить за часами»; без уточнения — убрать все. */
+    suspend fun watchStop(text: String?): SkillOutcome.Say {
+        val list = runCatching { host.productWatches() }.getOrDefault(emptyList())
+        if (list.isEmpty()) return SkillOutcome.Say("Отслеживаний и так нет.")
+        if (text.isNullOrBlank()) {
+            val removed = list.count { runCatching { host.removeProductWatch(it.id) }.getOrDefault(false) }
+            return SkillOutcome.Say(if (removed > 0) "Убрала все отслеживания: $removed." else "Убрать не получилось.")
+        }
+        val words = RuTokenizer.normalize(text).split(' ').filter { it.length > 2 }
+        val matched = list.filter { w ->
+            val key = RuTokenizer.normalize(w.text)
+            words.isEmpty() || words.any { it in key } || key.split(' ').any { it.length > 3 && it in text.lowercase() }
+        }
+        if (matched.isEmpty()) {
+            return SkillOutcome.Say("Не нашла такое отслеживание. Что отслеживаю: " + list.joinToString(", ") { it.speech() } + ".")
+        }
+        val removed = matched.count { runCatching { host.removeProductWatch(it.id) }.getOrDefault(false) }
+        return SkillOutcome.Say("Больше не слежу: " + matched.joinToString(", ") { it.speech() } + " (${removed}).")
+    }
+
+    private fun watchWord(count: Int): String = when {
+        count % 10 == 1 && count % 100 != 11 -> "товар"
+        count % 10 in 2..4 && count % 100 !in 12..14 -> "товара"
+        else -> "товаров"
+    }
+
     // ------------------------------------------------------------------ Память покупок
 
     /**
@@ -272,12 +405,17 @@ class ShoppingSkills(
      * Разовая цена и бренд в память не попадают — иначе Нова «запомнит» сегодняшний бюджет.
      */
     private suspend fun rememberFromQuery(query: ShoppingQuery) {
-        val p = profile ?: return
         val size = query.size
         if (size != null && query.category.needsSize) {
-            val attribute = if (query.category == ShoppingCategory.SHOES) "shoe_size" else "clothes_size"
-            runCatching { p.remember(attribute, size) }
+            // Размер — часть профиля, а не памяти: он пригодится и на другом устройстве.
+            val kind = when {
+                query.category == ShoppingCategory.SHOES -> BodySizeKind.SHOES
+                ShoppingIntent.isBottom(query.text) -> BodySizeKind.BOTTOM
+                else -> BodySizeKind.TOP
+            }
+            runCatching { host.setBodySize(kind, size) }
         }
+        val p = profile ?: return
         val pet = query.subject
         if (pet != null && query.category == ShoppingCategory.PET) {
             runCatching { p.remember("pet_kind", pet) }

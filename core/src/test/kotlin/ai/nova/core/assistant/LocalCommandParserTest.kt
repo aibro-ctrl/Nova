@@ -62,6 +62,24 @@ class LocalCommandParserTest {
         assertEquals("Проверить почту", c.text)
     }
 
+    @Test fun reminderKeepsDayAndTimeFromFirstClause() {
+        // «…что я работаю с 9 часов» — это тема напоминания, а не время: раньше ставилось на 9:00.
+        val a = assertIs<AssistantAction.CreateReminder>(action("напомни мне завтра в 7 утра, что я работаю с 9 часов"))
+        assertEquals(Instant.parse("2026-09-26T04:00:00Z"), a.triggerAt)
+        assertEquals("Работаю с 9 часов", a.text)
+    }
+
+    @Test fun reminderWithPeriodInDays() {
+        // «раз в 10 дней» — период, а не время 10:00.
+        val a = assertIs<AssistantAction.CreateReminder>(action("напомни мне раз в 10 дней поливать цветы"))
+        assertEquals("Поливать цветы", a.text)
+        assertEquals(ai.nova.core.model.Recurrence.Frequency.DAILY, a.recurrence?.frequency)
+        assertEquals(10, a.recurrence?.interval)
+        val months = assertIs<AssistantAction.CreateReminder>(action("напоминай раз в 3 месяца менять фильтр"))
+        assertEquals(ai.nova.core.model.Recurrence.Frequency.MONTHLY, months.recurrence?.frequency)
+        assertEquals(3, months.recurrence?.interval)
+    }
+
     @Test fun reminderWithoutTimeAsksWhen() {
         val plan = assertNotNull(p.parse("напомни купить молоко", now, zone))
         assertTrue(plan.actions.isEmpty())

@@ -140,13 +140,13 @@ class VoiceController(private val c: DesktopContainer) {
                 while (c.settings.value.wakeWord && !interrupted) {
                     // Идёт разговор — ожидание молчит: микрофон нужен диалогу.
                     if (job?.isActive == true) { delay(300); continue }
-                    val heard = runCatching {
-                        input.listen { _, _ -> }
-                    }.getOrElse { delay(1_000); "" }
-                    if (heard.isBlank()) continue
                     val name = c.settings.value.assistantName
                     val matcher = ai.nova.core.nlp.WakeWordMatcher(name, aliases = ai.nova.core.nlp.WakeWordMatcher.misheardAliases(name))
-                    if (!matcher.containsWakeWord(heard)) continue
+                    // Микрофон открыт непрерывно: имя ловится в тот же миг, а не после перезапуска потока.
+                    val heard = runCatching { input.listenForWakeWord(isWake = { phrase -> matcher.containsWakeWord(phrase) }) }
+                        .getOrElse { delay(1_000); null }
+                        .orEmpty()
+                    if (heard.isBlank() || !c.settings.value.wakeWord || interrupted) continue
                     Logger.i("Voice", "Ожидание по имени: «$heard»")
                     // «Нова, какая погода» — сразу команда. Просто «Нова» — начинаем слушать дальше.
                     val command = matcher.match(heard)?.command?.trim().orEmpty()
@@ -249,6 +249,26 @@ class VoiceController(private val c: DesktopContainer) {
     }
 
     /**
+     * Слушает слова остановки, пока звучит ответ. Возвращает задачу, которую надо отменить, когда Нова
+     * договорила, или null — если микрофона нет или модель речи ещё не загружена (качать её ради «стоп»
+     * посреди ответа нельзя). Сказали «хватит» — ответ обрывается, разговор заканчивается.
+     */
+    private fun startStopWatcher(): Job? {
+        if (!input.loaded || !input.hasMicrophone()) return null
+        if (job?.isActive != true) return null
+        val name = c.settings.value.assistantName
+        return c.scope.launch(Dispatchers.IO) {
+            val heard = runCatching {
+                input.listenForWakeWord(isWake = { phrase -> StopWords.matches(phrase, name) })
+            }.getOrNull()
+            if (heard.isNullOrBlank() || interrupted) return@launch
+            Logger.i("Voice", "Сказали «стоп»: «$heard»")
+            interrupted = true
+            stopSpeech()
+        }
+    }
+
+    /**
      * Ответ вслух (если включено). Говорим по фразам: первая звучит через секунду, а не после
      * синтеза всего ответа, и между фразами видно, что человек нажал «стоп» или сказал «хватит».
      */
@@ -257,12 +277,18 @@ class VoiceController(private val c: DesktopContainer) {
         if (!s.voiceReplies || !canSpeak || reply.text.isBlank() || interrupted) return
         _state.value = State.Speaking(reply.text)
         val full = SpeechText.forSpeech(reply.spokenText ?: reply.text)
-        withContext(Dispatchers.IO) {
-            for (phrase in ai.nova.core.assistant.SpeechStream.sentences(full)) {
-                // Прервали на середине ответа — дальше не читаем.
-                if (interrupted) break
-                say(phrase)
+        // Пока Нова говорит, микрофон свободен — слушаем «стоп»/«хватит», как на телефоне.
+        val stopWatcher = startStopWatcher()
+        try {
+            withContext(Dispatchers.IO) {
+                for (phrase in ai.nova.core.assistant.SpeechStream.sentences(full)) {
+                    // Прервали на середине ответа — дальше не читаем.
+                    if (interrupted) break
+                    say(phrase)
+                }
             }
+        } finally {
+            stopWatcher?.cancel()
         }
         if (_state.value is State.Speaking) _state.value = State.Idle
     }

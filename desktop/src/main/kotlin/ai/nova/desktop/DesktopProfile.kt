@@ -21,6 +21,14 @@ class DesktopProfile(private val settings: DesktopSettings) : ProfileSync {
         val v = settings.value
         return buildJsonObject {
             put("assistant_name", v.assistantName)
+            // Имя владельца и город приходят с телефона — на компьютере эти поля заполнятся сами.
+            put("user_name", v.userName)
+            put("city", v.city)
+            put("birthday", v.birthday)
+            put("age_years", v.ageYears)
+            put("shoe_size", v.shoeSize)
+            put("top_size", v.topSize)
+            put("bottom_size", v.bottomSize)
             put("ai_provider", AIProviderType.fromId(v.aiProvider).id)
             put("ai_model", v.aiModel)
             put("ai_endpoint", v.aiEndpoint)
@@ -40,6 +48,14 @@ class DesktopProfile(private val settings: DesktopSettings) : ProfileSync {
         settings.fromServer(
             v.copy(
                 assistantName = s("assistant_name")?.takeIf { it.isNotBlank() } ?: v.assistantName,
+                userName = s("user_name")?.takeIf { it.isNotBlank() } ?: v.userName,
+                city = s("city")?.takeIf { it.isNotBlank() } ?: v.city,
+                birthday = s("birthday") ?: v.birthday,
+                ageYears = s("age_years")?.toIntOrNull()?.coerceIn(0, 120) ?: v.ageYears,
+                // Размеры приезжают с телефона: заполнили один раз — поиск товаров работает на обоих устройствах.
+                shoeSize = s("shoe_size") ?: v.shoeSize,
+                topSize = s("top_size") ?: v.topSize,
+                bottomSize = s("bottom_size") ?: v.bottomSize,
                 aiProvider = (AIProviderType.fromIdOrNull(s("ai_provider")) ?: AIProviderType.fromId(v.aiProvider)).id,
                 aiModel = s("ai_model") ?: v.aiModel,
                 aiEndpoint = s("ai_endpoint") ?: v.aiEndpoint,

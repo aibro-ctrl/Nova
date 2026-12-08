@@ -1,0 +1,12 @@
+# Пример local.properties: скопируйте в local.properties и заполните своими значениями.
+# Файл local.properties в репозиторий не попадает — это ваши адреса и ключи.
+
+# Путь к Android SDK (нужен только для сборки телефона и часов).
+# sdk.dir=/Users/you/Library/Android/sdk
+
+# Проект Supabase, к которому подключается клиент: вход, синхронизация, связка устройств.
+# В CI те же значения приходят переменными окружения SUPABASE_URL и SUPABASE_ANON_KEY.
+# anon / publishable key публичен по замыслу Supabase (он попадает в приложение), но конкретный
+# проект — не общее место: указывайте свой.
+nova.supabaseUrl=https://YOUR-PROJECT.supabase.co
+nova.supabaseKey=YOUR-PUBLISHABLE-KEY

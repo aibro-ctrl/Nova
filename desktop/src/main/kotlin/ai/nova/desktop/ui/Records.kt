@@ -24,6 +24,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.StickyNote2
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Lightbulb
@@ -77,6 +80,10 @@ fun RecordsScreen(c: DesktopContainer) {
     var deleting by remember { mutableStateOf<Note?>(null) }
     var memory by remember { mutableStateOf<MemoryItem?>(null) }
     var newMemory by remember { mutableStateOf(false) }
+    // Массовое выделение: «Выбрать» превращает карточки в отметки, удаление — одним действием.
+    var selecting by remember { mutableStateOf(false) }
+    var selected by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var deletingMany by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     LaunchedEffect(query) {
         if (query.isBlank()) { hits = emptyList(); return@LaunchedEffect }
@@ -94,12 +101,25 @@ fun RecordsScreen(c: DesktopContainer) {
                     Column {
                         PageHeader(
                             "Записи",
-                            "${RuFormat.count(notes.size, "заметка", "заметки", "заметок")} · ${RuFormat.count(ideas.size, "идея", "идеи", "идей")} · ${memories.size} в памяти",
+                            if (selecting) {
+                                "Выбрано ${RuFormat.count(selected.size, "запись", "записи", "записей")}"
+                            } else {
+                                "${RuFormat.count(notes.size, "заметка", "заметки", "заметок")} · ${RuFormat.count(ideas.size, "идея", "идеи", "идей")} · ${memories.size} в памяти"
+                            },
                         ) {
-                            when (segment) {
-                                0, 1 -> AccentButton(if (segment == 1) "Новая идея" else "Новая заметка", { creating = true }, icon = Icons.Rounded.Add)
-                                2 -> AccentButton("Запомнить", { newMemory = true }, icon = Icons.Rounded.Add)
-                                else -> Unit
+                            if (selecting) {
+                                GhostButton("Снять выделение", { selected = emptySet() }, enabled = selected.isNotEmpty())
+                                GhostButton("Удалить", { deletingMany = true }, icon = Icons.Rounded.DeleteOutline, danger = true, enabled = selected.isNotEmpty())
+                                GhostButton("Готово", { selecting = false; selected = emptySet() }, icon = Icons.Rounded.Close)
+                            } else {
+                                when (segment) {
+                                    0, 1 -> AccentButton(if (segment == 1) "Новая идея" else "Новая заметка", { creating = true }, icon = Icons.Rounded.Add)
+                                    2 -> AccentButton("Запомнить", { newMemory = true }, icon = Icons.Rounded.Add)
+                                    else -> Unit
+                                }
+                                if (segment == 0 || segment == 1) {
+                                    if (list.isNotEmpty()) GhostButton("Выбрать", { selecting = true }, icon = Icons.Rounded.CheckCircle)
+                                }
                             }
                         }
                         Field(
@@ -139,7 +159,17 @@ fun RecordsScreen(c: DesktopContainer) {
                                 if (segment == 1) "Нажмите «Новая идея» или скажите: «$name, у меня идея — …»" else "Нажмите «Новая заметка» или скажите: «запиши заметку …»",
                             )
                         }
-                        items(list, key = { it.id }) { n -> NoteCard(n, onOpen = { editing = n }, onDelete = { deleting = n }) }
+                        items(list, key = { it.id }) { n ->
+                            NoteCard(
+                                n,
+                                onOpen = { editing = n },
+                                onDelete = { deleting = n },
+                                selected = if (selecting) n.id in selected else null,
+                                onSelect = {
+                                    selected = if (n.id in selected) selected - n.id else selected + n.id
+                                },
+                            )
+                        }
                     }
                     else -> item(span = { GridItemSpan(maxLineSpan) }) {
                         if (memories.isEmpty()) {
@@ -171,6 +201,26 @@ fun RecordsScreen(c: DesktopContainer) {
             onDelete = { n -> deleting = n },
             onDismiss = { creating = false; editing = null },
         )
+        if (deletingMany) {
+            val ids = selected.toList()
+            ConfirmDialog(
+                "Удалить ${RuFormat.count(ids.size, "запись", "записи", "записей")}?",
+                "Выбранные записи исчезнут — разом, без по одной.",
+                "Удалить",
+                onConfirm = {
+                    scope.launch {
+                        var failed = 0
+                        ids.forEach { id -> runCatching { c.store.notes.delete(id) }.onFailure { failed++ } }
+                        val count = RuFormat.count(ids.size, "запись", "записи", "записей")
+                        toast(if (failed == 0) true to "Удалила: $count." else false to "Не всё удалилось: $failed")
+                    }
+                    deletingMany = false
+                    selecting = false
+                    selected = emptySet()
+                },
+                onDismiss = { deletingMany = false },
+            )
+        }
         deleting?.let { n ->
             ConfirmDialog(
                 "Удалить запись?", "«${n.title.ifBlank { n.content.take(40) }}» исчезнет из записей.", "Удалить",
@@ -263,22 +313,38 @@ private fun MemoryEditor(item: MemoryItem?, onSave: (String, String) -> Unit, on
 }
 
 @Composable
-private fun NoteCard(n: Note, onOpen: () -> Unit, onDelete: () -> Unit) {
+private fun NoteCard(n: Note, onOpen: () -> Unit, onDelete: () -> Unit, selected: Boolean? = null, onSelect: () -> Unit = {}) {
     val p = palette
     val src = remember { MutableInteractionSource() }
     val hovered by src.collectIsHoveredAsState()
     val idea = n.kind == NoteKind.IDEA
+    val marked = selected == true
     Column(
-        Modifier.fillMaxWidth().height(184.dp).clip(RoundedCornerShape(16.dp)).background(if (hovered) p.surfaceHigh else p.surface)
-            .border(1.dp, if (hovered) p.accent.copy(alpha = 0.4f) else p.outline, RoundedCornerShape(16.dp)).hoverable(src).clickable(onClick = onOpen).padding(18.dp),
+        Modifier.fillMaxWidth().height(184.dp).clip(RoundedCornerShape(16.dp))
+            .background(if (marked) p.accent.copy(alpha = 0.12f) else if (hovered) p.surfaceHigh else p.surface)
+            .border(
+                1.dp,
+                if (marked) p.accent else if (hovered) p.accent.copy(alpha = 0.4f) else p.outline,
+                RoundedCornerShape(16.dp),
+            )
+            .hoverable(src).clickable(onClick = if (selected != null) onSelect else onOpen).padding(18.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.height(28.dp)) {
+            if (selected != null) {
+                Icon(
+                    if (marked) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                    if (marked) "Выбрано" else "Не выбрано",
+                    tint = if (marked) p.accent else p.muted,
+                    modifier = Modifier.size(20.dp),
+                )
+                Box(Modifier.width(8.dp))
+            }
             Icon(if (idea) Icons.Rounded.Lightbulb else Icons.AutoMirrored.Rounded.StickyNote2, null, tint = if (idea) p.warning else p.accent, modifier = Modifier.size(18.dp))
             Text(
                 n.title.ifBlank { "Без названия" }, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f).padding(start = 8.dp),
             )
-            if (hovered) IconCircle(Icons.Rounded.DeleteOutline, "Удалить", onDelete, size = 28.dp)
+            if (hovered && selected == null) IconCircle(Icons.Rounded.DeleteOutline, "Удалить", onDelete, size = 28.dp)
         }
         Text(
             n.content, style = MaterialTheme.typography.bodyMedium.copy(color = p.muted), maxLines = 5, overflow = TextOverflow.Ellipsis,

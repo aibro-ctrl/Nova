@@ -40,6 +40,12 @@ data class AssistantSettings(
     val userName: String? = null,
     /** Город пользователя — для погоды, если геолокация недоступна. */
     val city: String? = null,
+    /** День рождения из профиля: нужен для «сколько мне лет» и поздравлений. */
+    val birthday: ai.nova.core.personal.Birthday? = null,
+    /** Возраст, если дату рождения не назвали. */
+    val ageYears: Int? = null,
+    /** Что включать в «Итоги недели»; пусто — всё. */
+    val reviewSections: Set<ai.nova.core.review.ReviewSection> = ai.nova.core.review.ReviewSection.ALL,
     /** Правила экрана блокировки (null — телефон разблокирован или правила не заданы). */
     val lockPolicy: LockPolicy? = null,
     /** Характер: заботливая, деловая, шутливая. */
@@ -205,7 +211,7 @@ class AssistantEngine(
     fun notePlan(plan: PlanCalendar) = dialog.rememberPlan(plan, time.now())
 
     /** Итоги недели для воскресной сводки — тот же текст, что и по голосовой команде. */
-    suspend fun weeklySummary(): String = review.week()
+    suspend fun weeklySummary(): String = review.week(settings().reviewSections)
 
     val context = ConversationContext(time)
     internal val mutex = Mutex()
@@ -894,13 +900,29 @@ class AssistantEngine(
         val history = (if (cfg.locked) emptyList() else localHistory()) + ChatMessage(ChatMessage.Role.USER, text)
         // Модель отвечает первой: свои знания — основной источник, интернет — подспорье.
         suspend fun ask(question: String, materials: ai.nova.core.web.ResearchManager.Research?): String? = try {
-            provider.complete(
-                AIRequest(
-                    system = withMaterials(base, question, materials, context.topicEntity, intent),
-                    messages = history,
-                    maxTokens = ANSWER_TOKENS,
-                ),
-            ).text.trim()
+            val system = withMaterials(base, question, materials, context.topicEntity, intent)
+            var response = provider.complete(AIRequest(system = system, messages = history, maxTokens = ANSWER_TOKENS))
+            var text = response.text.trim()
+            // Ответ упёрся в лимит — дописываем: из найденного не должно теряться ничего.
+            var rounds = 0
+            while (text.isNotEmpty() && rounds < AnswerContinuation.ROUNDS && AnswerContinuation.truncated(response.stopReason)) {
+                val more = provider.complete(
+                    AIRequest(
+                        system = system,
+                        messages = history + listOf(
+                            ChatMessage(ChatMessage.Role.ASSISTANT, text),
+                            ChatMessage(ChatMessage.Role.USER, AnswerContinuation.ASK),
+                        ),
+                        maxTokens = ANSWER_TOKENS,
+                    ),
+                )
+                val tail = more.text.trim()
+                if (tail.isEmpty()) break
+                text = AnswerContinuation.join(text, tail)
+                response = more
+                rounds++
+            }
+            text
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -1077,7 +1099,7 @@ class AssistantEngine(
         val policy = cfg.lockPolicy ?: if (cfg.locked) LockPolicy.SAFE else null
         if (policy != null && !policy.allowsSkill(SkillAccess.PRIVATE)) return AssistantReply("Разблокируйте телефон — это личное, без разблокировки не показываю.")
         val out = when (ask) {
-            ai.nova.core.review.Review.Ask.Week -> review.week()
+            ai.nova.core.review.Review.Ask.Week -> review.week(settings().reviewSections)
             is ai.nova.core.review.Review.Ask.Day -> review.day(ask.date)
         }
         return AssistantReply(out, sensitive = true)
@@ -1773,7 +1795,11 @@ class AssistantEngine(
          * мысли. 550 токенов — это примерно 1800–2200 знаков: с запасом для развёрнутого ответа, но
          * телефон успевает договорить его вслух.
          */
-        internal const val ANSWER_TOKENS = 550
+        /**
+         * Предел длины ответа. Раньше здесь стояло 550 — найденное обрывалось на полуслове.
+         * Теперь с запасом: голосовые ответы всё равно короткие, а длинный разбор перестаёт обрезаться.
+         */
+        internal const val ANSWER_TOKENS = 1_700
         /** Сколько источников отдаём модели: энциклопедия плюс страницы поиска. */
         internal const val LOOKUP_SOURCES = 5
         /** Сколько страниц поиска добавляем к энциклопедической статье. */
@@ -1829,88 +1855,7 @@ class AssistantEngine(
             """^(?:продолжим|продолжаем|продолжи|дальше|далее|что\s+дальше|на\s+ч[её]м\s+(?:мы\s+)?остановились|где\s+мы\s+остановились|верн[её]мся\s+к\s+готовке|продолжим\s+готовить|продолжаем\s+готовить)(?:\s|$)""",
         )
 
-        /** Убирает обращение «Нова, …» из начала текстовой команды. */
-        fun stripWakeWord(input: String, name: String): String {
-            val trimmed = misheardName(input.trim(), name)
-            // Одно имя без команды («Нова») — приглашение слушать, а не фраза: отвечаем «Слушаю!».
-            // А «Привет, Нова» — уже разговор, его отдаём дальше по обработке.
-            WakeWordMatcher(name, threshold = 0.85).match(trimmed)?.let { m ->
-                val rest = m.command.split(Regex("""\s+""")).filter { w -> w.isNotBlank() && ai.nova.core.nlp.RuTokenizer.normalize(w) !in MISHEARD_NOVA }
-                if (rest.isEmpty()) return ""
-                if (m.command.isNotBlank()) return m.command
-            }
-            // Распознаватель пишет имя по-разному («Ноль», «Нава»). Мягче сравниваем, если дальше идёт команда.
-            WakeWordMatcher(name, threshold = 0.7).match(trimmed)?.let { m ->
-                val first = ai.nova.core.nlp.RuTokenizer.normalize(m.command.substringBefore(' ').trim(',', '.'))
-                if (first in COMMAND_WORDS || first.endsWith("ть") && first.length >= 5) return m.command
-            }
-            // «поставь, Нова, задачу…», «напомни мне, Нова, …», «…, Нова»
-            val strict = WakeWordMatcher(name, threshold = 0.85)
-            val cut = Regex(""",\s*([\p{L}-]+)\s*(?:,|$)""").findAll(trimmed).firstOrNull { strict.similarity(ai.nova.core.nlp.RuTokenizer.normalize(it.groupValues[1])) >= 0.85 }
-            if (cut != null) {
-                val joined = trimmed.substring(0, cut.range.first) + " " + trimmed.substring(cut.range.last + 1)
-                return joined.replace(Regex("""\s{2,}"""), " ").trim().trim(',').trim()
-            }
-            return trimmed
-        }
-
-        /**
-         * Офлайн-распознаватель не знает слова «Нова» и пишет вместо него похожее настоящее слово:
-         * «ноль», «ну ли», «нова». В начале фразы перед командой это обращение — убираем,
-         * иначе в задаче или напоминании появляется «Ноль …» или «00 …».
-         */
-        private fun misheardName(text: String, name: String): String {
-            val novaLike = WakeWordMatcher(name, threshold = 0.85).similarity("нова") >= 0.85
-            if (!novaLike) return text
-            val words = text.split(Regex("""\s+""")).filter { it.isNotEmpty() }
-            fun norm(i: Int) = words.getOrNull(i)?.let { ai.nova.core.nlp.RuTokenizer.normalize(it.trim(',', '.', '!', ':', '-', '—')) }
-            var skip = 0
-            while (skip < 2) {
-                val w = norm(skip) ?: break
-                val pair = norm(skip + 1)?.let { "$w $it" }
-                when {
-                    pair != null && pair in MISHEARD_PAIRS -> skip += 2
-                    w in MISHEARD_NOVA -> skip += 1
-                    else -> break
-                }
-            }
-            if (skip == 0) return text
-            val next = norm(skip) ?: return text
-            val command = next in COMMAND_WORDS || next in EXTRA_COMMAND_WORDS || (next.endsWith("ть") && next.length >= 5)
-            return if (command) words.drop(skip).joinToString(" ") else text
-        }
-
-        internal val MISHEARD_NOVA = setOf(
-            "ноль", "ноли", "ноле", "нолик", "нолли", "нова", "ново", "нава", "нову", "нуль",
-        )
-        internal val MISHEARD_PAIRS = setOf("ну ли", "но ли", "ноль ноль", "ну ль", "но ль")
-        internal val EXTRA_COMMAND_WORDS = setOf(
-            "купи", "засеки", "посчитай", "давай", "привет", "как", "отмени", "перенеси", "убери", "кто", "почему", "зачем", "можешь",
-            "помоги", "сделай", "спой", "переключи", "поставить", "пожалуйста", "слушай", "скажи", "покажи", "надо", "нужно",
-            "потратила", "потратил", "заплатила", "заплатил", "купила", "купил", "доброе", "спокойной", "итоги", "погода", "курс", "новости",
-        )
-
-        internal val COMMAND_WORDS = setOf(
-            "добавь", "поставь", "заведи", "создай", "запиши", "напомни", "найди", "покажи", "удали", "отметь", "запомни",
-            "сохрани", "внеси", "запланируй", "позвони", "напиши", "открой", "включи", "выключи", "сделай", "скажи", "расскажи",
-            "сколько", "какая", "какой", "какие", "что", "когда", "где", "мне", "у", "разбуди", "переведи", "стоп", "задача", "задачу",
-        )
+        /** См. [WakeWordCleanup]: обращение «Нова, …» и ослышки распознавателя в начале фразы. */
+        fun stripWakeWord(input: String, name: String): String = WakeWordCleanup.strip(input, name)
     }
-}
-
-/**
- * Секундомер фразы: этап засчитывается от прошлой отметки, поэтому сумма этапов равна общему времени.
- * Один экземпляр на фразу — движок обрабатывает реплики по одной.
- */
-internal class TurnClock {
-    internal val spans = ArrayList<StageSpan>()
-    internal var lastAt = System.nanoTime()
-
-    fun mark(name: String) {
-        val now = System.nanoTime()
-        spans += StageSpan(name, (now - lastAt) / 1_000_000)
-        lastAt = now
-    }
-
-    fun spans(): List<StageSpan> = spans.toList()
 }

@@ -53,7 +53,7 @@ object PromptBuilder {
             - complete_task {target|query, done?:true}
             - query_tasks {filter:"today"|"tomorrow"|"week"|"overdue"|"active"|"completed"|"all"}
             - delete_task {target|query}
-            - create_reminder {text, datetime?:"YYYY-MM-DDTHH:MM" (местное время), in_minutes?:число, recurrence?:{frequency:"hourly"|"daily"|"weekly"|"monthly", interval?:1, days?:["MO","TU","WE","TH","FR","SA","SU"], time?:"HH:MM", day_of_month?:число}, importance?:"normal"|"critical" — critical только когда пользователь сам сказал «критично»/«очень важно»/«разбуди»}
+            - create_reminder {text, datetime?:"YYYY-MM-DDTHH:MM" (местное время), in_minutes?:число, recurrence?:{frequency:"hourly"|"daily"|"weekly"|"monthly"|"yearly", interval?:1, days?:["MO","TU","WE","TH","FR","SA","SU"], time?:"HH:MM", day_of_month?:число, month?:1-12}, importance?:"normal"|"critical" — critical только когда пользователь сам сказал «критично»/«очень важно»/«разбуди»}. datetime — это КОГДА напомнить, text — О ЧЁМ. Время, названное внутри темы («напомни завтра в 7 утра, что я работаю с 9»), остаётся в text, а не становится временем напоминания. «Раз в 10 дней» — это recurrence daily interval 10, а не 10 часов. День рождения — yearly с day_of_month и month.
             - cancel_reminder {target|query}
             - query_reminders {}
             - remember {content, category:"preference"|"fact"|"goal"|"person"|"other"} — долгосрочная память о пользователе.

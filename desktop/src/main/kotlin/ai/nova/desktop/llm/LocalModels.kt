@@ -14,13 +14,26 @@ data class LocalModel(
     val fileName: String,
     /** Зеркала по порядку: если первое недоступно, берём следующее. */
     val urls: List<String>,
-    val sha256: String,
+    /** Контрольная сумма файла; null — своей модели проверить нечем (качали не мы). */
+    val sha256: String?,
     val size: Long,
     /** Сколько памяти нужно, чтобы модель работала без свопа. */
     val ram: Int,
+    /** Модель добавил человек, а не мы: её можно убрать из списка. */
+    val custom: Boolean = false,
+    /** Свой файл .gguf на диске: не скачиваем и не копируем — берём по этому пути. */
+    val localPath: String = "",
+    /** Откуда взяли: ссылка на репозиторий или путь к файлу — чтобы человек помнил, что это. */
+    val source: String = "",
 ) {
-    val sizeText: String get() = "%.0f МБ".format(java.util.Locale.US, size / 1024.0 / 1024.0)
+    val sizeText: String get() = when {
+        size <= 0 -> "размер неизвестен"
+        size >= 1024L * 1024 * 1024 -> "%.1f ГБ".format(java.util.Locale.US, size / 1024.0 / 1024 / 1024)
+        else -> "%.0f МБ".format(java.util.Locale.US, size / 1024.0 / 1024.0)
+    }
     val ramText: String get() = "от %.1f ГБ памяти".format(java.util.Locale.US, ram / 1024.0)
+    /** Файл уже на диске и не требует скачивания. */
+    val fromDisk: Boolean get() = localPath.isNotBlank()
 }
 
 /** Каталог моделей. Размеры и sha256 зафиксированы — их не надо перепроверять запросом к серверу. */
@@ -37,6 +50,39 @@ object LocalModels {
         ram = 3 * 1024,
     )
 
+    val QWEN7B = LocalModel(
+        id = "qwen-2.5-7b",
+        title = "Qwen 2.5 7B",
+        about = "Заметно умнее трёхмиллиардной: держит длинный разговор, лучше рассуждает. Для обычного ноутбука с 16 ГБ.",
+        fileName = "Qwen2.5-7B-Instruct-Q4_K_M.gguf",
+        urls = listOf("https://huggingface.co/bartowski/Qwen2.5-7B-Instruct-GGUF/resolve/main/Qwen2.5-7B-Instruct-Q4_K_M.gguf"),
+        sha256 = "65b8fcd92af6b4fefa935c625d1ac27ea29dcb6ee14589c55a8f115ceaaa1423",
+        size = 4_683_074_240,
+        ram = 10 * 1024,
+    )
+
+    val LLAMA8B = LocalModel(
+        id = "llama-3.1-8b",
+        title = "Llama 3.1 8B",
+        about = "Крепкая модель на каждый день: хороший русский, аккуратно следует инструкции. Нужно 16 ГБ памяти.",
+        fileName = "Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf",
+        urls = listOf("https://huggingface.co/bartowski/Meta-Llama-3.1-8B-Instruct-GGUF/resolve/main/Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf"),
+        sha256 = "7b064f5842bf9532c91456deda288a1b672397a54fa729aa665952863033557c",
+        size = 4_920_739_232,
+        ram = 10 * 1024,
+    )
+
+    val QWEN14B = LocalModel(
+        id = "qwen-2.5-14b",
+        title = "Qwen 2.5 14B",
+        about = "Самая крупная из готовых: сложные вопросы и длинные тексты. Нужен компьютер с 24 ГБ памяти.",
+        fileName = "Qwen2.5-14B-Instruct-Q4_K_M.gguf",
+        urls = listOf("https://huggingface.co/bartowski/Qwen2.5-14B-Instruct-GGUF/resolve/main/Qwen2.5-14B-Instruct-Q4_K_M.gguf"),
+        sha256 = "e47ad95dad6ff848b431053b375adb5d39321290ea2c638682577dafca87c008",
+        size = 8_988_110_976,
+        ram = 20 * 1024,
+    )
+
     val QWEN = LocalModel(
         id = "qwen-2.5-3b",
         title = "Qwen 2.5 3B",
@@ -48,10 +94,12 @@ object LocalModels {
         ram = 5 * 1024,
     )
 
-    val ALL = listOf(GEMMA, QWEN)
+    /** Готовый список от лёгкой к крупной: на компьютере можно позволить больше, чем на телефоне. */
+    val ALL = listOf(GEMMA, QWEN, QWEN7B, LLAMA8B, QWEN14B)
     val DEFAULT: LocalModel = GEMMA
 
-    fun byId(id: String?): LocalModel = ALL.firstOrNull { it.id == id } ?: DEFAULT
+    fun byId(id: String?, custom: List<LocalModel> = emptyList()): LocalModel =
+        (ALL + custom).firstOrNull { it.id == id } ?: DEFAULT
 }
 
 /** Сборка llama.cpp (сервер, который держит модель) под конкретную систему. */

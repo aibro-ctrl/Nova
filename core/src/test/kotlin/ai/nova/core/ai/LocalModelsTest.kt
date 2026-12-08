@@ -110,6 +110,12 @@ class LocalModelsTest {
         assertEquals("qwen3.5 4b q4_k_m", f.title)
     }
 
+    @Test fun checksumIsReadAlsoFromLfsSha256() {
+        // Живой ответ Hugging Face кладёт сумму в lfs.sha256, а не в lfs.oid — её тоже надо видеть.
+        val json = """{"siblings":[{"rfilename":"m-q4_k_m.gguf","size":10,"lfs":{"size":10,"sha256":"${"c".repeat(64)}"}}]}"""
+        assertEquals("c".repeat(64), LocalModels.parseRepoFiles("a/b", json).single().sha256)
+    }
+
     @Test fun pickPrefersBalancedQuantThatFits() {
         val files = LocalModels.parseRepoFiles("Qwen/Qwen3.5-4B-Instruct", repo)
         // Q8_0 не влезает в 3 ГБ — берём Q4_K_M, он в порядке предпочтения выше Q4_0.

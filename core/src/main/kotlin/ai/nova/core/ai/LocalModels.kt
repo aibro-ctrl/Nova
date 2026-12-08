@@ -60,7 +60,8 @@ object LocalModels {
             if (Regex("""-\d{5}-of-\d{5}""").containsMatchIn(lower)) return@mapNotNull null
             val lfs = o["lfs"] as? JsonObject
             val size = lfs?.get("size")?.jsonPrimitive?.longOrNull ?: o["size"]?.jsonPrimitive?.longOrNull ?: 0L
-            val sha = lfs?.get("oid")?.jsonPrimitive?.contentOrNull?.takeIf { it.length == 64 }
+            // Hugging Face кладёт сумму то в lfs.oid, то в lfs.sha256 — нужна любая: по ней проверяем файл.
+            val sha = (lfs?.get("sha256") ?: lfs?.get("oid"))?.jsonPrimitive?.contentOrNull?.takeIf { it.length == 64 }
             ModelFile(repo, path, size, sha)
         }.sortedBy { it.size }
     }

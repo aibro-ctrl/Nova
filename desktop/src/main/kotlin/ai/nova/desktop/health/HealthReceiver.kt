@@ -26,7 +26,15 @@ class HealthReceiver(
     private val scope: CoroutineScope,
     code: String? = null,
     private val onReceived: (count: Int) -> Unit = {},
+    /**
+     * Порт приёма. По умолчанию стандартный — его знает телефон. 0 означает «любой свободный»:
+     * так проверки в тестах не зависят от запущенной рядом Новы, которая этот порт уже заняла.
+     */
+    private val port: Int = HealthTransfer.PORT,
 ) {
+    /** Порт, который приёмник занял на самом деле: нужен, когда просили свободный. */
+    val boundPort: Int get() = http?.address?.port ?: port
+
     /** Код приёма: показывается в разделе «Здоровье» и запоминается телефоном. */
     @Volatile
     var code: String = code?.takeIf { it.length == HealthTransfer.CODE_LENGTH } ?: HealthTransfer.randomCode()
@@ -53,7 +61,8 @@ class HealthReceiver(
     fun start() {
         lastError = null
         runCatching { startHttp() }.onFailure { lastError = "Приём по сети не запустился: ${it.message ?: it::class.simpleName}" }
-        runCatching { startDiscovery() }.onFailure { lastError = lastError ?: "Поиск компьютера в сети не запустился: ${it.message ?: it::class.simpleName}" }
+        // Нестандартный порт — это не рабочий режим, а проверка: искать компьютер в сети незачем.
+        if (port == HealthTransfer.PORT) runCatching { startDiscovery() }.onFailure { lastError = lastError ?: "Поиск компьютера в сети не запустился: ${it.message ?: it::class.simpleName}" }
     }
 
     fun stop() {
@@ -64,7 +73,7 @@ class HealthReceiver(
     }
 
     private fun startHttp() {
-        val server = HttpServer.create(InetSocketAddress(HealthTransfer.PORT), 0)
+        val server = HttpServer.create(InetSocketAddress(port), 0)
         server.createContext(HealthTransfer.PATH) { exchange ->
             val provided = exchange.requestHeaders.getFirst(HealthTransfer.HEADER_CODE).orEmpty()
             val body = exchange.requestBody.readBytes().decodeToString()

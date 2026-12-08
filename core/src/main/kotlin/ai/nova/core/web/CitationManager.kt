@@ -10,7 +10,11 @@ object CitationManager {
     const val HEADER = "Источники:"
 
     /**
-     * Блок «Источники» для экрана и истории: название — сайт — адрес.
+     * Блок «Источники» для экрана и истории: название — сайт, адрес спрятан в ссылку.
+     *
+     * Адрес целиком в тексте — баг: он занимает строку, рвётся по слогам и всё равно не читается.
+     * Поэтому строка размечена как ссылка Markdown — интерфейс показывает короткий заголовок,
+     * а нажатие открывает страницу.
      *
      * Показываем не больше [SHOWN] ссылок: ответ важнее списка. Остальные остаются в [WebSource] и в
      * разметке не попадают — человеку нужен короткий список, а не библиография.
@@ -20,7 +24,8 @@ object CitationManager {
         return buildString {
             append(HEADER)
             sources.take(SHOWN).forEachIndexed { i, s ->
-                append('\n').append(i + 1).append(". ").append(shortTitle(s.title)).append(" — ").append(s.site).append(" — ").append(s.url)
+                append('\n').append(i + 1).append(". ")
+                append('[').append(shortTitle(s.title)).append(" — ").append(s.site).append("](").append(s.url).append(')')
             }
         }
     }
@@ -58,7 +63,7 @@ object CitationManager {
         val at = text.indexOf("\n$HEADER")
         if (at < 0) return emptyList()
         return text.substring(at + 1).lines().drop(1).mapNotNull { line ->
-            val m = REFERENCE.find(line.trim()) ?: return@mapNotNull null
+            val m = REFERENCE.find(line.trim()) ?: REFERENCE_OLD.find(line.trim()) ?: return@mapNotNull null
             WebSource(
                 title = m.groupValues[1].trim(),
                 site = m.groupValues[2].trim(),
@@ -69,5 +74,10 @@ object CitationManager {
         }
     }
 
-    private val REFERENCE = Regex("""^\d+\.\s(.+?)\s—\s(\S+)\s—\s(https?://\S+)$""")
+    /**
+     * Строка списка источников: «1. Название — сайт — адрес» (старые записи) или
+     * «1. [Название — сайт](адрес)» (новые). Оба вида читаются, чтобы история не потеряла ссылки.
+     */
+    private val REFERENCE = Regex("""^\d+\.\s\[(.+?)\s—\s(\S+)\]\((https?://\S+)\)$""")
+    private val REFERENCE_OLD = Regex("""^\d+\.\s(.+?)\s—\s(\S+)\s—\s(https?://\S+)$""")
 }

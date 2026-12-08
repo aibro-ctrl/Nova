@@ -194,4 +194,61 @@ class SyncEngineTest {
         SyncEngine(a, server.remoteFor("user-a"), userId = { "user-a" }).sync()
         assertEquals(1, server.tables["conversation_messages"]?.size, "после включения переписка синхронизируется")
     }
+
+    @Test fun profilePushedWithoutColumnsMissingOnServer() = runTest {
+        val server = FakeSupabase()
+        val phone = device()
+        val profile = FakeProfile()
+        // Миграция с новыми полями не применена: сервер знает только старые колонки.
+        val remote = server.remoteFor("user-a").rejectingColumns(setOf("user_name", "city", "birthday", "age_years"))
+        val report = SyncEngine(phone, remote, profile, userId = { "user-a" }).sync()
+
+        assertTrue(report.ok, "профиль не должен ломать синхронизацию целиком: ${report.error}")
+        val row = server.tables["profiles"]!!.values.single()
+        assertEquals("Нова", (row["assistant_name"] as JsonPrimitive).content, "остальные поля профиля должны уехать")
+        assertTrue("age_years" !in row, "колонки, которой нет на сервере, в запросе быть не должно")
+        assertTrue(profile.dirty, "профиль остаётся неотправленным: после миграции он дошлётся сам")
+    }
+
+    @Test fun profileMarkedSyncedWhenServerAcceptsEverything() = runTest {
+        val server = FakeSupabase()
+        val phone = device()
+        val profile = FakeProfile()
+        SyncEngine(phone, server.remoteFor("user-a"), profile, userId = { "user-a" }).sync()
+        assertTrue(!profile.dirty)
+        assertEquals("Москва", (server.tables["profiles"]!!.values.single()["city"] as JsonPrimitive).content)
+    }
+
+    /** Ответ PostgREST ровно в том виде, в каком его возвращает сервер без применённой миграции. */
+    private fun RemoteDataSource.rejectingColumns(missing: Set<String>): RemoteDataSource {
+        val base = this
+        return object : RemoteDataSource by base {
+            override suspend fun upsert(table: String, rows: List<JsonObject>) {
+                val bad = rows.flatMap { it.keys }.firstOrNull { it in missing }
+                if (table == SyncEngine.PROFILE_TABLE && bad != null) {
+                    throw RemoteException.Http(400, """{"code":"PGRST204","message":"Could not find the '$bad' column of 'profiles' in the schema cache"}""")
+                }
+                base.upsert(table, rows)
+            }
+        }
+    }
+
+    private class FakeProfile : ProfileSync {
+        var dirty = true
+        private val updated = Instant.parse("2026-09-25T09:00:00Z")
+        override suspend fun local(): JsonObject = JsonObject(
+            mapOf(
+                "assistant_name" to JsonPrimitive("Нова"),
+                "user_name" to JsonPrimitive("Алексей"),
+                "city" to JsonPrimitive("Москва"),
+                "birthday" to JsonPrimitive("1990-05-04"),
+                "age_years" to JsonPrimitive(35),
+                "updated_at" to JsonPrimitive(updated.toString()),
+            )
+        )
+        override suspend fun localUpdatedAt(): Instant = updated
+        override suspend fun isDirty(): Boolean = dirty
+        override suspend fun applyRemote(profile: JsonObject) = Unit
+        override suspend fun markSynced(updatedAt: Instant) { dirty = false }
+    }
 }

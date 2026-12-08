@@ -38,7 +38,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import ai.nova.core.assistant.RuFormat
 import ai.nova.core.health.HabitEntry
+import ai.nova.core.health.HealthDay
+import ai.nova.core.health.HealthDays
+import ai.nova.core.health.HealthPeriod
 import ai.nova.core.health.HealthTransfer
+import ai.nova.desktop.ui.charts.BarChart
+import ai.nova.desktop.ui.charts.LineChart
 import ai.nova.core.qr.QrCodes
 import ai.nova.core.health.Vitals
 import ai.nova.desktop.DesktopContainer
@@ -58,6 +63,9 @@ fun HealthScreen(c: DesktopContainer, receiverCode: String?, lastReceived: Strin
     val p = palette
     var tick by remember { mutableIntStateOf(0) }
     var entries by remember { mutableStateOf<List<HabitEntry>>(emptyList()) }
+    // Как на телефоне: вчера, неделя или месяц — и любой день внутри периода можно открыть отдельно.
+    var period by remember { mutableStateOf(HealthPeriod.WEEK) }
+    var picked by remember(period) { mutableIntStateOf(-1) }
     val settingsState by c.settings.state.collectAsState()
     var syncOn by remember { mutableStateOf(settingsState.healthShare) }
     var code by remember { mutableStateOf(receiverCode) }
@@ -176,8 +184,15 @@ fun HealthScreen(c: DesktopContainer, receiverCode: String?, lastReceived: Strin
                     }
                 }
             }
-            val charts = charts(entries, c)
-            if (charts.isEmpty()) {
+            val zone = java.time.ZoneId.systemDefault()
+            val days = HealthDays.window(entries, zone, period, today)
+            val index = if (picked in days.indices) picked else days.lastIndex
+            val day = days.getOrNull(index) ?: HealthDay(today)
+            item {
+                Segmented(listOf("Вчера" to HealthPeriod.YESTERDAY, "7 дней" to HealthPeriod.WEEK, "Месяц" to HealthPeriod.MONTH)
+                    .map { it.second to it.first }, period, { period = it })
+            }
+            if (days.none { it.hasData }) {
                 item {
                     Panel {
                         Text("Пока нет данных", style = MaterialTheme.typography.titleSmall)
@@ -190,15 +205,72 @@ fun HealthScreen(c: DesktopContainer, receiverCode: String?, lastReceived: Strin
                     }
                 }
             } else {
-                items(charts.size) { index ->
-                    val chart = charts[index]
+                item {
                     Panel {
-                        Row {
-                            Text(chart.title, style = MaterialTheme.typography.titleMedium)
-                            Box(Modifier.width(10.dp))
-                            Text(chart.value, style = MaterialTheme.typography.titleMedium, color = p.accent)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(dayTitle(day, today), style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    listOfNotNull(
+                                        if (day.steps > 0) RuFormat.count(day.steps, "шаг", "шага", "шагов") else null,
+                                        day.sleepHours?.let { "сон ${fmt(it)} ч" },
+                                        day.pulse?.let { "пульс $it" },
+                                    ).joinToString(" · ").ifEmpty { "нет записей за этот день" },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = p.muted,
+                                    modifier = Modifier.padding(top = 2.dp),
+                                )
+                            }
+                            Text(
+                                if (period == HealthPeriod.YESTERDAY) "" else "Средние ${RuFormat.count(HealthDays.averageSteps(days), "шаг", "шага", "шагов")}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = p.muted,
+                            )
                         }
-                        Chart(chart, p.accent, p.outline)
+                        SectionLabel("Шаги")
+                        BarChart(
+                            values = days.map { it.steps.toFloat() },
+                            labels = days.map { dayLabel(it, period) },
+                            selected = index,
+                            goal = 6_000f,
+                            goalLabel = "6 000",
+                            color = p.accent,
+                            onSelect = { picked = it },
+                        )
+                    }
+                }
+                if (days.any { it.sleepHours != null }) {
+                    item {
+                        Panel {
+                            SectionLabel("Сон")
+                            BarChart(
+                                values = days.map { (it.sleepHours ?: 0.0).toFloat() },
+                                labels = days.map { dayLabel(it, period) },
+                                selected = index,
+                                goal = 8f,
+                                goalLabel = "8 ч",
+                                // Короткая ночь выделяется: на неделе сразу видно, где недосып.
+                                colors = days.map { d ->
+                                    val h = d.sleepHours ?: 0.0
+                                    if (d.sleepHours == null) p.outline else if (h < 7.0) MaterialTheme.colorScheme.tertiary else p.accent
+                                },
+                                onSelect = { picked = it },
+                            )
+                        }
+                    }
+                }
+                if (days.any { it.pulse != null }) {
+                    item {
+                        Panel {
+                            SectionLabel("Пульс")
+                            LineChart(
+                                values = days.map { it.pulse?.toFloat() },
+                                labels = days.map { dayLabel(it, period) },
+                                selected = index,
+                                color = p.accent,
+                                onSelect = { picked = it },
+                            )
+                        }
                     }
                 }
             }
@@ -221,59 +293,16 @@ private fun MetricLine(title: String, value: String) {
     }
 }
 
-private data class DesktopChart(val title: String, val value: String, val series: List<Pair<Instant, Double>>, val bars: Boolean = false)
-
-private fun charts(entries: List<HabitEntry>, c: DesktopContainer): List<DesktopChart> {
-    val zone = java.time.ZoneId.systemDefault()
-    fun of(kind: String) = entries.filter { it.kind == kind }
-    val steps = of(Vitals.STEPS).groupBy { LocalDate.ofInstant(it.at, zone) }
-        .map { (d, list) -> d.atStartOfDay(zone).toInstant() to list.sumOf { it.amount } }
-        .sortedBy { it.first }
-    val sleep = of(Vitals.SLEEP).map { it.at to it.amount }.sortedBy { it.first }
-    val pulse = of(Vitals.PULSE).map { it.at to it.amount }.sortedBy { it.first }
-    val result = mutableListOf<DesktopChart>()
-    if (steps.size >= 2) result += DesktopChart("Шаги", "всего ${steps.sumOf { it.second }.toInt()}", steps, bars = true)
-    if (sleep.size >= 2) {
-        val avg = Math.round(sleep.map { it.second }.average() * 10) / 10.0
-        result += DesktopChart("Сон", "в среднем ${fmt(avg)} ч", sleep)
-    }
-    if (pulse.size >= 2) result += DesktopChart("Пульс", "последний ${pulse.last().second.toInt()} уд/мин", pulse)
-    return result
+private fun dayTitle(day: HealthDay, today: LocalDate): String = when (day.date) {
+    today -> "Сегодня, ${RuFormat.dayMonth(day.date)}"
+    today.minusDays(1) -> "Вчера, ${RuFormat.dayMonth(day.date)}"
+    else -> "${RuFormat.weekday(day.date)}, ${RuFormat.dayMonth(day.date)}"
 }
 
-@Composable
-private fun Chart(chart: DesktopChart, accent: androidx.compose.ui.graphics.Color, grid: androidx.compose.ui.graphics.Color) {
-    val series = chart.series
-    val minX = series.minOf { it.first.toEpochMilli() }.toFloat()
-    val maxX = series.maxOf { it.first.toEpochMilli() }.toFloat().let { if (it == minX) minX + 1 else it }
-    val maxY = series.maxOf { it.second }.toFloat().coerceAtLeast(1f)
-    Canvas(Modifier.fillMaxWidth().height(120.dp).padding(top = 12.dp)) {
-        for (i in 0..2) {
-            val y = size.height * i / 2f
-            drawLine(grid, Offset(0f, y), Offset(size.width, y), strokeWidth = 1f)
-        }
-        if (chart.bars) {
-            val gap = 4f
-            val width = ((size.width - gap * (series.size - 1)) / series.size).coerceAtLeast(1f)
-            series.forEachIndexed { i, p ->
-                val h = (p.second.toFloat() / maxY) * size.height
-                drawRect(accent, Offset(i * (width + gap), size.height - h), Size(width, h))
-            }
-        } else {
-            val path = Path()
-            series.forEachIndexed { i, p ->
-                val x = (p.first.toEpochMilli() - minX) / (maxX - minX) * size.width
-                val y = size.height - (p.second.toFloat() / maxY) * size.height
-                if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
-            }
-            drawPath(path, accent, style = Stroke(width = 4f))
-            series.forEach { p ->
-                val x = (p.first.toEpochMilli() - minX) / (maxX - minX) * size.width
-                val y = size.height - (p.second.toFloat() / maxY) * size.height
-                drawCircle(accent, radius = 4f, center = Offset(x, y))
-            }
-        }
-    }
+private fun dayLabel(day: HealthDay, period: HealthPeriod): String = when (period) {
+    HealthPeriod.YESTERDAY -> ""
+    HealthPeriod.WEEK -> RuFormat.weekdayShort(day.date)
+    HealthPeriod.MONTH -> day.date.dayOfMonth.toString()
 }
 
 private fun fmt(x: Double): String = if (x % 1.0 == 0.0) x.toLong().toString() else String.format(Locale("ru"), "%.1f", x)

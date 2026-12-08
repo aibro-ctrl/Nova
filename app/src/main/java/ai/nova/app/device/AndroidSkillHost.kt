@@ -48,6 +48,8 @@ class AndroidSkillHost(
     val geo: GeoReminders,
     private val onUserName: (String?) -> Unit,
     private val onCity: (String?) -> Unit,
+    private val onBirthday: (ai.nova.core.personal.Birthday?) -> Unit = {},
+    private val onAgeYears: (Int?) -> Unit = {},
     private val finance: FinanceBridge? = null,
     private val financePendingSince: suspend (Instant) -> List<ai.nova.core.model.Expense> = { emptyList() },
     /** Положить найденный текст в заметки Нова. */
@@ -65,6 +67,13 @@ class AndroidSkillHost(
     private val screenAiConsent: () -> Boolean = { false },
     /** Уходит ли текст навыков в облако: есть настроенный внешний провайдер или «Облако Нова». */
     private val cloudAiConfigured: () -> Boolean = { false },
+    /** Отслеживание товаров: список проверок живёт в базе устройства. */
+    private val productWatches: ai.nova.core.shopping.ProductWatchStore? = null,
+    /** Размеры из профиля: обувь, верх и низ одежды — для поиска товаров. */
+    private val sizes: () -> ai.nova.core.shopping.BodySizes = { ai.nova.core.shopping.BodySizes() },
+    private val onShoeSize: (String) -> Unit = {},
+    private val onTopSize: (String) -> Unit = {},
+    private val onBottomSize: (String) -> Unit = {},
 ) : SkillHost {
     private val locator = Locator(context)
     private val players = ai.nova.app.media.OtherPlayers(context)
@@ -73,6 +82,11 @@ class AndroidSkillHost(
     private val shoppingSearch by lazy { ai.nova.core.shopping.ShoppingSearchService(http) }
     /** Поиск через браузерный движок: нужен, когда каталог закрыт для обычных запросов. */
     private val webCatalog by lazy { WebCatalog(context) }
+    /** Обычный поиск в интернете: последняя попытка, когда и страница площадки не разобралась. */
+    private val web by lazy { http?.let { client -> ai.nova.core.web.WebSearchService(client) } }
+    private val shoppingWeb by lazy {
+        web?.let { service -> ai.nova.core.shopping.ShoppingWebFallback { q, limit -> service.search(q, limit) } }
+    }
     /** Найденное на странице живёт недолго: повторная просьба не открывает сайт заново. */
     private val webCache = java.util.Collections.synchronizedMap(
         object : LinkedHashMap<Pair<ai.nova.core.shopping.Marketplace, String>, List<ai.nova.core.shopping.ShoppingProduct>>(8, 0.75f, true) {
@@ -371,6 +385,23 @@ class AndroidSkillHost(
 
     override fun setUserName(name: String?) = onUserName(name)
     override fun setCity(city: String?) = onCity(city)
+    override fun setBirthday(birthday: ai.nova.core.personal.Birthday?) = onBirthday(birthday)
+    override fun setAgeYears(years: Int?) = onAgeYears(years)
+    override suspend fun webSearch(query: String, limit: Int): List<ai.nova.core.web.WebHit> =
+        withContext(Dispatchers.IO) {
+            val service = web ?: return@withContext emptyList()
+            runCatching { service.search(query, limit) }.getOrDefault(emptyList())
+        }
+
+    override fun userSizes(): ai.nova.core.shopping.BodySizes = sizes()
+
+    override fun setBodySize(kind: ai.nova.core.shopping.BodySizeKind, value: String) {
+        when (kind) {
+            ai.nova.core.shopping.BodySizeKind.SHOES -> onShoeSize(value)
+            ai.nova.core.shopping.BodySizeKind.TOP -> onTopSize(value)
+            ai.nova.core.shopping.BodySizeKind.BOTTOM -> onBottomSize(value)
+        }
+    }
 
     override suspend fun saveNote(title: String, content: String): Boolean = saveNoteTo(title, content)
 
@@ -405,8 +436,18 @@ class AndroidSkillHost(
             }
         }
         if (fromWeb.isEmpty()) {
-            Logger.w("Shopping", "поиск: каталог и страницы площадок не ответили")
-            return direct
+            // Страница площадки не разобралась: остаётся обычный поиск в интернете — список ссылок лучше пустоты.
+            val byWeb = runCatching { shoppingWeb?.search(query, wanted) }.getOrNull().orEmpty()
+            if (byWeb.none { it.products.isNotEmpty() }) {
+                Logger.w("Shopping", "поиск: каталог, страницы площадок и поиск в интернете не ответили")
+                return direct
+            }
+            Logger.i("Shopping", "поиск: товары нашлись обычным поиском в интернете")
+            return ai.nova.core.shopping.ShoppingSearchResult(
+                query = query,
+                results = byWeb,
+                products = byWeb.flatMap { it.products },
+            )
         }
         // Что нашлось на странице — то и показываем: прямые ответы идут первыми, страница их дополняет.
         val results = wanted.map { marketplace ->
@@ -437,6 +478,20 @@ class AndroidSkillHost(
         runCatching { saveToShoppingList(product) }.getOrDefault(false)
 
     override fun shoppingMarketplaces(): Set<ai.nova.core.shopping.Marketplace> = selectedMarketplaces()
+
+    // Карточки товаров с фото и ценой умеет рисовать телефон; на компьютере товары идут строками в ответе.
+    override val showsProductCards: Boolean get() = true
+
+    override suspend fun productWatches(): List<ai.nova.core.shopping.ProductWatch> =
+        runCatching { productWatches?.watches().orEmpty() }.getOrDefault(emptyList())
+
+    override suspend fun saveProductWatch(watch: ai.nova.core.shopping.ProductWatch): Boolean = runCatching {
+        productWatches?.save(watch)
+        productWatches != null
+    }.getOrDefault(false)
+
+    override suspend fun removeProductWatch(id: String): Boolean =
+        runCatching { productWatches?.remove(id) ?: false }.getOrDefault(false)
 
     // Корзины у площадок для приложения нет: addToCart не переопределяем — навык сам положит товар
     // в список покупок Нова и оставит ссылку. Открывать браузер за человеком без просьбы нельзя.

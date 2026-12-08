@@ -52,6 +52,14 @@ object RuFormat {
         return "${date(z.toLocalDate(), today)} в ${time(z.toLocalTime())}"
     }
 
+    /** День недели словами: «в среду» — так его называют в ответах и заголовках. */
+    fun weekday(date: LocalDate): String = weekdayAcc(date)
+
+    private val SHORT_WEEKDAYS = listOf("пн", "вт", "ср", "чт", "пт", "сб", "вс")
+
+    /** День недели для подписей под графиком: «пн», «вт», … — коротко, чтобы влезало 30 дней. */
+    fun weekdayShort(date: LocalDate): String = SHORT_WEEKDAYS[date.dayOfWeek.value - 1]
+
     private fun weekdayAcc(date: LocalDate): String = when (weekday.format(date)) {
         "среда" -> "в среду"; "пятница" -> "в пятницу"; "суббота" -> "в субботу"
         "понедельник" -> "в понедельник"; "вторник" -> "во вторник"; "четверг" -> "в четверг"; "воскресенье" -> "в воскресенье"

@@ -3,6 +3,8 @@ package ai.nova.desktop.ui
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.ContextMenuArea
+import androidx.compose.foundation.ContextMenuItem
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -45,9 +47,12 @@ import ai.nova.desktop.DesktopContainer
 import ai.nova.desktop.voice.VoiceController
 import java.awt.GraphicsEnvironment
 
-private const val WIDGET_WIDTH = 176
-private const val WIDGET_HEIGHT = 200
-private const val ORB_SIZE = 104
+/** Верхняя и нижняя границы размера значка: меньше не попасть мышью, больше — заслоняет работу. */
+private const val WIDGET_MIN = 120
+private const val WIDGET_MAX = 320
+
+/** Высота окна чуть больше ширины: под сферой помещается подпись. */
+private fun widgetHeight(width: Int): Int = width + 44
 
 /**
  * Плавающий значок Нова на рабочем столе: прозрачный фон, только сфера и подпись.
@@ -61,19 +66,26 @@ fun DesktopWidget(c: DesktopContainer, dark: Boolean, accent: Accent, onOpen: ()
     val settings by c.settings.state.collectAsState()
     if (!settings.widgetOn) return
     val area = GraphicsEnvironment.getLocalGraphicsEnvironment().maximumWindowBounds
-    val saved = settings.widgetX?.let { x -> settings.widgetY?.let { y -> WindowPosition(x.dp, y.dp) } }
+    // Ширину значка человек задаёт сам: перетаскиванием края или в настройках. Окно создаётся
+    // один раз — пересоздание на каждое изменение настроек заставляло рабочий стол перерисовываться.
+    val width = settings.widgetSize.coerceIn(WIDGET_MIN, WIDGET_MAX)
+    val height = widgetHeight(width)
     val state = rememberWindowState(
-        size = DpSize(WIDGET_WIDTH.dp, WIDGET_HEIGHT.dp),
-        position = saved ?: WindowPosition(
-            (area.x + area.width - WIDGET_WIDTH - 24).dp,
-            (area.y + area.height - WIDGET_HEIGHT - 24).dp,
-        ),
+        size = DpSize(width.dp, height.dp),
+        position = settings.widgetX?.let { x -> settings.widgetY?.let { y -> WindowPosition(x.dp, y.dp) } }
+            ?: WindowPosition((area.x + area.width - width - 24).dp, (area.y + area.height - height - 24).dp),
     )
-    // Значок перетащили — запоминаем место, чтобы он вернулся туда же после перезапуска.
+    // Значок перетащили или растянули — запоминаем место и размер, чтобы он вернулся таким же.
     DisposableEffect(Unit) {
         onDispose {
-            (state.position as? WindowPosition.Absolute)?.let { pos ->
-                c.settings.update { it.copy(widgetX = pos.x.value.toInt(), widgetY = pos.y.value.toInt()) }
+            val pos = state.position as? WindowPosition.Absolute
+            val size = state.size.width.value.toInt().coerceIn(WIDGET_MIN, WIDGET_MAX)
+            c.settings.update {
+                it.copy(
+                    widgetX = pos?.x?.value?.toInt() ?: it.widgetX,
+                    widgetY = pos?.y?.value?.toInt() ?: it.widgetY,
+                    widgetSize = size,
+                )
             }
         }
     }
@@ -85,19 +97,22 @@ fun DesktopWidget(c: DesktopContainer, dark: Boolean, accent: Accent, onOpen: ()
         // Прозрачный фон — значок без рамки: видна только сфера. На части видеокарт Windows
         // прозрачность не рисуется, поэтому у сферы есть своя мягкая подложка.
         transparent = true,
-        resizable = false,
+        // Размер меняется перетаскиванием края окна — как у обычного окна на рабочем столе.
+        resizable = true,
         // Фокус не забираем: человек разговаривает, продолжая работать в других программах.
         focusable = false,
         alwaysOnTop = true,
     ) {
-        NovaTheme(dark, accent) { WidgetBody(c, onOpen, state) }
+        NovaTheme(dark, accent) { WidgetBody(c, onOpen, state, width, settings.widgetBackdrop) }
     }
 }
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalComposeUiApi::class)
 @Composable
-private fun WidgetBody(c: DesktopContainer, onOpen: () -> Unit, state: WindowState) {
+private fun WidgetBody(c: DesktopContainer, onOpen: () -> Unit, state: WindowState, width: Int, backdrop: Boolean) {
     val p = palette
+    val orbSize = (width * 0.62f).toInt()
+    val assistantName = c.settings.state.collectAsState().value.assistantName
     val voice by c.voice.state.collectAsState()
     val waiting by c.voice.waitingForName.collectAsState()
     var hovered by remember { mutableStateOf(false) }
@@ -135,21 +150,43 @@ private fun WidgetBody(c: DesktopContainer, onOpen: () -> Unit, state: WindowSta
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        Box(
-            Modifier
-                .size((ORB_SIZE + 28).dp)
-                .clip(CircleShape)
-                .background(p.background.copy(alpha = 0.55f))
-                .border(1.dp, p.outline.copy(alpha = 0.5f), CircleShape)
-                .pointerHoverIcon(PointerIcon.Hand)
-                .combinedClickable(
-                    onClick = { c.voice.toggle() },
-                    onDoubleClick = onOpen,
+        // Правый клик — настройки значка: размер, фон, звук, скрыть. Не нужно идти в окно программы.
+        ContextMenuArea(
+            items = {
+                listOf(
+                    ContextMenuItem("Открыть $assistantName") { onOpen() },
+                    ContextMenuItem(if (voice is VoiceController.State.Listening) "Замолчать" else "Слушать") { c.voice.toggle() },
+                    ContextMenuItem("Крупнее") { grow(c, width, 40) },
+                    ContextMenuItem("Мельче") { grow(c, width, -40) },
+                    ContextMenuItem(if (backdrop) "Без фона" else "Мягкий фон") {
+                        c.settings.update { it.copy(widgetBackdrop = !backdrop) }
+                    },
+                    ContextMenuItem("Скрыть значок") { c.settings.update { it.copy(widgetOn = false) } },
                 )
-                .padding(14.dp),
-            contentAlignment = Alignment.Center,
+            },
         ) {
-            Orb(ORB_SIZE.dp, level = level, mode = mode)
+            Box(
+                Modifier
+                    .size((orbSize + 28).dp)
+                    .clip(CircleShape)
+                    // Фона по умолчанию нет: раньше вокруг орба висел серый круг.
+                    .then(
+                        if (backdrop) {
+                            Modifier.background(p.background.copy(alpha = 0.55f)).border(1.dp, p.outline.copy(alpha = 0.5f), CircleShape)
+                        } else {
+                            Modifier
+                        },
+                    )
+                    .pointerHoverIcon(PointerIcon.Hand)
+                    .combinedClickable(
+                        onClick = { c.voice.toggle() },
+                        onDoubleClick = onOpen,
+                    )
+                    .padding(14.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Orb(orbSize.dp, level = level, mode = mode)
+            }
         }
         if (caption.isNotBlank()) {
             Text(
@@ -159,7 +196,7 @@ private fun WidgetBody(c: DesktopContainer, onOpen: () -> Unit, state: WindowSta
                 textAlign = TextAlign.Center,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.widthIn(max = (WIDGET_WIDTH - 16).dp)
+                modifier = Modifier.widthIn(max = (width - 16).dp)
                     .padding(top = 6.dp)
                     .clip(RoundedCornerShape(8.dp))
                     .background(p.background.copy(alpha = 0.66f))
@@ -167,4 +204,9 @@ private fun WidgetBody(c: DesktopContainer, onOpen: () -> Unit, state: WindowSta
             )
         }
     }
+}
+
+/** Размер значка из меню: шаг по 40 пикселей, в разумных пределах. */
+private fun grow(c: DesktopContainer, current: Int, delta: Int) {
+    c.settings.update { it.copy(widgetSize = (current + delta).coerceIn(WIDGET_MIN, WIDGET_MAX)) }
 }

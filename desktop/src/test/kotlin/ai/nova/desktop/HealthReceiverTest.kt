@@ -38,7 +38,7 @@ class HealthReceiverTest {
 
     private fun post(receiver: HealthReceiver, code: String?, body: String): HttpResponse<String> {
         val builder = HttpRequest.newBuilder()
-            .uri(URI.create("http://127.0.0.1:${HealthTransfer.PORT}${HealthTransfer.PATH}"))
+            .uri(URI.create("http://127.0.0.1:${receiver.boundPort}${HealthTransfer.PATH}"))
             .POST(HttpRequest.BodyPublishers.ofString(body))
         code?.let { builder.header(HealthTransfer.HEADER_CODE, it) }
         return HttpClient.newHttpClient().send(builder.build(), HttpResponse.BodyHandlers.ofString())
@@ -52,7 +52,8 @@ class HealthReceiverTest {
     @Test
     fun withoutCodeNothingIsAccepted() = runBlocking {
         val pc = device()
-        val receiver = HealthReceiver(pc.habits, scope)
+        // Свободный порт: иначе проверка попадёт в запущенную Нову и получит её ответ вместо нашего.
+        val receiver = HealthReceiver(pc.habits, scope, port = 0)
         receiver.start()
         try {
             val from = time.today().atStartOfDay(time.zone()).toInstant()
@@ -70,7 +71,7 @@ class HealthReceiverTest {
     @Test
     fun withCodeDataLandsInDatabase() = runBlocking {
         val pc = device()
-        val receiver = HealthReceiver(pc.habits, scope)
+        val receiver = HealthReceiver(pc.habits, scope, port = 0)
         receiver.start()
         try {
             val from = time.today().atStartOfDay(time.zone()).toInstant()

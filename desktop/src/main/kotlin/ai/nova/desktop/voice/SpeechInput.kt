@@ -149,6 +149,42 @@ class SpeechInput(private val dataDir: File) {
     }
 
     /**
+     * Ожидание имени: микрофон и распознаватель открываются один раз и слушают непрерывно.
+     *
+     * Раньше каждая фраза открывала и закрывала поток заново — на это уходили сотни миллисекунд,
+     * а в промежутке микрофон был закрыт, и сказанное имя терялось. Теперь поток живёт, пока не
+     * найдено слово-активатор ([isWake]) или пока не попросили остановиться.
+     *
+     * @return распознанная фраза с именем или null, если остановились без совпадения
+     */
+    fun listenForWakeWord(isWake: (String) -> Boolean, onLevel: (Float) -> Unit = {}): String? {
+        val m = loadModel() ?: throw IllegalStateException("Модель речи не установлена")
+        stopRequested = false
+        val line = AudioDevices.openCapture(deviceId, FORMAT)
+        Recognizer(m, RATE.toFloat()).use { rec ->
+            line.start()
+            try {
+                val buf = ByteArray(RATE / 10 * 2) // 100 мс
+                while (!stopRequested) {
+                    val n = line.read(buf, 0, buf.size)
+                    if (n <= 0) continue
+                    val level = rms(buf, n)
+                    val finished = rec.acceptWaveForm(buf, n)
+                    onLevel((level / 5000f).coerceIn(0f, 1f))
+                    if (!finished) continue
+                    val phrase = json(rec.result, "text")
+                    if (phrase.isNotEmpty() && isWake(phrase)) return phrase
+                }
+                // Микрофон отпустили посреди фразы — последний кусок ещё может содержать имя.
+                val tail = json(rec.finalResult, "text")
+                return tail.takeIf { it.isNotEmpty() && isWake(it) }
+            } finally {
+                runCatching { line.stop(); line.close() }
+            }
+        }
+    }
+
+    /**
      * Диктовка: слушает долго и отдаёт каждый готовый кусок текста отдельно — его сразу вставляем
      * в чужое окно, чтобы человек видел текст по мере речи, а не в конце.
      *
@@ -171,6 +207,7 @@ class SpeechInput(private val dataDir: File) {
                 var silentMs = 0
                 var spoke = false
                 var totalMs = 0
+                var lastPartial = ""
                 while (!stopRequested) {
                     val n = line.read(buf, 0, buf.size)
                     if (n <= 0) continue
@@ -178,9 +215,17 @@ class SpeechInput(private val dataDir: File) {
                     val level = rms(buf, n)
                     if (level > SPEECH_LEVEL) { spoke = true; silentMs = 0 } else silentMs += 100
                     if (rec.acceptWaveForm(buf, n)) {
-                        json(rec.result, "text").takeIf { it.isNotEmpty() }?.let(onPhrase)
+                        json(rec.result, "text").takeIf { it.isNotEmpty() }?.let { spoken ->
+                            spoke = true; silentMs = 0
+                            onPhrase(spoken)
+                        }
                     }
-                    onState((level / 5000f).coerceIn(0f, 1f), json(rec.partialResult, "partial"))
+                    val partial = json(rec.partialResult, "partial")
+                    // Микрофон бывает тихим: слова уже распознаны, а порог громкости не пройден.
+                    // Раньше такая диктовка обрывалась через восемь секунд — считаем речью любой разобранный текст.
+                    if (partial.isNotEmpty() && partial != lastPartial) { spoke = true; silentMs = 0 }
+                    lastPartial = partial
+                    onState((level / 5000f).coerceIn(0f, 1f), partial)
                     if (spoke && silentMs >= endSilenceMs) break
                     if (!spoke && totalMs >= NO_SPEECH_MS) break
                     if (totalMs >= maxMs) break
@@ -214,7 +259,8 @@ class SpeechInput(private val dataDir: File) {
         private val FORMAT = AudioFormat(RATE.toFloat(), 16, 1, true, false)
         private const val SPEECH_LEVEL = 700f
         private const val END_SILENCE_MS = 1200
-        private const val NO_SPEECH_MS = 8000
+        /** Сколько ждём первых слов: человек нажал сочетание и может собраться с мыслями. */
+        private const val NO_SPEECH_MS = 30_000
         private const val MAX_MS = 30_000
     }
 }

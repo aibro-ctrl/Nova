@@ -31,12 +31,14 @@ import ai.nova.core.remote.RemoteDataSource
 import ai.nova.core.search.SearchService
 import ai.nova.core.skills.SkillHost
 import ai.nova.core.skills.Skills
+import ai.nova.core.sync.PhoneCommands
 import ai.nova.core.sync.SyncEngine
 import ai.nova.core.sync.SyncStatus
 import ai.nova.core.util.Logger
 import ai.nova.core.util.SystemTimeSource
 import ai.nova.desktop.llm.LocalLlm
 import ai.nova.desktop.llm.LocalModel
+import ai.nova.desktop.llm.LocalModelBook
 import ai.nova.desktop.llm.LocalModels
 import ai.nova.desktop.voice.VoiceController
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
@@ -51,6 +53,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import java.io.File
 import java.util.Properties
@@ -101,27 +104,122 @@ class DesktopContainer(val dataDir: File = defaultDataDir()) {
         override fun cancel(reminderId: String) = Unit
     }
 
-    val device = DesktopDevice(store, time)
+    val music = MusicPlayer(settings = { settings.state.value }, browse = { url -> DeviceBrowser.open(url) }, openFile = { file -> DeviceBrowser.openFile(file) })
+    val device = DesktopDevice(store, time, music)
 
     val executor = ActionExecutor(
         store.notes, store.expenses, store.tasks, store.reminders, store.memories, search, resolver, scheduler, time, device,
         shopping = store.shopping, routines = store.routines, secrets = store.secrets,
-        userFacts = {
-            val st = settings.value
-            listOfNotNull(
-                st.userName.takeIf { it.isNotBlank() }?.let { "Имя: $it" },
-                st.city.takeIf { it.isNotBlank() }?.let { "Город: $it" },
-            )
-        },
+        userFacts = { profile().facts(time.today()) },
+        // Видео: платформу спрашиваем один раз, выбор запоминаем — как на телефоне.
+        videoPlatform = { ai.nova.core.assistant.VideoPlatform.fromId(settings.value.videoPlatform) },
+        onVideoPlatform = { platform -> settings.update { it.copy(videoPlatform = platform.id) } },
     )
 
-    private val skillHost = object : SkillHost {
+    /** Google Таблица: те же три значения, что на телефоне, — лист «Нова» с записями. */
+    val sheets: SheetsSyncDesktop by lazy { SheetsSyncDesktop(store, settings, secrets, http) }
+
+    /** «Найди телефон»: команда уходит телефону через аккаунт, он звонит при следующей синхронизации. */
+    val phoneCommands: PhoneCommands
+        get() = PhoneCommands({ PostgrestRemote(http, supabase) { force -> auth.accessToken(force) } }, { time.now() })
+
+    /** Каталоги площадок: те же прямые запросы к Wildberries и Ozon, что и на телефоне. */
+    private val shoppingSearch = ai.nova.core.shopping.ShoppingSearchService(http)
+
+    /** Поиск в интернете: им же Нова отвечает на «найди в интернете» — и ищет товары, когда каталог закрыт. */
+    private val webSearch = ai.nova.core.web.WebSearchService(http)
+
+    /** Товары, найденные обычным поиском: площадки закрыли каталог для программ, но не для выдачи. */
+    private val shoppingWeb = ai.nova.core.shopping.ShoppingWebFallback { q, limit -> webSearch.search(q, limit) }
+
+    val skillHost = object : SkillHost {
         override fun setUserName(name: String?) = settings.update { it.copy(userName = name.orEmpty()) }
         override fun setCity(city: String?) = settings.update { it.copy(city = city.orEmpty()) }
+        override suspend fun ringPhone(): Boolean =
+            auth.userId != null && phoneCommands.ring(deviceName())
         override suspend fun saveNote(title: String, content: String): Boolean = runCatching {
             store.notes.create(ai.nova.core.model.NoteKind.NOTE, title.take(120), content, listOf("поиск"))
             true
         }.getOrDefault(false)
+
+        /**
+         * Поиск товаров на площадке: каталоги Ozon и Wildberries с компьютера не открываются (у них нет
+         * открытого доступа), поэтому страницу поиска открываем в браузере — цены и наличие человек видит
+         * на сайте, а Нова не выдумывает их.
+         */
+        override fun setBirthday(birthday: ai.nova.core.personal.Birthday?) =
+            settings.update { it.copy(birthday = birthday?.iso().orEmpty(), ageYears = if (birthday == null) it.ageYears else 0) }
+
+        override fun userSizes(): ai.nova.core.shopping.BodySizes =
+            ai.nova.core.shopping.BodySizes.of(settings.value.shoeSize, settings.value.topSize, settings.value.bottomSize)
+
+        override fun setBodySize(kind: ai.nova.core.shopping.BodySizeKind, value: String) = settings.update {
+            val v = value.trim().take(8)
+            when (kind) {
+                ai.nova.core.shopping.BodySizeKind.SHOES -> it.copy(shoeSize = v)
+                ai.nova.core.shopping.BodySizeKind.TOP -> it.copy(topSize = v)
+                ai.nova.core.shopping.BodySizeKind.BOTTOM -> it.copy(bottomSize = v)
+            }
+        }
+
+        override fun setAgeYears(years: Int?) =
+            settings.update { it.copy(ageYears = years ?: 0, birthday = if (years != null) "" else it.birthday) }
+
+        /**
+         * Страницу поиска компьютер сам не открывает: человек просил список товаров, а не новое окно
+         * браузера с чужой страницей. Ссылка остаётся нажимаемой в ответе — открывает её он сам.
+         */
+        override suspend fun openShoppingUrl(url: String): Boolean = false
+
+        override suspend fun webSearch(query: String, limit: Int): List<ai.nova.core.web.WebHit> =
+            withContext(Dispatchers.IO) { runCatching { webSearch.search(query, limit) }.getOrDefault(emptyList()) }
+
+        /**
+         * Поиск товаров на компьютере: раньше его не было вовсе, и любая просьба о покупке кончалась
+         * «каталог не открылся». Теперь каталог спрашивается так же, как на телефоне.
+         */
+        override suspend fun searchProducts(query: ai.nova.core.shopping.ShoppingQuery): ai.nova.core.shopping.ShoppingSearchResult =
+            withContext(Dispatchers.IO) {
+                val direct = runCatching { shoppingSearch.search(query) }.getOrElse { e ->
+                    ai.nova.core.util.Logger.w("Shopping", "каталог площадок не ответил", e)
+                    ai.nova.core.shopping.ShoppingSearchResult(query = query, results = emptyList())
+                }
+                if (direct.products.isNotEmpty()) return@withContext direct
+                // Каталог закрыт: ищем карточки обычным поиском в интернете — человеку нужен список, а не окно.
+                val wanted = query.marketplaces.ifEmpty { ai.nova.core.shopping.Marketplace.entries.toSet() }
+                val fromWeb = runCatching { shoppingWeb.search(query, wanted) }.getOrElse { e ->
+                    ai.nova.core.util.Logger.w("Shopping", "поиск в интернете не удался", e)
+                    emptyList()
+                }
+                val results = wanted.map { marketplace ->
+                    val web = fromWeb.firstOrNull { it.marketplace == marketplace }
+                    val known = direct.results.firstOrNull { it.marketplace == marketplace }
+                    ai.nova.core.shopping.MarketplaceResult(
+                        marketplace = marketplace,
+                        products = known?.products.orEmpty() + web?.products.orEmpty(),
+                        // Товары нашлись — значит площадка ответила, и жаловаться не на что.
+                        error = if (!web?.products.isNullOrEmpty()) null else known?.error,
+                        status = known?.status ?: ai.nova.core.shopping.IntegrationStatus.SEARCH_ONLY,
+                    )
+                }
+                val merged = ai.nova.core.shopping.ShoppingSearchResult(
+                    query = query,
+                    results = results,
+                    products = results.flatMap { it.products },
+                )
+                if (merged.products.isEmpty()) direct else merged
+            }
+
+        // Отслеживание товаров: список проверок — в базе устройства, как и на телефоне.
+        override suspend fun productWatches(): List<ai.nova.core.shopping.ProductWatch> = store.productWatches.watches()
+
+        override suspend fun saveProductWatch(watch: ai.nova.core.shopping.ProductWatch): Boolean = runCatching {
+            store.productWatches.save(watch)
+            true
+        }.getOrDefault(false)
+
+        override suspend fun removeProductWatch(id: String): Boolean =
+            runCatching { store.productWatches.remove(id) }.getOrDefault(false)
     }
 
     // --- AI -----------------------------------------------------------------------
@@ -237,6 +335,36 @@ class DesktopContainer(val dataDir: File = defaultDataDir()) {
 
     // --- Локальная модель ---------------------------------------------------------
 
+    /** Свои модели, которые человек добавил сам: репозитории Hugging Face и файлы .gguf с диска. */
+    val customModels: List<LocalModel> get() = LocalModelBook.decode(settings.value.localModels)
+
+    /** Всё, что можно выбрать: готовые модели и добавленные человеком. */
+    val localModels: List<LocalModel> get() = LocalModelBook.catalog(customModels)
+
+    /** Добавить свою модель (повторно ту же не добавляем). Возвращает false, если места уже нет. */
+    fun addCustomModel(model: LocalModel): Boolean {
+        val current = customModels
+        if (current.size >= LocalModelBook.LIMIT) return false
+        val next = current.filterNot { it.id == model.id } + model
+        settings.update { it.copy(localModels = LocalModelBook.encode(next), localModelId = model.id) }
+        return true
+    }
+
+    /** Убрать свою модель из списка. Файл на диске остаётся у человека. */
+    fun removeCustomModel(model: LocalModel) {
+        val next = customModels.filterNot { it.id == model.id }
+        val wasSelected = settings.value.localModelId == model.id
+        settings.update {
+            it.copy(
+                localModels = LocalModelBook.encode(next),
+                localModelId = if (wasSelected) LocalModels.DEFAULT.id else it.localModelId,
+                // Выключенную модель не оставляем включённой: её файла в списке больше нет.
+                localModelOn = if (wasSelected) false else it.localModelOn,
+            )
+        }
+        if (wasSelected) llm.stop()
+    }
+
     /**
      * Включить локальную модель: скачать llama.cpp и файл модели (если нужно) и запустить сервер.
      * Прогресс виден в настройках — [LocalLlm.state].
@@ -261,10 +389,48 @@ class DesktopContainer(val dataDir: File = defaultDataDir()) {
         llm.stop()
     }
 
+    /**
+     * Профиль человека: имя, город и день рождения. Настройки — источник правды, память — только
+     * место, откуда профиль добирается при первом запуске новой версии.
+     */
+    fun profile(): ai.nova.core.personal.UserProfile = settings.value.let {
+        ai.nova.core.personal.UserProfile(
+            name = it.userName, city = it.city,
+            birthday = ai.nova.core.personal.Birthday.fromIso(it.birthday),
+            ageYears = it.ageYears.takeIf { a -> a > 0 },
+        )
+    }
+
+    /** Сохранить профиль целиком — из окна настроек. */
+    fun saveProfile(p: ai.nova.core.personal.UserProfile) = settings.update {
+        it.copy(
+            userName = p.name.trim().take(40),
+            city = p.city.trim().take(60),
+            birthday = p.birthday?.iso().orEmpty(),
+            ageYears = p.ageYears?.coerceIn(1, 120) ?: 0,
+        )
+    }
+
+    /**
+     * Имя, город и день рождения раньше лежали в памяти общими записями. Переносим их в профиль
+     * и убираем ставшие дублем записи: в промпт они больше не попадают дважды.
+     */
+    fun adoptProfileFromMemory() = scope.launch {
+        val items = runCatching { store.memories.all() }.getOrDefault(emptyList())
+        val found = ai.nova.core.personal.ProfilePrefill.fromMemory(items.map { it.id to it.content })
+        val current = profile()
+        val merged = current.fillFrom(found.profile)
+        if (merged != current) saveProfile(merged)
+        found.usedMemoryIds.forEach { id -> runCatching { store.memories.delete(id) } }
+    }
+
     fun assistantSettings(): AssistantSettings = settings.value.let {
         AssistantSettings(
             assistantName = it.assistantName, useAI = aiReady, dialogMode = it.dialogMode,
             userName = it.userName.ifBlank { null }, city = it.city.ifBlank { null }, persona = Persona.of(it.persona),
+            birthday = ai.nova.core.personal.Birthday.fromIso(it.birthday),
+            ageYears = it.ageYears.takeIf { a -> a > 0 },
+            reviewSections = ai.nova.core.review.ReviewSection.parse(it.reviewSections),
             webMode = ai.nova.core.web.WebMode.of(it.webMode),
         )
     }
@@ -513,9 +679,14 @@ class DesktopContainer(val dataDir: File = defaultDataDir()) {
     }
 
     init {
+        // Строки здоровья, осевшие в заметках от старых сборок, убираем при запуске — до первой синхронизации.
+        scope.launch { runCatching { store.purgeForeignRows() } }
+        // Профиль добираем из памяти один раз: дальше он живёт в настройках.
+        adoptProfileFromMemory()
+
         // Модель была включена в прошлый раз — поднимаем её в фоне, не задерживая окно.
         val s = settings.value
-        if (s.localModelOn) scope.launch { llm.start(LocalModels.byId(s.localModelId)) }
+        if (s.localModelOn) scope.launch { llm.start(LocalModels.byId(s.localModelId, customModels)) }
 
         // Аккаунт и обмен с телефоном: восстанавливаем сессию и сразу подтягиваем изменения.
         scope.launch {
@@ -523,6 +694,14 @@ class DesktopContainer(val dataDir: File = defaultDataDir()) {
             if (auth.state.value is AuthState.SignedIn) {
                 auth.userId?.let { dataKeys.restore(it) }
                 syncNow()
+            }
+        }
+        // Google Таблица: раз в полчаса дублируем записи в лист, если пользователь это включил.
+        scope.launch {
+            while (isActive) {
+                val st = settings.value
+                if (st.sheetsOn) runCatching { sheets.sync() }
+                kotlinx.coroutines.delay(SHEETS_PERIOD_MS)
             }
         }
         // Пока приложение открыто, раз в десять минут забираем изменения с телефона.
@@ -547,6 +726,8 @@ class DesktopContainer(val dataDir: File = defaultDataDir()) {
     companion object {
         /** Как часто подтягивать изменения с телефона, пока окно открыто. */
         private const val SYNC_PERIOD_MS = 10 * 60 * 1000L
+        /** Google Таблица отвечает медленно и лимитирована — синхронизируем реже обмена с телефоном. */
+        private const val SHEETS_PERIOD_MS = 30 * 60 * 1000L
 
         /** Постоянный id этого компьютера в списке устройств аккаунта. */
         private const val DEVICE_ID = "sync_device_id"

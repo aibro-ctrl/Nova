@@ -39,7 +39,7 @@ class AgentMigrationTest {
                 driver.execute(null, "INSERT INTO shopping_item(id, list_name, text, done, created_at, updated_at) VALUES ('s1', 'Покупки', 'Молоко', 0, 1, 1)", 0)
                 driver.execute(null, "PRAGMA user_version = 3", 0)
 
-                assertEquals(8, NovaDatabase.Schema.version, "версия схемы выросла на миграциях 3.sqm–7.sqm")
+                assertEquals(9, NovaDatabase.Schema.version, "версия схемы выросла на миграциях 3.sqm–8.sqm")
                 NovaDatabase.Schema.migrate(driver, 3, NovaDatabase.Schema.version)
                 assertTrue(names(driver, "agent%").containsAll(listOf("agent_task", "agent_step", "agent_context")))
                 // 4.sqm: количество и источник у пунктов списка покупок, рецепты и сессии готовки.
@@ -67,6 +67,8 @@ class AgentMigrationTest {
                     QueryResult.Value(cursor.getLong(0))
                 }, 0).value
                 assertEquals(1L, habitUpdated, "старым записям здоровья метка времени берётся из замера")
+                // 8.sqm: отслеживание товаров — своя таблица, старые базы получают её пустой.
+                assertTrue(names(driver, "product_watch").contains("product_watch"))
                 val kept = driver.executeQuery(null, "SELECT text FROM shopping_item WHERE id = 's1'", { cursor ->
                     cursor.next()
                     QueryResult.Value(cursor.getString(0))

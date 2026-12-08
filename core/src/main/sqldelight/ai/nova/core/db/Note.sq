@@ -44,3 +44,7 @@ SELECT count(*) FROM note WHERE deleted = 0 AND kind = ?;
 
 deleteAll:
 DELETE FROM note;
+
+-- Удаление строки без надгробия: чистим чужое, что попало в заметки по ошибке.
+deleteById:
+DELETE FROM note WHERE id = ?;

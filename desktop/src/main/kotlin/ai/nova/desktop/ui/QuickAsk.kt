@@ -1,8 +1,6 @@
 package ai.nova.desktop.ui
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -17,6 +15,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Mic
@@ -145,11 +144,12 @@ private fun QuickAskBody(
         VoiceController.State.Idle -> null
     }
 
-    Box(
-        Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface, RoundedCornerShape(20.dp)).padding(18.dp),
-        contentAlignment = Alignment.TopStart,
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(20.dp),
+        modifier = Modifier.fillMaxWidth(),
     ) {
-        Column(Modifier.fillMaxWidth()) {
+        Column(Modifier.fillMaxWidth().padding(18.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(
                     value = input,
@@ -170,7 +170,15 @@ private fun QuickAskBody(
                 )
                 Spacer(Modifier.width(6.dp))
                 IconButton(onClick = { c.voice.toggle() }) {
-                    Icon(if (listening) Icons.Rounded.Stop else Icons.Rounded.Mic, contentDescription = "Голос")
+                    Icon(
+                        if (listening) Icons.Rounded.Stop else Icons.Rounded.Mic,
+                        contentDescription = "Голос",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+                // Закрыть окно можно и мышью: раньше был только Esc, а окно без рамки — крестика нет.
+                IconButton(onClick = onClose) {
+                    Icon(Icons.Rounded.Close, contentDescription = "Закрыть", tint = MaterialTheme.colorScheme.onSurface)
                 }
             }
 

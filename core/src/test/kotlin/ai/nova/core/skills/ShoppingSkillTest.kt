@@ -122,15 +122,17 @@ class ShoppingSkillTest {
     }
 
     @Test
-    fun `без товаров оставляет ссылку на поиск, а не открывает браузер`() = runTest {
+    fun `без товаров открывает поиск на площадке`() = runTest {
         val host = Host().apply { result = emptyList() }
         val (e, skills) = env(host)
         val out = assertIs<SkillOutcome.Say>(skills.handle("купи корм для кошки до 1000", e.settings, null))
-        assertTrue(host.opened.isEmpty())
+        // «Каталог не открылся» больше не тупик: Нова сама открывает страницу поиска.
+        assertEquals(1, host.opened.size)
+        assertTrue(host.opened.single().contains("wildberries.ru"))
         assertTrue(out.products.isEmpty())
-        // Ссылка остаётся в истории: человек откроет её сам, когда захочет.
+        assertTrue(out.text.contains("в браузере"))
+        // Ссылка без адреса целиком: остаётся нажимаемой в истории.
         assertTrue(out.link!!.contains("wildberries.ru"))
-        assertTrue(out.text.contains("по ссылке"))
     }
 
     @Test
@@ -200,8 +202,8 @@ class ShoppingSkillTest {
         val (e, skills) = env(host)
         val out = assertIs<SkillOutcome.Say>(skills.handle("хочу кеды Puma 46 размер до 10 тысяч", e.settings, null))
         assertTrue(out.products.isEmpty())
-        assertTrue(out.text.contains("не открылся") || out.text.contains("по ссылке"))
-        assertTrue(host.opened.isEmpty())
+        assertTrue(out.text.contains("не открылся") || out.text.contains("в браузере"))
+        assertEquals(1, host.opened.size)
         assertTrue(out.link!!.contains("wildberries.ru"))
     }
 

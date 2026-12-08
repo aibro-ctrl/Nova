@@ -2,6 +2,7 @@ import org.jetbrains.compose.desktop.application.dsl.TargetFormat
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import java.net.URI
 import java.security.MessageDigest
+import java.util.Properties
 
 plugins {
     alias(libs.plugins.kotlin.jvm)
@@ -60,11 +61,16 @@ val writeVersionResource = tasks.register("writeVersionResource") {
 }
 
 /**
- * Адрес и публичный ключ Supabase — те же, что у Android-клиента: по умолчанию из gradle.properties,
- * переопределяются переменными окружения SUPABASE_URL / SUPABASE_ANON_KEY (CI) или -P.
+ * Адрес и публичный ключ Supabase — те же, что у Android-клиента: из переменных окружения
+ * SUPABASE_URL / SUPABASE_ANON_KEY (CI), из -P или из local.properties. В репозитории их нет.
  */
+val localProps: Properties = Properties().apply {
+    val file = rootProject.file("local.properties")
+    if (file.exists()) file.inputStream().use { load(it) }
+}
+
 fun property(name: String): String =
-    (System.getenv(name) ?: providers.gradleProperty(name).orNull ?: "").trim()
+    (System.getenv(name) ?: providers.gradleProperty(name).orNull ?: localProps.getProperty(name) ?: "").trim()
 
 val supabaseUrl: String = property("SUPABASE_URL").ifEmpty { property("nova.supabaseUrl") }
 val supabaseAnonKey: String = property("SUPABASE_ANON_KEY").ifEmpty { property("nova.supabaseKey") }

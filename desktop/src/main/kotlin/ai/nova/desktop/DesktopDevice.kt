@@ -39,7 +39,12 @@ import javax.imageio.ImageIO
  * заряд батареи, яркость, сайты и поиск, будильник и помодоро (напоминаниями), выгрузка таблиц.
  * Звонки, сообщения, фонарик и прочее телефонное здесь честно не поддерживаются.
  */
-class DesktopDevice(private val store: LocalStore, private val time: TimeSource) : DeviceController {
+class DesktopDevice(
+    private val store: LocalStore,
+    private val time: TimeSource,
+    /** Музыка: своя папка или сервис в браузере — человек выбирает в настройках. */
+    private val music: MusicPlayer? = null,
+) : DeviceController {
     private val windows = System.getProperty("os.name").orEmpty().lowercase().contains("win")
     private val home = File(System.getProperty("user.home"))
 
@@ -84,8 +89,18 @@ class DesktopDevice(private val store: LocalStore, private val time: TimeSource)
             if (browse("https://yandex.ru/search/?text=" + enc(command.query))) DeviceResult("Ищу «${command.query}».") else DeviceResult("Не получилось открыть браузер.", ok = false)
         is DeviceCommand.Navigate ->
             if (browse("https://yandex.ru/maps/?text=" + enc(command.destination))) DeviceResult("Открываю карту: ${command.destination}.") else DeviceResult("Не получилось открыть карту.", ok = false)
-        is DeviceCommand.Play ->
-            if (browse("https://www.youtube.com/results?search_query=" + enc(command.query))) DeviceResult("Ищу «${command.query}» на YouTube.") else DeviceResult("Не получилось открыть браузер.", ok = false)
+        is DeviceCommand.Play -> {
+            // Музыка уходит в выбранный источник (папка, Звук, Яндекс Музыка), видео — на YouTube.
+            val player = music
+            if (!command.youtube && command.platform == null && player != null) {
+                val (phrase, ok) = player.play(command.query)
+                DeviceResult(phrase, ok = ok)
+            } else if (browse("https://www.youtube.com/results?search_query=" + enc(command.query))) {
+                DeviceResult("Ищу «${command.query}» на YouTube.")
+            } else {
+                DeviceResult("Не получилось открыть браузер.", ok = false)
+            }
+        }
         is DeviceCommand.Timer -> {
             // Своих таймеров в Windows нет — ставим напоминание Нова, оно всплывёт окном со звуком.
             val at = time.now().plusSeconds(command.seconds.toLong())

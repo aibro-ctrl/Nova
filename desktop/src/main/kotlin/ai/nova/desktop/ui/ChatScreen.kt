@@ -24,6 +24,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -226,8 +227,12 @@ private fun MessageRow(m: ConversationMessage) {
             // Ссылки на источники хранятся в тексте сообщения теми же строками, что и на телефоне:
             // показываем их отдельными нажимаемыми строками, а из пузыря убираем.
             val references = remember(m.content) { ai.nova.core.web.CitationManager.parse(m.content) }
+            // Карточки товаров в истории закодированы служебными строками: на компьютере показываем их
+            // отдельными строками со ссылками, а из пузыря убираем — иначе человек видит «#товар#…».
+            val cards = remember(m.content) { ai.nova.core.shopping.ShoppingCards.decode(m.content) }
             val body = remember(m.content, references) {
-                if (references.isEmpty()) m.content else ai.nova.core.web.CitationManager.strip(m.content)
+                val text = if (references.isEmpty()) cards.text else ai.nova.core.web.CitationManager.strip(m.content)
+                if (cards.products.isEmpty()) text else ai.nova.core.shopping.ShoppingCards.decode(text).text
             }
             Box(
                 Modifier.clip(shape)
@@ -242,6 +247,7 @@ private fun MessageRow(m: ConversationMessage) {
                     )
                 }
             }
+            if (cards.products.isNotEmpty()) ProductList(cards.products)
             if (references.isNotEmpty()) SourcesList(references)
             Row(Modifier.height(24.dp).padding(top = 4.dp, start = 4.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(time, style = MaterialTheme.typography.labelSmall)
@@ -271,6 +277,27 @@ private fun SourcesList(references: List<ai.nova.core.web.WebSource>) {
                 style = MaterialTheme.typography.labelMedium.copy(color = p.accent),
                 modifier = Modifier.padding(top = 2.dp).clip(RoundedCornerShape(4.dp)).clickable(enabled = ok) {
                     runCatching { java.awt.Desktop.getDesktop().browse(java.net.URI(ref.url)) }
+                },
+            )
+        }
+    }
+}
+
+/** Найденные товары: название, цена и площадка открывают карточку в браузере одним нажатием. */
+@Composable
+private fun ProductList(products: List<ai.nova.core.shopping.ShoppingProduct>) {
+    val p = palette
+    Column(Modifier.padding(top = 6.dp, start = 6.dp).widthIn(max = 620.dp)) {
+        Text("Товары", style = MaterialTheme.typography.labelMedium.copy(color = p.muted))
+        products.forEachIndexed { i, product ->
+            val ok = remember(product.url) { runCatching { java.awt.Desktop.isDesktopSupported() }.getOrDefault(false) }
+            Text(
+                "${i + 1}. ${product.speechTitle} — ${product.priceLabel} · ${product.marketplace.title}",
+                style = MaterialTheme.typography.labelMedium.copy(color = p.accent),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = 2.dp).clip(RoundedCornerShape(4.dp)).clickable(enabled = ok) {
+                    runCatching { java.awt.Desktop.getDesktop().browse(java.net.URI(product.url)) }
                 },
             )
         }

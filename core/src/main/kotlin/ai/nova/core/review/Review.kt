@@ -72,8 +72,11 @@ class Review(
         else -> " (как на прошлой неделе)"
     }
 
-    /** Итоги последних 7 дней и сравнение с предыдущими семью. */
-    suspend fun week(): String {
+    /**
+     * Итоги последних 7 дней и сравнение с предыдущими семью. [sections] — что человек хочет слышать:
+     * набор задаётся в настройках («Сценарии» → «Итоги недели»), по умолчанию — всё.
+     */
+    suspend fun week(sections: Set<ReviewSection> = ReviewSection.ALL): String {
         val zone = time.zone()
         val today = time.today()
         val from = today.minusDays(6)
@@ -97,7 +100,7 @@ class Review(
         val parts = ArrayList<String>()
         val sumNow = spent(spentNow)
         val sumBefore = spent(spentBefore)
-        if (sumNow > 0) {
+        if (ReviewSection.MONEY in sections && sumNow > 0) {
             val top = spentNow.filter { it.category != ExpenseCategories.INCOME && it.currency == "RUB" }.groupBy { it.category }
                 .mapValues { (_, l) -> l.sumOf { it.amountMinor } }.maxByOrNull { it.value }
             val cmp = when {
@@ -107,17 +110,20 @@ class Review(
                 else -> " — примерно как на прошлой неделе"
             }
             parts += "Потрачено ${rub(sumNow)}$cmp." + (top?.let { " Больше всего — ${it.key.lowercase()}: ${rub(it.value)}." } ?: "")
-        } else parts += "Трат за неделю не записано."
-        parts += (if (doneNow > 0) "Закрыто задач: $doneNow" else "Закрытых задач нет") + trend(doneNow.toDouble(), doneBefore.toDouble(), "больше", "меньше") + "."
-        if (moodNow.isNotEmpty()) {
+        } else if (ReviewSection.MONEY in sections) parts += "Трат за неделю не записано."
+        if (ReviewSection.TASKS in sections) {
+            parts += (if (doneNow > 0) "Закрыто задач: $doneNow" else "Закрытых задач нет") +
+                trend(doneNow.toDouble(), doneBefore.toDouble(), "больше", "меньше") + "."
+        }
+        if (ReviewSection.MOOD in sections && moodNow.isNotEmpty()) {
             val avg = Math.round(moodNow.average() * 10) / 10.0
             parts += "Среднее настроение — ${fmt(avg)} из 5" + (if (moodBefore.isNotEmpty()) trend(avg, Math.round(moodBefore.average() * 10) / 10.0, "лучше", "хуже") else "") + "."
         }
-        if (waterDays.isNotEmpty()) {
+        if (ReviewSection.WATER in sections && waterDays.isNotEmpty()) {
             val avg = waterDays.values.map { d -> d.sumOf { it.amount } }.average()
             parts += "Воды в среднем ${fmt(Math.round(avg * 10) / 10.0)} стакана в день."
         }
-        if (habits.isNotEmpty()) {
+        if (ReviewSection.HABITS in sections && habits.isNotEmpty()) {
             parts += "Привычки: " + habits.entries.joinToString(", ") { (name, l) ->
                 "$name — ${RuFormat.count(l.map { it.at.atZone(zone).toLocalDate() }.distinct().size, "день", "дня", "дней")}"
             } + "."

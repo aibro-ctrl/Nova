@@ -330,6 +330,15 @@ object ShoppingIntent {
         return null
     }
 
+    /**
+     * Низ одежды (джинсы, брюки, шорты) или верх (свитер, куртка, футболка). От этого зависит,
+     * какой размер подставить: у низа и верха одежды размеры разные.
+     */
+    fun isBottom(text: String): Boolean {
+        val t = RuTokenizer.normalize(text)
+        return BOTTOM_WORDS.any { it in t }
+    }
+
     fun size(text: String): String? {
         val t = RuTokenizer.normalize(text)
         SIZE.find(t)?.let { return it.groupValues[1].uppercase() }
@@ -347,6 +356,11 @@ object ShoppingIntent {
         }
         return null
     }
+
+    /** Вещи, которые закрывают низ: у них свой размер. */
+    private val BOTTOM_WORDS = listOf(
+        "джинс", "брюк", "штан", "шорт", "юбк", "легинс", "лосин", "чинос", "карго",
+    )
 
     /** Размеры одежды и обуви, которые называют словами: от 14-го до 70-го. */
     private val SIZE_RANGE = 14..70

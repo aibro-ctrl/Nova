@@ -33,6 +33,11 @@ interface SyncableTable {
     fun accepts(payload: JsonObject): Boolean = true
     /** Новая таблица: если на сервере её нет (старая схема Supabase), ошибка не прерывает синхронизацию остальных. */
     val optionalRemote: Boolean get() = false
+    /**
+     * Сервер не знает этой таблицы (миграцию ещё не применяли). Таблица может перейти на старую схему,
+     * чтобы данные продолжали синхронизироваться, а не пропадали молча.
+     */
+    fun remoteMissing() {}
     suspend fun dirtyRows(): List<SyncRow>
     suspend fun row(id: String): SyncRow?
     /** Все строки, включая удалённые (надгробия): для резервной копии. */

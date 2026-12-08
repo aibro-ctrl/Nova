@@ -64,10 +64,15 @@ class LocalLlm(private val root: File) {
     /** Модель скачана и может отвечать (сервер уже поднят). */
     fun isReady(): Boolean = ready
 
-    fun modelFile(model: LocalModel) = File(modelsDir, model.fileName)
+    /** Свой файл берём там, где он лежит у человека, скачанный — из папки данных Нова. */
+    fun modelFile(model: LocalModel): File =
+        if (model.fromDisk) File(model.localPath) else File(modelsDir, model.fileName)
 
-    fun modelDownloaded(model: LocalModel): Boolean =
-        modelFile(model).let { it.exists() && (model.size <= 0 || it.length() == model.size) }
+    fun modelDownloaded(model: LocalModel): Boolean = modelFile(model).let { file ->
+        if (!file.isFile) return false
+        // У своей модели размер мог не совпасть с заявленным — ей верим по факту наличия файла.
+        model.size <= 0 || model.fromDisk || file.length() == model.size
+    }
 
     /** Сборка llama.cpp уже распакована и запускается на этой машине. */
     fun binaryInstalled(): Boolean = executable() != null
@@ -112,6 +117,7 @@ class LocalLlm(private val root: File) {
     /** Скачать модель (если её ещё нет). */
     suspend fun installModel(model: LocalModel, onProgress: (Long, Long) -> Unit = { _, _ -> }) {
         if (modelDownloaded(model)) return
+        if (model.fromDisk) throw IllegalStateException("Файл модели не найден: ${model.localPath}")
         Downloader.fetch(model.urls, modelFile(model), model.sha256, model.size) { done, total ->
             _state.value = State.Working("Скачиваю ${model.title}", done, total)
             onProgress(done, total)
@@ -167,9 +173,10 @@ class LocalLlm(private val root: File) {
     }
 
     /** Удалить файл модели с диска (освободить место). */
+    /** Удалить файл модели с диска. Свой файл человека не трогаем — его убирает он сам. */
     fun delete(model: LocalModel) {
         if (running == model) stopServer()
-        modelFile(model).delete()
+        if (!model.fromDisk) modelFile(model).delete()
         if (!ready) _state.value = State.Off
     }
 

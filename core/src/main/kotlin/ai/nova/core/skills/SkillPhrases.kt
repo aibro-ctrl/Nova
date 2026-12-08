@@ -54,6 +54,13 @@ sealed interface SkillCommand {
     data class SetName(val name: String) : SkillCommand
     data object AskName : SkillCommand
     data class SetCity(val city: String) : SkillCommand
+    /** «Мой день рождения 5 мая 1990» — профиль, а не память. */
+    data class SetBirthday(val birthday: ai.nova.core.personal.Birthday) : SkillCommand
+    /** «Мне 35 лет» — когда дату рождения не называют. */
+    data class SetAge(val years: Int) : SkillCommand
+    /** «Сколько мне лет», «когда у меня день рождения». */
+    data object AskAge : SkillCommand
+    /** «Что ты обо мне знаешь» — весь профиль разом. */
     data class StartGame(val game: Game?) : SkillCommand
     data class Tale(val request: Tales.Request) : SkillCommand
     /** Праздники, именины, приметы — встроенный календарь. */
@@ -70,6 +77,12 @@ sealed interface SkillCommand {
     data class ShoppingCart(val text: String) : SkillCommand
     /** «Что ты помнишь о покупках», «забудь размер обуви». */
     data class ShoppingMemory(val forget: String?) : SkillCommand
+    /** «Следи за часами Samsung не дороже 5000» — ежедневная проверка новых товаров. */
+    data class ProductWatchStart(val query: ShoppingQuery) : SkillCommand
+    /** «Мои отслеживания», «за чем следишь». */
+    data object ProductWatchList : SkillCommand
+    /** «Хватит следить за часами»; null — убрать все отслеживания. */
+    data class ProductWatchStop(val text: String?) : SkillCommand
 }
 
 enum class AlmanacKind { HOLIDAY, NEXT_HOLIDAY, WHEN_HOLIDAY, NAME_DAY, NAME_DAY_OF, OMEN }
@@ -91,6 +104,7 @@ object SkillPhrases {
         if (t.isEmpty()) return null
         profile(t, text)?.let { return it }
         places(t, text)?.let { return it }
+        productWatch(t, text)?.let { return it }
         shopping(t, text)?.let { return it }
         find(t)?.let { return it }
         // «Добавь 3 минуты к таймеру» — это продление, а не запись; проверяем до записи.
@@ -778,6 +792,18 @@ object SkillPhrases {
             val city = m.groupValues.drop(1).firstOrNull { it.isNotBlank() }?.trim()?.trim(',', '.') ?: return null
             if (city.length in 2..40) return SkillCommand.SetCity(city.split(' ').joinToString(" ") { w -> w.replaceFirstChar { it.uppercase() } })
         }
+        // «Сколько мне лет», «когда у меня день рождения».
+        if (rx("""^(?:а\s+)?сколько\s+мне\s+лет$|^когда\s+(?:у\s+меня\s+)?(?:день\s+рождения|др|мой\s+день\s+рождения)$|^какой\s+у\s+меня\s+возраст$""").containsMatchIn(t)) {
+            return SkillCommand.AskAge
+        }
+        // «Мой день рождения 5 мая 1990», «я родилась 5 мая», «запомни, день рождения 12 марта».
+        Regex("""(?iu)^(?:запомни[,]?\s+(?:что\s+)?|запиши[,]?\s+(?:что\s+)?)?(?:(?:мой|моя)?\s*(?:день\s+рождения|др)\s*[—-]?\s*|я\s+родил(?:ся|ась)\s+)(.+)$""").find(o)?.let { m ->
+            ai.nova.core.personal.Birthday.parse(m.groupValues[1])?.let { return SkillCommand.SetBirthday(it) }
+        }
+        // «Мне 35 лет» — возраст без даты.
+        Regex("""(?iu)^(?:запомни[,]?\s+(?:что\s+)?)?мне\s+(\d{1,3})\s*(?:лет|года|год)?$""").find(o)?.let { m ->
+            m.groupValues[1].toIntOrNull()?.takeIf { it in 1..120 }?.let { return SkillCommand.SetAge(it) }
+        }
         return null
     }
 
@@ -890,6 +916,65 @@ object SkillPhrases {
         if (category == ShoppingCategory.FOOD && marketplaces == null && !SHOP_IN_STORE.containsMatchIn(t)) return null
         return SkillCommand.Shopping(ShoppingIntent.parse(original))
     }
+
+    /**
+     * Отслеживание товаров: «следи за часами самсунг не дороже 5 тысяч», «что отслеживаешь»,
+     * «хватит следить за часами». Стоит до разбора покупки: иначе «следи за часами» стало бы обычным поиском.
+     */
+    fun productWatch(t: String, original: String): SkillCommand? {
+        if (WATCH_STOP.containsMatchIn(t)) {
+            return SkillCommand.ProductWatchStop(WATCH_STOP.replace(t, " ").trim().ifBlank { null })
+        }
+        if (WATCH_LIST.containsMatchIn(t)) return SkillCommand.ProductWatchList
+        val trigger = WATCH_START.find(t) ?: return null
+        // «следи за ценой на …», «следи за появлением новых …» — служебные слова не часть названия товара.
+        var rest = WATCH_START.replaceFirst(t, " ").trim()
+        var guard = 0
+        while (guard++ < 6) {
+            val word = rest.substringBefore(' ')
+            val trimmed = WATCH_LEAD[word] ?: break
+            rest = rest.removePrefix(word).trim().removePrefix(trimmed).trim()
+        }
+        if (rest.isBlank()) {
+            // Просто «следи» — за тем, что искали в прошлый раз. Слова берём из исходной фразы, если они есть.
+            val spoken = WATCH_ONLY.matches(t)
+            return SkillCommand.ProductWatchStart(ShoppingQuery(text = if (spoken) "" else original))
+        }
+        return SkillCommand.ProductWatchStart(ShoppingIntent.parse(rest))
+    }
+
+    /** Начало просьбы о слежении. */
+    private val WATCH_START = rx(
+        """^(?:нова[,!]?\s*)?(?:следи|следить|отслеживай|отслеживать|отследи|мониторь|мониторить|присматривай|присматривать|проверяй|проверять)\b""",
+    )
+
+    /** «Следи» без ничего после — значит «за прошлой покупкой». */
+    private val WATCH_ONLY = rx(
+        """^(?:нова[,!]?\s*)?(?:по)?(?:следи|следить|отслеживай|отслеживать|отследи|мониторь|присматривай|проверяй)(?:\s+(?:за\s+)?(?:этим|этой|новыми|новые|ценами|ценой|товаром))?\s*[.!]?$""",
+    )
+
+    /** Служебные слова после «следи»: что именно отслеживать — понятно из товара, а не из них. */
+    private val WATCH_LEAD = mapOf(
+        "за" to "за", "по" to "по", "на" to "на", "в" to "в",
+        "ценой" to "", "цену" to "", "ценами" to "", "цена" to "",
+        "товаром" to "", "товарами" to "", "товар" to "", "товары" to "", "товара" to "",
+        "новыми" to "", "новые" to "", "новинками" to "", "новинок" to "",
+        "появлением" to "", "появлению" to "", "появлении" to "", "продаже" to "", "продажу" to "",
+        "объявлениями" to "", "объявления" to "", "снижением" to "", "скидками" to "", "наличием" to "",
+        "этим" to "", "этой" to "", "тем" to "", "этот" to "",
+    )
+
+    /** Просьба перестать следить: «хватит следить», «убери отслеживание часов». */
+    private val WATCH_STOP = rx(
+        """(?:хватит|перестань|перестаньте|прекрати|не\s+нужно|не\s+надо|убери|удали|отмени)\s+(?:больше\s+)?(?:следить|отслеживать|отслеживание|отслеживания|наблюдать|проверять|мониторить)\b""",
+    )
+
+    /** «Мои отслеживания», «что отслеживаешь», «за чем следишь». */
+    private val WATCH_LIST = rx(
+        """(?:мои\s+отслеживания|список\s+отслеживаний|какие\s+(?:есть\s+)?отслеживания|""" +
+            """за\s+чем\s+(?:ты\s+)?следишь|что\s+(?:ты\s+)?(?:отслеживаешь|мониторишь)|""" +
+            """какие\s+товары\s+(?:ты\s+)?отслеживаешь|покажи\s+отслеживания)""",
+    )
 
     /**
      * Покупка названа прямо: «купи», «закажи», «где купить», «в магазине». Только с такими словами

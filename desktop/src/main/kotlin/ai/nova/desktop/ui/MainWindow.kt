@@ -37,6 +37,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -72,8 +73,9 @@ fun MainWindow(c: DesktopContainer, systemDark: Boolean, section: Section, onSec
         chatOpen = false
         onSection(Section.SETTINGS)
     }
+    val look by c.settings.state.collectAsState()
     Box(Modifier.fillMaxSize()) {
-        OrganicBackground(intensity = 0.55f)
+        AppBackground(look.backgroundPhoto)
         Column(Modifier.fillMaxSize()) {
             AnimatedContent(
                 targetState = section to chatOpen,

@@ -47,10 +47,25 @@ class HabitStore(
     dispatcher: CoroutineDispatcher,
 ) : SqlTableBase(db, stamp, bus, dispatcher) {
 
-    override val remoteTable = "notes"
+    /**
+     * Своя таблица журнала: раньше здоровье ехало строками «заметок» (в Supabase не было отдельной таблицы),
+     * и шаги приходилось отфильтровывать от заметок вручную. С миграцией 20261209000000_habits у журнала
+     * своя таблица; на старом сервере её нет — тогда обмен идёт по заметкам, как раньше, и остальное не ломается.
+     */
+    /** На сервере без миграции журнала ещё нет — тогда работаем по-старому, строками «заметок». */
+    private var legacyNotes = false
+
+    override val remoteTable: String get() = if (legacyNotes) "notes" else "habits"
+    override val optionalRemote = true
+    /** Ключ остался «health»: так же называются курсор синхронизации, переключатель и раздел в резервной копии. */
     override val syncKey = "health"
 
-    override fun accepts(payload: JsonObject): Boolean = HealthNotes.isHealth(payload)
+    override fun remoteMissing() {
+        legacyNotes = true
+    }
+
+    /** В своей таблице лежит только здоровье: чужих строк здесь не бывает. В «заметках» — бывают. */
+    override fun accepts(payload: JsonObject): Boolean = if (legacyNotes) HealthNotes.isHealth(payload) else true
     private val q get() = db.habitLogQueries
 
     suspend fun log(kind: String, name: String, amount: Double, at: Instant): HabitEntry = io {
@@ -109,8 +124,15 @@ class HabitStore(
 
     override suspend fun write(payload: JsonObject, dirty: Boolean, syncedUpdatedAt: Long?, expectedLocalUpdatedAt: Long?, guard: Boolean) {
         val id = payload.str("id") ?: return
-        // В таблице «заметки» лежат и настоящие заметки: в журнал здоровья берём только свои строки.
-        val entry = HealthNotes.parse(payload.str("content")) ?: return
+        // Старые строки приходили из «заметок» текстом с меткой: такие тоже принимаем и раскладываем по полям.
+        val legacy = if (payload.str("content") != null) HealthNotes.parse(payload.str("content")) else null
+        val kind = payload.str("kind") ?: legacy?.kind ?: return
+        val entry = legacy ?: HealthNotes.Entry(
+            kind = kind,
+            name = payload.str("name").orEmpty(),
+            amount = payload.double("amount") ?: 0.0,
+            at = payload.instant("at") ?: Instant.ofEpochMilli(0),
+        )
         val at = entry.at
         val row = HabitRow(
             id = id,
@@ -131,24 +153,37 @@ class HabitStore(
         }
     }
 
-    /**
-     * Строка здоровья в формате заметки: заметки уже синхронизируются, и серверу не нужно ничего нового.
-     * Метка в тексте не даёт «заметкам» принять её за свою, а нам — потерять её среди чужих строк.
-     */
-    private fun HabitRow.toSyncRow() = SyncRow(
-        id, updated_at, deleted == 1L, dirty == 1L, synced_updated_at,
-        jsonOf(
-            "id" to id,
-            "kind" to "note",
-            "title" to HealthNotes.TITLE,
-            "content" to HealthNotes.text(kind, name, amount, Instant.ofEpochMilli(at)),
-            "tags" to emptyList<String>(),
-            "pinned" to false,
-            "created_at" to Instant.ofEpochMilli(updated_at),
-            "updated_at" to Instant.ofEpochMilli(updated_at),
-            "deleted" to (deleted == 1L),
-        ),
-    )
+    /** Строка журнала как есть: вид записи, значение, время и подпись источника. */
+    private fun HabitRow.toSyncRow(): SyncRow = when {
+        // Сервер ещё не знает таблицы журнала: едем строкой «заметки» с меткой в тексте.
+        legacyNotes -> SyncRow(
+            id, updated_at, deleted == 1L, dirty == 1L, synced_updated_at,
+            jsonOf(
+                "id" to id,
+                "kind" to "note",
+                "title" to HealthNotes.TITLE,
+                "content" to HealthNotes.text(kind, name, amount, Instant.ofEpochMilli(at)),
+                "tags" to emptyList<String>(),
+                "pinned" to false,
+                "created_at" to Instant.ofEpochMilli(updated_at),
+                "updated_at" to Instant.ofEpochMilli(updated_at),
+                "deleted" to (deleted == 1L),
+            ),
+        )
+        else -> SyncRow(
+            id, updated_at, deleted == 1L, dirty == 1L, synced_updated_at,
+            jsonOf(
+                "id" to id,
+                "kind" to kind,
+                "name" to name,
+                "amount" to amount,
+                "at" to Instant.ofEpochMilli(at),
+                "created_at" to Instant.ofEpochMilli(at),
+                "updated_at" to Instant.ofEpochMilli(updated_at),
+                "deleted" to (deleted == 1L),
+            ),
+        )
+    }
 }
 
 /** Что сказал человек про привычки и здоровье. */

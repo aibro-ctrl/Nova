@@ -74,8 +74,7 @@ data class ShoppingQuery(
     fun questions(profile: ShoppingFacts): List<ShoppingQuestion> {
         val out = ArrayList<ShoppingQuestion>()
         if (category.needsSize && size == null) {
-            val saved = if (category == ShoppingCategory.SHOES) profile.shoeSize else profile.clothesSize
-            out += ShoppingQuestion(ShoppingQuestion.Kind.SIZE, saved)
+            out += ShoppingQuestion(ShoppingQuestion.Kind.SIZE, profile.sizeFor(category, text))
         }
         if (category == ShoppingCategory.PET && subject == null) {
             out += ShoppingQuestion(ShoppingQuestion.Kind.SUBJECT, profile.petKind)
@@ -95,12 +94,56 @@ data class ShoppingQuestion(val kind: Kind, val suggestion: String? = null) {
  */
 data class ShoppingFacts(
     val shoeSize: String? = null,
+    /** Общий размер одежды — запасной вариант, если верх и низ не заполнены. */
     val clothesSize: String? = null,
+    val topSize: String? = null,
+    val bottomSize: String? = null,
     val preferredBrands: List<String> = emptyList(),
     val petKind: String? = null,
 ) {
+    /**
+     * Размер для этой покупки. У одежды он зависит от вещи: джинсы и брюки — низ, свитер и куртка — верх.
+     * Пусто — размеров не знаем, и Нова спросит.
+     */
+    fun sizeFor(category: ShoppingCategory, text: String): String? = when (category) {
+        ShoppingCategory.SHOES -> shoeSize
+        ShoppingCategory.CLOTHES, ShoppingCategory.OUTERWEAR ->
+            if (ShoppingIntent.isBottom(text)) bottomSize ?: clothesSize else topSize ?: clothesSize
+        else -> null
+    }
+
+    /** Профиль главнее памяти: размеры, заполненные в профиле, человек указал осознанно. */
+    fun withProfile(sizes: BodySizes): ShoppingFacts = copy(
+        shoeSize = sizes.shoeSize ?: shoeSize,
+        topSize = sizes.topSize ?: topSize,
+        bottomSize = sizes.bottomSize ?: bottomSize,
+    )
+
     companion object {
         /** Группы фактов, которые имеет смысл запоминать между покупками. */
-        val LONG_TERM = setOf("shoe_size", "clothes_size", "preferred_brand", "pet_kind", "preferred_color")
+        val LONG_TERM = setOf("shoe_size", "clothes_size", "top_size", "bottom_size", "preferred_brand", "pet_kind", "preferred_color")
+    }
+}
+
+/** Какой именно размер: у обуви, верха и низа одежды они разные. */
+enum class BodySizeKind { SHOES, TOP, BOTTOM }
+
+/**
+ * Размеры человека из профиля (настройки, не память): обувь, верх и низ одежды.
+ * Пустая строка — не заполнено.
+ */
+data class BodySizes(
+    val shoeSize: String? = null,
+    val topSize: String? = null,
+    val bottomSize: String? = null,
+) {
+    val isEmpty: Boolean get() = shoeSize == null && topSize == null && bottomSize == null
+
+    companion object {
+        fun of(shoe: String?, top: String?, bottom: String?): BodySizes = BodySizes(
+            shoeSize = shoe?.trim()?.takeIf { it.isNotEmpty() },
+            topSize = top?.trim()?.takeIf { it.isNotEmpty() },
+            bottomSize = bottom?.trim()?.takeIf { it.isNotEmpty() },
+        )
     }
 }

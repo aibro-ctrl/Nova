@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -164,6 +165,16 @@ data class AppSettings(
     val userName: String = "",
     /** Город для погоды, если геолокация недоступна. */
     val city: String = "",
+    /** День рождения: `1990-05-05` или `--05-05`, если год не назвали. */
+    val birthday: String = "",
+    /** Возраст, когда дату рождения не назвали; 0 — не задан. */
+    val ageYears: Int = 0,
+    /** Размеры для поиска товаров: обувь, верх и низ одежды. Пусто — Нова спросит один раз. */
+    val shoeSize: String = "",
+    val topSize: String = "",
+    val bottomSize: String = "",
+    /** Что включать в «Итоги недели»: money,tasks,mood,water,habits; пусто — всё. */
+    val reviewSections: String = "",
     val wakeWordEnabled: Boolean = false,
     val dialogModeEnabled: Boolean = true,
     val sttMode: SttMode = SttMode.AUTO,
@@ -326,6 +337,12 @@ class SettingsRepository(context: Context, scope: CoroutineScope) : ProfileSync 
         val novaVoice = stringPreferencesKey("nova_voice")
         val userName = stringPreferencesKey("user_name")
         val city = stringPreferencesKey("city")
+        val birthday = stringPreferencesKey("birthday")
+        val ageYears = intPreferencesKey("age_years")
+        val shoeSize = stringPreferencesKey("shoe_size")
+        val topSize = stringPreferencesKey("top_size")
+        val bottomSize = stringPreferencesKey("bottom_size")
+        val reviewSections = stringPreferencesKey("review_sections")
         val autoUpdate = booleanPreferencesKey("auto_update")
         val novaCloud = booleanPreferencesKey("nova_cloud")
         val lockEnabled = booleanPreferencesKey("lock_enabled")
@@ -412,6 +429,12 @@ class SettingsRepository(context: Context, scope: CoroutineScope) : ProfileSync 
             novaVoice = p[K.novaVoice] ?: ai.nova.app.voice.NovaVoiceModels.DEFAULT,
             userName = p[K.userName].orEmpty(),
             city = p[K.city].orEmpty(),
+            birthday = p[K.birthday].orEmpty(),
+            ageYears = p[K.ageYears] ?: 0,
+            shoeSize = p[K.shoeSize].orEmpty(),
+            topSize = p[K.topSize].orEmpty(),
+            bottomSize = p[K.bottomSize].orEmpty(),
+            reviewSections = p[K.reviewSections].orEmpty(),
             wakeWordEnabled = p[K.wake] ?: false,
             dialogModeEnabled = p[K.dialog] ?: true,
             sttMode = SttMode.fromId(p[K.sttMode]) ?: if (p[K.legacyOfflineStt] == true) SttMode.OFFLINE else SttMode.AUTO,
@@ -575,8 +598,28 @@ class SettingsRepository(context: Context, scope: CoroutineScope) : ProfileSync 
     suspend fun setTtsAutoEngine(v: String) = store.edit { it[K.ttsAutoEngine] = v }
     suspend fun setVoiceMode(v: String) = store.edit { it[K.voiceMode] = v }
     suspend fun setNovaVoice(v: String) = store.edit { it[K.novaVoice] = v }
-    suspend fun setUserName(v: String) = store.edit { it[K.userName] = v.trim().take(40) }
-    suspend fun setCity(v: String) = store.edit { it[K.city] = v.trim().take(60) }
+    // Имя и город — часть общего профиля: правка на телефоне доезжает до компьютера.
+    suspend fun setUserName(v: String) = store.edit { it[K.userName] = v.trim().take(40); it.touchProfile() }
+    suspend fun setCity(v: String) = store.edit { it[K.city] = v.trim().take(60); it.touchProfile() }
+
+    suspend fun setBirthday(iso: String) = store.edit {
+        it[K.birthday] = iso.trim().take(10)
+        if (iso.isNotBlank()) it[K.ageYears] = 0
+        it.touchProfile()
+    }
+
+    // Размеры — тоже часть профиля: они нужны поиску товаров на любом устройстве.
+    suspend fun setShoeSize(v: String) = store.edit { it[K.shoeSize] = v.trim().take(8); it.touchProfile() }
+    suspend fun setTopSize(v: String) = store.edit { it[K.topSize] = v.trim().take(8); it.touchProfile() }
+    suspend fun setBottomSize(v: String) = store.edit { it[K.bottomSize] = v.trim().take(8); it.touchProfile() }
+
+    suspend fun setAgeYears(years: Int) = store.edit {
+        it[K.ageYears] = years.coerceIn(0, 120)
+        if (years > 0) it[K.birthday] = ""
+        it.touchProfile()
+    }
+
+    suspend fun setReviewSections(value: String) = store.edit { it[K.reviewSections] = value.take(120) }
     suspend fun setVoiceStyle(pitch: Float, rate: Float) = store.edit { it[K.pitch] = pitch.coerceIn(0.5f, 2f); it[K.rate] = rate.coerceIn(0.5f, 2f) }
     suspend fun setAutoUpdate(v: Boolean) = store.edit { it[K.autoUpdate] = v }
     suspend fun setNovaCloud(v: Boolean) = store.edit { it[K.novaCloud] = v }
@@ -613,6 +656,15 @@ class SettingsRepository(context: Context, scope: CoroutineScope) : ProfileSync 
         val primary = s.primaryProvider ?: s.provider(s.aiOrder.first())
         return buildJsonObject {
             put("assistant_name", s.assistantName)
+            // Имя владельца и город едут вместе с профилем: на компьютере эти поля заполнятся сами.
+            put("user_name", s.userName)
+            put("city", s.city)
+            // День рождения и возраст — часть профиля: заполнили на телефоне, появились на компьютере.
+            put("birthday", s.birthday)
+            put("age_years", s.ageYears)
+            put("shoe_size", s.shoeSize)
+            put("top_size", s.topSize)
+            put("bottom_size", s.bottomSize)
             put("ai_provider", primary.type.id)
             put("ai_model", primary.model)
             put("ai_endpoint", primary.endpoint)
@@ -628,6 +680,13 @@ class SettingsRepository(context: Context, scope: CoroutineScope) : ProfileSync 
         val updated = s("updated_at")?.let { runCatching { OffsetDateTime.parse(it).toInstant().toEpochMilli() }.getOrNull() } ?: System.currentTimeMillis()
         store.edit { p ->
             s("assistant_name")?.takeIf { it.isNotBlank() }?.let { p[K.name] = it }
+            s("user_name")?.takeIf { it.isNotBlank() }?.let { p[K.userName] = it }
+            s("city")?.takeIf { it.isNotBlank() }?.let { p[K.city] = it }
+            s("birthday")?.let { p[K.birthday] = it }
+            s("age_years")?.toIntOrNull()?.let { p[K.ageYears] = it.coerceIn(0, 120) }
+            s("shoe_size")?.let { p[K.shoeSize] = it.take(8) }
+            s("top_size")?.let { p[K.topSize] = it.take(8) }
+            s("bottom_size")?.let { p[K.bottomSize] = it.take(8) }
             AIProviderType.fromIdOrNull(s("ai_provider"))?.let { type ->
                 // Основной провайдер из профиля — первым в списке; остальные включённые остаются запасными.
                 p.saveOrder(listOf(type) + p.order().filter { it != type })

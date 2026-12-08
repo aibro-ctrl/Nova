@@ -6,6 +6,7 @@ import ai.nova.core.model.NoteKind
 import ai.nova.core.sync.FakeSupabase
 import ai.nova.core.sync.HealthNotes
 import ai.nova.core.sync.SyncEngine
+import ai.nova.core.util.Ids
 import ai.nova.core.util.FixedTimeSource
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import kotlinx.coroutines.Dispatchers
@@ -16,6 +17,7 @@ import java.time.ZoneId
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import ai.nova.core.db.Note as NoteRow
 
 /**
  * Здоровье в синхронизации: телефон собрал шаги и сон — компьютер их получил и хранит.
@@ -106,6 +108,19 @@ class HealthSyncTest {
 
         assertEquals(1, pc.notes.all(null).size)
         assertEquals(0.5, pc.habits.since(from, "water").single().amount)
+    }
+
+    /** Строки здоровья, осевшие в заметках старой сборкой, приходят как заметки «Здоровье» — их надо убрать. */
+    @Test fun staleHealthRowsLeaveTheNotesList() = runTest {
+        val store = device()
+        val now = time.now().toEpochMilli()
+        val content = HealthNotes.text(Vitals.STEPS, "счётчик телефона", 5_143.0, Instant.parse("2026-12-07T10:49:57Z"))
+        store.db.noteQueries.upsert(NoteRow(Ids.newId(), "note", HealthNotes.TITLE, content, "[]", 0, now, now, 0, 0, now))
+        store.notes.create(NoteKind.NOTE, "Список покупок", "молоко", emptyList())
+
+        assertEquals(1, store.purgeForeignRows(), "мусорная строка найдена")
+        assertEquals(listOf("Список покупок"), store.notes.all(null).map { it.title })
+        assertEquals(0, store.purgeForeignRows(), "повторная чистка ничего не находит")
     }
 
     @Test fun healthTextIsReadableAndMarked() {

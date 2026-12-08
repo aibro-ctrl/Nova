@@ -11,9 +11,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -24,8 +26,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Backup
+import androidx.compose.material.icons.rounded.TableChart
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
@@ -37,6 +41,8 @@ import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.NewReleases
+import androidx.compose.material.icons.rounded.Keyboard
+import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Person
@@ -78,9 +84,13 @@ import ai.nova.core.model.Routine
 import ai.nova.desktop.AppVersion
 import ai.nova.desktop.Autostart
 import ai.nova.desktop.DesktopContainer
+import ai.nova.desktop.MusicSource
+import ai.nova.desktop.GlobalHotkey
 import ai.nova.desktop.DesktopSettings
 import ai.nova.desktop.UpdateChecker
 import ai.nova.desktop.llm.LocalLlm
+import ai.nova.desktop.llm.HuggingFaceCatalog
+import ai.nova.desktop.llm.LocalModelBook
 import ai.nova.desktop.llm.LocalModels
 import ai.nova.desktop.voice.AudioDevice
 import ai.nova.desktop.voice.AudioDevices
@@ -93,16 +103,20 @@ import kotlin.system.exitProcess
 import java.awt.FileDialog
 import java.awt.Frame
 import java.io.File
+import javax.swing.JFileChooser
 import java.time.LocalDate
 
 /** Разделы настроек — слева списком, как в «Параметрах» Windows 11. */
 enum class SettingsSection(val title: String, val subtitle: String, val icon: ImageVector) {
     ACCOUNT("Аккаунт", "Связка с телефоном по QR-коду", Icons.Rounded.QrCode2),
-    PROFILE("Профиль", "Имена, город, характер", Icons.Rounded.Person),
+    PROFILE("Профиль", "Имя, город, день рождения, размеры", Icons.Rounded.Person),
     VOICE("Голос и речь", "Русский голос Нова, микрофон", Icons.Rounded.RecordVoiceOver),
     AI("AI", "Облачный помощник для свободных вопросов", Icons.Rounded.AutoAwesome),
     REMINDERS("Напоминания и запуск", "Окно поверх программ, звук, автозапуск", Icons.Rounded.NotificationsActive),
+    HOTKEYS("Горячие клавиши", "Вызов Нова из любой программы", Icons.Rounded.Keyboard),
     ROUTINES("Сценарии", "Несколько команд одной фразой", Icons.Rounded.PlaylistPlay),
+    MUSIC("Музыка", "Своя папка, Звук или Яндекс Музыка", Icons.Rounded.LibraryMusic),
+    GOOGLE("Google", "Таблица с записями, как на телефоне", Icons.Rounded.TableChart),
     APPEARANCE("Оформление", "Тема и цвет", Icons.Rounded.Palette),
     BACKUP("Резервная копия", "Перенос с телефона и обратно", Icons.Rounded.Backup),
     ABILITIES("Что умеет Нова", "Команды и примеры", Icons.Rounded.Lightbulb),
@@ -142,7 +156,10 @@ fun SettingsScreen(c: DesktopContainer, initial: SettingsSection = SettingsSecti
                         item { LocalAiSection(c, s) }
                     }
                     SettingsSection.REMINDERS -> item { RemindersSection(c, s) }
+                    SettingsSection.HOTKEYS -> item { HotkeysSection(c, s) }
                     SettingsSection.ROUTINES -> item { RoutinesSection(c, s) }
+                    SettingsSection.MUSIC -> item { MusicSection(c, s) }
+                    SettingsSection.GOOGLE -> item { GoogleSection(c, s) }
                     SettingsSection.APPEARANCE -> item { AppearanceSection(c, s) }
                     SettingsSection.BACKUP -> item { BackupSection(c, s) }
                     SettingsSection.ABILITIES -> item { AbilitiesSection(s) }
@@ -181,11 +198,11 @@ private fun SectionChip(item: SettingsSection, selected: Boolean, onClick: () ->
 
 /** Строка настройки с переключателем — короче, чем ToggleRow, для групп. */
 @Composable
-private fun Hint(text: String, modifier: Modifier = Modifier) =
+internal fun Hint(text: String, modifier: Modifier = Modifier) =
     Text(text, style = MaterialTheme.typography.bodySmall, modifier = modifier.padding(top = 8.dp))
 
 @Composable
-private fun Banner(ok: Boolean, text: String) {
+internal fun Banner(ok: Boolean, text: String) {
     val p = palette
     Row(
         Modifier.padding(top = 14.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp)).background((if (ok) p.success else p.danger).copy(alpha = 0.1f)).padding(12.dp),
@@ -193,6 +210,55 @@ private fun Banner(ok: Boolean, text: String) {
     ) {
         Icon(if (ok) Icons.Rounded.CheckCircle else Icons.Rounded.ErrorOutline, null, tint = if (ok) p.success else p.danger, modifier = Modifier.size(18.dp))
         Text(text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(start = 10.dp))
+    }
+}
+
+// ---------------------------------------------------------------- Горячие клавиши
+
+/**
+ * Сочетания задаются строкой: «Ctrl+Alt+Space». Состояние регистрации показываем честно —
+ * если сочетание заняла другая программа, человек увидит это здесь, а не будет гадать.
+ */
+@Composable
+private fun HotkeysSection(c: DesktopContainer, s: DesktopSettings.Values) {
+    val state = GlobalHotkey.lastState
+    val problem = GlobalHotkey.lastProblem
+    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Panel {
+            SectionLabel("Из любой программы")
+            HotkeyField(
+                "Быстрый вопрос",
+                s.hotkeyAsk,
+                { v -> c.settings.update { it.copy(hotkeyAsk = v.take(40)) } },
+                hint = "Нажали на поле — нажмите сочетание и подтвердите. По умолчанию Ctrl+Alt+Space.",
+                onCaptureChange = { recording -> if (recording) GlobalHotkey.pause() else GlobalHotkey.resume() },
+            )
+            Spacer(Modifier.height(12.dp))
+            HotkeyField(
+                "Диктовка в активное окно",
+                s.hotkeyDictate,
+                { v -> c.settings.update { it.copy(hotkeyDictate = v.take(40)) } },
+                hint = "По умолчанию Ctrl+Alt+D. Запишите сочетание так же — нажатием.",
+                onCaptureChange = { recording -> if (recording) GlobalHotkey.pause() else GlobalHotkey.resume() },
+            )
+            when (state) {
+                GlobalHotkey.State.ON -> Hint("Сочетания включены — Нова отвечает, даже когда свёрнута в трей.")
+                GlobalHotkey.State.PARTIAL, GlobalHotkey.State.FAILED ->
+                    Text(
+                        problem ?: "Сочетания не включились. Смените их на другие — например, с Shift.",
+                        style = MaterialTheme.typography.bodySmall.copy(color = palette.danger),
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                GlobalHotkey.State.UNSUPPORTED ->
+                    Hint("Глобальные сочетания есть в версии для Windows. Здесь те же действия — в меню значка на панели задач.")
+                GlobalHotkey.State.IDLE -> Hint("Сочетания включатся при следующем запуске Нова.")
+            }
+            Hint(
+                "Сочетание записывается нажатием: нажмите на поле, зажмите Ctrl, Alt или Win и нажмите клавишу, " +
+                    "потом «Сохранить». Нужен хотя бы Ctrl, Alt или Win — иначе сочетание перехватит обычный ввод. " +
+                    "Пока идёт запись, глобальные сочетания отпускаются, поэтому можно записать даже то, что уже занято.",
+            )
+        }
     }
 }
 
@@ -212,7 +278,48 @@ private fun ProfileSection(c: DesktopContainer, s: DesktopSettings.Values) {
                 Field(s.userName, { v -> c.settings.update { it.copy(userName = v.take(40)) } }, "Как вас называть", "Например, Аня", modifier = Modifier.weight(1f))
                 Field(s.city, { v -> c.settings.update { it.copy(city = v.take(60)) } }, "Город для погоды", "Например, Казань", modifier = Modifier.weight(1f))
             }
-            Hint("Можно и голосом: «называй меня Лёша», «я живу в Казани».")
+            val birthday = ai.nova.core.personal.Birthday.fromIso(s.birthday)
+            val today = LocalDate.now()
+            Row(horizontalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.padding(top = 12.dp)) {
+                Field(
+                    birthday?.text().orEmpty(),
+                    { v ->
+                        val typed = v.trim()
+                        if (typed.isEmpty()) c.settings.update { it.copy(birthday = "") }
+                        else ai.nova.core.personal.Birthday.parse(typed)?.let { b -> c.settings.update { it.copy(birthday = b.iso(), ageYears = 0) } }
+                    },
+                    "День рождения",
+                    "Например: 5 мая 1990",
+                    modifier = Modifier.weight(1f),
+                )
+                Field(
+                    s.ageYears.takeIf { a -> a > 0 }?.toString().orEmpty(),
+                    { v ->
+                        val years = v.filter { it.isDigit() }.take(3).toIntOrNull()?.takeIf { it in 1..120 } ?: 0
+                        c.settings.update { it.copy(ageYears = if (birthday == null) years else 0) }
+                    },
+                    "Возраст",
+                    if (birthday != null) "Считается из даты" else "Например: 35",
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            val age = c.profile().age(today)
+            if (age != null) Text(
+                "Сейчас $age ${ai.nova.core.assistant.RuFormat.count(age, "год", "года", "лет")}.",
+                style = MaterialTheme.typography.labelSmall.copy(color = palette.muted),
+                modifier = Modifier.padding(top = 6.dp),
+            )
+            Hint("Можно и голосом: «называй меня Лёша», «я живу в Казани», «мой день рождения 5 мая 1990».")
+            Hint("Эти данные Нова берёт из профиля, а не из памяти: одна запись — никаких дублей.")
+        }
+        Panel {
+            SectionLabel("Размеры для покупок")
+            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                Field(s.shoeSize, { v -> c.settings.update { it.copy(shoeSize = v.trim().take(8)) } }, "Обувь", "42 или 42,5", modifier = Modifier.weight(1f))
+                Field(s.topSize, { v -> c.settings.update { it.copy(topSize = v.trim().take(8)) } }, "Верх одежды", "S, M, L или 48", modifier = Modifier.weight(1f))
+                Field(s.bottomSize, { v -> c.settings.update { it.copy(bottomSize = v.trim().take(8)) } }, "Низ одежды", "46 или M", modifier = Modifier.weight(1f))
+            }
+            Hint("Нужны, когда просите «найди кеды» или «найди джинсы»: Нова подставит ваш размер и не спросит его снова. Размеры приезжают и с телефона — профиль общий.")
         }
         Panel {
             SectionLabel("Характер")
@@ -221,172 +328,6 @@ private fun ProfileSection(c: DesktopContainer, s: DesktopSettings.Values) {
             // Пример сразу показывает разницу: «деловая» и «шутливая» звучат по-разному на одном и том же деле.
             Hint("Так это звучит: «" + Persona.of(s.persona).sample + "»")
         }
-    }
-}
-
-// ---------------------------------------------------------------- Голос
-
-@Composable
-private fun VoiceSection(c: DesktopContainer, s: DesktopSettings.Values) {
-    val p = palette
-    val scope = rememberCoroutineScope()
-    var testing by remember { mutableStateOf(false) }
-    fun test() {
-        if (testing) return
-        testing = true
-        scope.launch(Dispatchers.IO) {
-            runCatching { c.voice.say("Привет! Я ${s.assistantName}. Так звучит мой голос.") }
-            testing = false
-        }
-    }
-    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Panel {
-            ToggleRow("Отвечать голосом", "${s.assistantName} произносит ответы на голосовые вопросы", s.voiceReplies) { v -> c.settings.update { it.copy(voiceReplies = v) } }
-            ToggleRow("Диалоговый режим", "Если ${s.assistantName} спросила — сразу слушаю ответ, нажимать не нужно", s.dialogMode) { v -> c.settings.update { it.copy(dialogMode = v) } }
-            ToggleRow(
-                "Ждать имя «${s.assistantName}»",
-                "Микрофон слушает в фоне: скажите «${s.assistantName}, …» и говорите дальше, не нажимая кнопок",
-                s.wakeWord,
-            ) { v ->
-                c.settings.update { it.copy(wakeWord = v) }
-                if (v) c.voice.startWakeWord() else c.voice.stopWakeWord()
-            }
-            ToggleRow(
-                "Значок на рабочем столе",
-                "Прозрачный кружок поверх окон: нажали — говорите, двойной щелчок открывает ${s.assistantName}",
-                s.widgetOn,
-            ) { v -> c.settings.update { it.copy(widgetOn = v) } }
-            Hint("Микрофон — кнопка в чате или Ctrl+Пробел с любой вкладки. Речь распознаётся прямо на компьютере, без интернета.")
-        }
-        Panel {
-            SectionLabel("Ответы и интернет")
-            val mode = ai.nova.core.web.WebMode.of(s.webMode)
-            FlowChips(
-                options = ai.nova.core.web.WebMode.entries.map { it to it.title },
-                selected = mode,
-                onSelect = { picked -> c.settings.update { it.copy(webMode = picked.id) } },
-            )
-            Hint(mode.hint + " По умолчанию ${s.assistantName} отвечает своими знаниями и идёт в интернет только тогда, когда их не хватает.")
-        }
-        Panel {
-            SectionLabel("Устройства")
-            var devices by remember { mutableStateOf<Pair<List<AudioDevice>, List<AudioDevice>>?>(null) }
-            var refresh by remember { mutableStateOf(0) }
-            LaunchedEffect(refresh) { devices = withContext(Dispatchers.IO) { AudioDevices.inputs() to AudioDevices.outputs() } }
-            val list = devices
-            if (list == null) {
-                Text("Ищу микрофоны и колонки…", style = MaterialTheme.typography.bodySmall)
-            } else {
-                Text("Микрофон", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(bottom = 6.dp))
-                Dropdown(list.first.map { it.id to it.label }, s.microphone, { v -> c.settings.update { it.copy(microphone = v) } })
-                Text("Вывод звука", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 14.dp, bottom = 6.dp))
-                Dropdown(list.second.map { it.id to it.label }, s.speaker, { v -> c.settings.update { it.copy(speaker = v) } })
-                GhostButton("Обновить список", { refresh++ }, icon = Icons.Rounded.Refresh, modifier = Modifier.padding(top = 12.dp))
-            }
-            Hint("С «Системой по умолчанию» Нова сама переходит на наушники или гарнитуру, когда их подключают.")
-        }
-        Panel {
-            SectionLabel("Чей голос")
-            Segmented(listOf("nova" to "Голос Нова — русский, как на телефоне", "windows" to "Голоса Windows"), s.voiceMode, { v -> c.settings.update { it.copy(voiceMode = v) } })
-            if (s.voiceMode == "nova") {
-                Hint("Встроенный синтез без интернета: говорит по-русски на любом компьютере. Один голос уже в программе, остальные скачиваются (~65 МБ).")
-                Column(Modifier.padding(top = 12.dp)) {
-                    NovaVoice.VOICES.forEachIndexed { i, v ->
-                        if (i > 0) Divider(Modifier.padding(vertical = 2.dp))
-                        VoiceRow(c, v, selected = c.voice.nova.effective(s.novaVoice) == v.id && c.voice.nova.isReady(v.id) || (s.novaVoice == v.id && !c.voice.nova.isReady(v.id))) {
-                            c.settings.update { it.copy(novaVoice = v.id) }
-                            scope.launch(Dispatchers.IO) { runCatching { c.voice.nova.warmUp(v.id) } }
-                        }
-                    }
-                }
-                Text("Скорость речи · ${s.novaSpeed}%", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 16.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Slider(
-                        s.novaSpeed.toFloat(), { v -> c.settings.update { it.copy(novaSpeed = (v / 5).toInt() * 5) } }, valueRange = 70f..150f,
-                        modifier = Modifier.weight(1f),
-                        colors = SliderDefaults.colors(thumbColor = p.accent, activeTrackColor = p.accent, inactiveTrackColor = p.surfaceHover),
-                    )
-                    GhostButton(if (testing) "Говорю…" else "Прослушать", ::test, icon = Icons.AutoMirrored.Rounded.VolumeUp, modifier = Modifier.padding(start = 12.dp))
-                }
-            } else {
-                WindowsVoices(c, s, testing, ::test)
-            }
-        }
-        Panel {
-            SectionLabel("Распознавание речи")
-            Text(
-                if (c.voice.input.modelDir() != null) "Готово: русская модель на компьютере, без интернета."
-                else "Модель (~45 МБ) скачается при первом нажатии на микрофон.",
-                style = MaterialTheme.typography.bodyMedium,
-            )
-            Hint("Если микрофон не слышно: Параметры Windows → Конфиденциальность → Микрофон → разрешить приложениям.")
-        }
-    }
-}
-
-@Composable
-private fun VoiceRow(c: DesktopContainer, v: NovaVoice.Voice, selected: Boolean, onSelect: () -> Unit) {
-    val p = palette
-    val scope = rememberCoroutineScope()
-    val state by c.voice.nova.state(v.id).collectAsState()
-    val ready = state is NovaVoice.State.Ready
-    Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable(enabled = ready, onClick = onSelect).padding(horizontal = 8.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(
-            Modifier.size(20.dp).clip(CircleShape).border(2.dp, if (selected && ready) p.accent else p.faint, CircleShape),
-            contentAlignment = Alignment.Center,
-        ) { if (selected && ready) Box(Modifier.size(10.dp).clip(CircleShape).background(p.accent)) }
-        Column(Modifier.weight(1f).padding(start = 12.dp)) {
-            Text(v.title, style = MaterialTheme.typography.bodyMedium)
-            Text(
-                when (val st = state) {
-                    is NovaVoice.State.Downloading -> "Скачиваю… ${st.percent}%"
-                    is NovaVoice.State.Failed -> "Не скачался: ${st.message}"
-                    NovaVoice.State.Ready -> v.subtitle
-                    NovaVoice.State.Missing -> "${v.subtitle} · не скачан, ${v.bytes / 1_000_000} МБ"
-                },
-                style = MaterialTheme.typography.bodySmall.copy(color = if (state is NovaVoice.State.Failed) p.danger else p.muted),
-            )
-        }
-        when (state) {
-            NovaVoice.State.Missing, is NovaVoice.State.Failed ->
-                GhostButton("Скачать", { scope.launch(Dispatchers.IO) { if (c.voice.nova.download(v.id)) onSelect() } }, icon = Icons.Rounded.Download)
-            is NovaVoice.State.Downloading -> Unit
-            NovaVoice.State.Ready -> if (selected) Tag("Выбран", p.accent)
-        }
-    }
-}
-
-@Composable
-private fun WindowsVoices(c: DesktopContainer, s: DesktopSettings.Values, testing: Boolean, test: () -> Unit) {
-    val p = palette
-    var voices by remember { mutableStateOf<List<SpeechOutput.Voice>?>(null) }
-    LaunchedEffect(Unit) { voices = withContext(Dispatchers.IO) { c.voice.output.voices() } }
-    val russian = voices?.filter { it.russian }.orEmpty()
-    if (!c.voice.output.available) { Hint("Голоса Windows недоступны на этой системе."); return }
-    Text("Голос Windows", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 14.dp, bottom = 6.dp))
-    when {
-        voices == null -> Text("Ищу голоса…", style = MaterialTheme.typography.bodySmall)
-        else -> Dropdown(
-            listOf("" to (russian.firstOrNull()?.let { "Автоматически (${it.name})" } ?: "Автоматически")) + voices!!.map { it.name to "${it.name} · ${it.culture}" },
-            s.voiceName, { v -> c.settings.update { it.copy(voiceName = v) } },
-        )
-    }
-    if (voices != null && russian.isEmpty()) Text(
-        "В Windows нет русского голоса — ответы будут читаться с английским акцентом. Выберите «Голос Нова» выше или добавьте русский: " +
-            "Параметры → Время и язык → Язык и регион → Русский → Речь.",
-        style = MaterialTheme.typography.bodySmall.copy(color = p.warning), modifier = Modifier.padding(top = 8.dp),
-    )
-    Text("Скорость речи", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 14.dp))
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Slider(
-            s.speechRate.toFloat(), { v -> c.settings.update { it.copy(speechRate = v.toInt()) } }, valueRange = -5f..5f, steps = 9,
-            modifier = Modifier.weight(1f),
-            colors = SliderDefaults.colors(thumbColor = p.accent, activeTrackColor = p.accent, inactiveTrackColor = p.surfaceHover),
-        )
-        GhostButton(if (testing) "Говорю…" else "Прослушать", test, icon = Icons.AutoMirrored.Rounded.VolumeUp, modifier = Modifier.padding(start = 12.dp))
     }
 }
 
@@ -480,12 +421,117 @@ private fun RoutinesSection(c: DesktopContainer, s: DesktopSettings.Values) {
             }
             Hint("Потом просто скажите или напишите фразу — ${s.assistantName} выполнит команды по очереди. Можно и по времени: «каждый день в 8 утра выполняй доброе утро».")
         }
+        Panel {
+            SectionLabel("Итоги недели")
+            Text(
+                "Что рассказывать в итогах — на главном экране и по просьбе «итоги недели». Снимайте галочки с того, что не нужно.",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            val picked = ai.nova.core.review.ReviewSection.parse(s.reviewSections)
+            Column(Modifier.padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                ai.nova.core.review.ReviewSection.entries.forEach { section ->
+                    val on = section in picked
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable {
+                            val next = if (on) picked - section else picked + section
+                            // Пустой набор вернул бы «всё»: не даём выключить последний раздел.
+                            if (next.isNotEmpty()) c.settings.update { v -> v.copy(reviewSections = ai.nova.core.review.ReviewSection.encode(next)) }
+                        }.padding(vertical = 6.dp, horizontal = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            Modifier.size(20.dp).clip(CircleShape)
+                                .background(if (on) palette.accent else palette.surfaceHigh)
+                                .then(if (on) Modifier else Modifier.border(1.dp, palette.outline, CircleShape)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (on) Icon(Icons.Rounded.Check, null, tint = palette.onAccent, modifier = Modifier.size(14.dp))
+                        }
+                        Column(Modifier.padding(start = 10.dp)) {
+                            Text(section.title, style = MaterialTheme.typography.bodyMedium)
+                            Text(section.hint, style = MaterialTheme.typography.labelSmall.copy(color = palette.muted))
+                        }
+                    }
+                }
+            }
+            Hint("Последняя строка — короткое пожелание — остаётся всегда.")
+        }
     }
 }
 
-// ---------------------------------------------------------------- Оформление
+// ---------------------------------------------------------------- Музыка
 
-@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun MusicSection(c: DesktopContainer, s: DesktopSettings.Values) {
+    val p = palette
+    val source = MusicSource.of(s.musicSource)
+    val folder = if (s.musicFolder.isBlank()) File(System.getProperty("user.home"), "Music") else File(s.musicFolder)
+    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Panel {
+            SectionLabel("Откуда играть")
+            Segmented(
+                MusicSource.entries.map { it.id to it.title },
+                source.id,
+                { id -> c.settings.update { it.copy(musicSource = id) } },
+            )
+            Text(source.hint, style = MaterialTheme.typography.bodySmall, color = p.muted, modifier = Modifier.padding(top = 8.dp))
+            if (source == MusicSource.ZVUK || source == MusicSource.YANDEX) {
+                Text(
+                    "Сервис откроется в браузере, где вы уже вошли в аккаунт: плейлисты и любимое — оттуда. " +
+                        "Вход в аккаунт делает сам сайт, пароль Нова не спрашивает и не хранит.",
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.padding(top = 6.dp),
+                )
+            }
+        }
+        Panel {
+            SectionLabel("Папка с музыкой")
+            Text(
+                if (s.musicFolder.isBlank()) "Сейчас: системная «Музыка» — ${folder.path}" else "Сейчас: ${folder.path}",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Text(
+                "Вложенные папки учитываются: можно разложить по исполнителям и альбомам — Нова найдёт трек внутри. " +
+                    "Файлы открываются плеером по умолчанию, как двойным щелчком в проводнике.",
+                style = MaterialTheme.typography.bodySmall,
+                color = p.muted,
+                modifier = Modifier.padding(top = 6.dp),
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 12.dp)) {
+                GhostButton("Выбрать папку", {
+                    val dialog = JFileChooser(folder).apply {
+                        fileSelectionMode = JFileChooser.DIRECTORIES_ONLY
+                        dialogTitle = "Папка с музыкой"
+                    }
+                    if (dialog.showOpenDialog(null) == JFileChooser.APPROVE_OPTION) {
+                        dialog.selectedFile?.let { dir -> c.settings.update { it.copy(musicFolder = dir.path) } }
+                    }
+                })
+                if (s.musicFolder.isNotBlank()) {
+                    GhostButton("Системная папка", { c.settings.update { it.copy(musicFolder = "") } })
+                }
+            }
+            Hint(
+                "Скажите: «включи мою музыку» — открою источник, «включи песню Кино — группа крови» — найду трек " +
+                    "в папке или на сервисе.",
+            )
+        }
+        Panel {
+            SectionLabel("Где искать видео")
+            val ask = "ask"
+            Segmented(
+                listOf(ask to "Спрашивать") + ai.nova.core.assistant.VideoPlatform.entries.map { it.id to it.title },
+                s.videoPlatform.ifBlank { ask },
+                { id -> c.settings.update { it.copy(videoPlatform = if (id == ask) "" else id) } },
+            )
+            Hint(
+                "Выберите площадку — Нова не будет переспрашивать. «Спрашивать»: один раз уточнит и запомнит ответ. " +
+                    "Сказать иначе можно всегда: «найди видео в рутубе про рыбалку».",
+            )
+        }
+    }
+}
+
 @Composable
 private fun AppearanceSection(c: DesktopContainer, s: DesktopSettings.Values) {
     val p = palette
@@ -493,6 +539,56 @@ private fun AppearanceSection(c: DesktopContainer, s: DesktopSettings.Values) {
         Panel {
             SectionLabel("Тема")
             Segmented(listOf<Pair<Boolean?, String>>(null to "Как в системе", false to "Светлая", true to "Тёмная"), s.darkTheme, { v -> c.settings.update { it.copy(darkTheme = v) } })
+        }
+        Panel {
+            SectionLabel("Значок на рабочем столе")
+            ToggleRow("Показывать значок", "Сфера поверх всех окон: нажал — поговорил, не открывая программу", s.widgetOn) { v ->
+                c.settings.update { it.copy(widgetOn = v) }
+            }
+            Divider(Modifier.padding(vertical = 12.dp))
+            Text("Размер", style = MaterialTheme.typography.labelMedium)
+            Segmented(
+                listOf(140 to "Маленький", 176 to "Обычный", 240 to "Крупный"),
+                listOf(140, 176, 240).minByOrNull { kotlin.math.abs(it - s.widgetSize) }!!,
+                { v -> c.settings.update { it.copy(widgetSize = v) } },
+                Modifier.padding(top = 8.dp),
+            )
+            Text(
+                "Размер меняется и перетаскиванием края значка, и правым щелчком по нему.",
+                style = MaterialTheme.typography.labelSmall,
+                modifier = Modifier.padding(top = 6.dp),
+            )
+            Divider(Modifier.padding(vertical = 12.dp))
+            ToggleRow(
+                "Мягкий фон под сферой",
+                "По умолчанию фона нет: на рабочем столе виден только орб. Включите, если сфера теряется на светлых обоях",
+                s.widgetBackdrop,
+            ) { v -> c.settings.update { it.copy(widgetBackdrop = v) } }
+        }
+        Panel {
+            SectionLabel("Фон из своих фото")
+            val photo = s.backgroundPhoto
+            Text(
+                if (photo.isBlank()) "Сейчас — обычный фон Нова. Своё фото можно поставить: оно ляжет под стекло, размытое и приглушённое, чтобы не мешать читать." else "Сейчас: ${File(photo).name}",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 12.dp)) {
+                AccentButton("Выбрать фото", {
+                    val dialog = JFileChooser(File(System.getProperty("user.home"), "Pictures")).apply {
+                        dialogTitle = "Фото для фона"
+                        fileFilter = javax.swing.filechooser.FileNameExtensionFilter(
+                            "Изображения", "jpg", "jpeg", "png", "webp", "gif", "bmp",
+                        )
+                    }
+                    if (dialog.showOpenDialog(null) == JFileChooser.APPROVE_OPTION) {
+                        dialog.selectedFile?.let { f -> c.settings.update { it.copy(backgroundPhoto = f.path) } }
+                    }
+                })
+                if (photo.isNotBlank()) {
+                    GhostButton("Без фото", { c.settings.update { it.copy(backgroundPhoto = "") } }, danger = true)
+                }
+            }
+            Hint("Подменяется только фон: карточки, текст и кнопки остаются как были, поэтому фото не спорит с интерфейсом.")
         }
         Panel {
             SectionLabel("Цвет ${s.assistantName}")
@@ -598,20 +694,27 @@ private fun chooseFile(save: Boolean, suggested: String?): File? {
 private val ABILITIES = listOf(
     "Расходы и доходы" to "«Потратила 850 на продукты», «зарплата пришла 80000», «сколько я потратила на кафе в этом месяце», «на что больше всего трачу»",
     "Задачи и списки" to "«Нужно сходить в зал в понедельник», «отметь задачу купить хлеб выполненной», «какие задачи на сегодня»",
-    "Напоминания и таймеры" to "«Напомни через час выпить воды», «каждый понедельник в 9 напоминай про планёрку», «таймер на 5 минут»",
-    "Заметки, идеи, память" to "«Запиши заметку…», «у меня идея…», «добавь к идее…», «запомни, что я не ем сладкое», «найди всё про отпуск»",
-    "Покупки" to "«Добавь в покупки молоко, хлеб и яйца», «что купить?», «купила молоко», «убери купленное»",
+    "Напоминания и таймеры" to "«Напомни через час выпить воды», «каждый понедельник в 9 напоминай про планёрку», «таймер на 5 минут». Повторы любые: «раз в 10 дней полить цветы», «каждый год 5 мая день рождения Маши». Если время не названо, Нова спросит день и час, а не поставит наугад",
+    "Заметки, идеи, память" to "«Запиши заметку…», «у меня идея…», «добавь к идее…», «запомни, что я не ем сладкое», «найди всё про отпуск». В «Записях» есть массовое выделение и удаление",
+    "Покупки на площадках" to "«Найди часы Samsung не дороже 5000» — Нова ищет в каталогах и в интернете и показывает список со ссылками; «следи за часами Samsung до 5000» — проверяет новинки каждый день; «что отслеживаешь», «перестань следить». В корзину и оплату Нова не лезет — только находит",
+    "Список покупок" to "«Добавь в покупки молоко, хлеб и яйца», «что купить?», «купила молоко», «убери купленное»",
     "Долги, накопления, сроки" to "«Саша должен мне 500», «отложил 2000 на ремонт», «гарантия на телефон до 5 мая», «у Маши день рождения 12 октября»",
-    "Здоровье и привычки" to "«Давление 120 на 80», «вес 68», «спала 7 часов», «выпила стакан воды», «какое у меня давление за неделю»",
-    "Сценарии" to "«Когда я говорю „доброе утро“ — расскажи план и погоду», потом просто «доброе утро»",
+    "Здоровье и привычки" to "«Давление 120 на 80», «вес 68», «спала 7 часов», «выпила стакан воды», «какое у меня давление за неделю». Шаги и сон приезжают с телефона — графики в разделе «Здоровье»",
+    "Профиль" to "«Называй меня Лёша», «я живу в Казани», «мой день рождения 5 мая 1990». Имя, город, день рождения и размеры одежды живут в профиле и приезжают на все устройства — в памяти они не дублируются. Размеры обуви, верха и низа — в настройках профиля или прямо в просьбе: «найди кроссовки 42 размера» — запомню",
+    "Сценарии" to "«Когда я говорю „доброе утро“ — расскажи план и погоду», потом просто «доброе утро». В «Итогах недели» выбирается, что в них слышать",
     "Даты словами" to "«2 дня назад потратила 500 на такси», «в прошлую пятницу», «через 3 недели», «через час двадцать»",
     "Компьютер" to "«Открой калькулятор», «открой телеграм» (любая программа из меню «Пуск»), «открой загрузки», «сделай скриншот», «заблокируй компьютер», «сделай громче», «выключи звук», «пауза», «следующий трек», «какой заряд», «яркость 50», «открой настройки Wi-Fi»",
     "Интернет и файлы" to "«Открой youtube.com», «найди в интернете рецепт плова», «маршрут до вокзала», «включи музыку» — в браузере; «выгрузи траты в таблицу» — в «Загрузки»",
+    "Музыка" to "«Включи музыку», «поставь на паузу», «следующий трек». Источник — в настройках: своя папка на компьютере (с вложенными), Звук или Яндекс Музыка в браузере, где вы уже вошли",
     "Будильник, помодоро, отдых" to "«Разбуди меня в 7», «будильник по будням в 8», «помодоро», «хватит работать», «давай подышим», «медитация на 5 минут»",
     "Задачи со временем" to "«Созвон сегодня в 19:00» — в 19:00 придёт напоминание. Выполнили раньше — напоминания не будет",
     "Быстрые ответы" to "Время и дата, время в других городах, сколько дней до даты, калькулятор и проценты, перевод единиц, монетка и кубик",
     "Игры и сказки" to "«Давай в города», «загадай число», «загадай загадку», «расскажи сказку про колобка»",
     "С интернетом" to "Погода, курсы валют, новости, справка из Википедии",
+    "Google Таблица и календарь" to "«Выгрузи траты в таблицу», записи дублируются в лист «Нова» — как на телефоне. Включение и ссылка — в настройках, раздел «Google»",
+    "Телефон рядом" to "«Найди телефон» — аппарат в другом конце квартиры зазвонит и мигнёт экраном. Работает через аккаунт: телефон и компьютер связаны по QR-коду в разделе «Аккаунт»",
+    "Голос и диктовка" to "«Нова, …» без нажатия, ответы голосом, диктовка в любое окно по горячей клавише — текст печатается туда, где стоит курсор. Горячие клавиши задаются в настройках: нажмите на поле и введите сочетание",
+    "Без интернета" to "Распознавание речи и локальные модели работают на компьютере: можно скачать модель в настройках AI и говорить с Новой без сети",
     "С AI" to "Любые вопросы, тексты и письма, планы и анализ трат, перевод, свободная речь — подключите AI в настройках",
 )
 
@@ -625,7 +728,15 @@ private fun AbilitiesSection(s: DesktopSettings.Values) {
                 Text(examples, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 3.dp))
             }
         }
-        Hint("Говорите или пишите ${s.assistantName} своими словами — команды понимаются и без AI, прямо на компьютере. Звонки, SMS, фонарик и прочее телефонное работают только на телефоне.")
+        Hint(
+            "Говорите или пишите ${s.assistantName} своими словами — команды понимаются и без AI, прямо на компьютере. " +
+                "Звонки, SMS, фонарик и прочее телефонное работают только на телефоне.",
+        )
+        Hint(
+            "Что видно и без команд: на главном экране — часы и нагрузка (процессор и память), в «Здоровье» — " +
+                "графики шагов и сна с телефона, в «Планах» — календарь на месяц, в «Записях» — массовое выделение, " +
+                "на рабочем столе — виджет Нова (правый клик: настройки, размер и фон).",
+        )
     }
 }
 
@@ -812,119 +923,9 @@ private fun AiSection(c: DesktopContainer, s: ai.nova.desktop.DesktopSettings.Va
     }
 }
 
-/**
- * Локальная модель: своя нейросеть на компьютере, как на телефоне. Без ключей и без интернета —
- * первый раз скачивается сборка llama.cpp и файл модели (0,8–1,9 ГБ), дальше всё работает офлайн.
- */
-@Composable
-private fun LocalAiSection(c: DesktopContainer, s: ai.nova.desktop.DesktopSettings.Values) {
-    val p = palette
-    val state by c.llm.state.collectAsState()
-    val selected = LocalModels.byId(s.localModelId)
-    val unsupported = c.llm.unsupported()
-    val downloaded = c.llm.modelDownloaded(selected)
-    Panel {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("Локальная модель", style = MaterialTheme.typography.titleLarge)
-                Text(
-                    "Своя нейросеть на этом компьютере: отвечает без интернета и без ключей, ничего не отправляет наружу.",
-                    style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 2.dp),
-                )
-            }
-            ToggleSwitch(s.localModelOn && unsupported == null) { on ->
-                if (on) c.enableLocalModel(selected) else c.disableLocalModel()
-            }
-        }
-        Divider(Modifier.padding(vertical = 16.dp))
-        Text("Модель", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(bottom = 6.dp))
-        Dropdown(
-            LocalModels.ALL.map { it.id to "${it.title} · ${it.sizeText}" }, selected.id,
-            { id ->
-                val m = LocalModels.byId(id)
-                c.settings.update { it.copy(localModelId = id) }
-                // Переключили на другую модель, пока включена — перезапускаем сервер с ней.
-                if (s.localModelOn) c.enableLocalModel(m)
-            },
-        )
-        Text(
-            "${selected.about} Нужно ${selected.ramText} и ${selected.sizeText} на диске.",
-            style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 10.dp),
-        )
-
-        if (unsupported != null) {
-            Text(unsupported, style = MaterialTheme.typography.bodySmall.copy(color = p.danger), modifier = Modifier.padding(top = 14.dp))
-            return@Panel
-        }
-
-        when (val st = state) {
-            is LocalLlm.State.Working -> {
-                Text(st.title, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 16.dp))
-                if (st.total > 0) {
-                    val fraction = (st.done.toFloat() / st.total).coerceIn(0f, 1f)
-                    Box(
-                        Modifier.padding(top = 8.dp).fillMaxWidth().clip(RoundedCornerShape(4.dp)).background(p.surfaceHover),
-                    ) {
-                        Box(Modifier.fillMaxWidth(fraction).clip(RoundedCornerShape(4.dp)).background(p.accent).padding(vertical = 3.dp))
-                    }
-                    Text(
-                        "${(fraction * 100).toInt()}% · ${mb(st.done)} из ${mb(st.total)}",
-                        style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp),
-                    )
-                } else {
-                    Text("Это может занять пару минут.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp))
-                }
-            }
-
-            is LocalLlm.State.Ready -> Row(
-                Modifier.padding(top = 14.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(p.success.copy(alpha = 0.1f)).padding(12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(Icons.Rounded.CheckCircle, null, tint = p.success, modifier = Modifier.size(18.dp))
-                Text(
-                    "${st.model.title} работает. Нова отвечает без интернета и не отправляет данные наружу.",
-                    style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(start = 10.dp),
-                )
-            }
-
-            is LocalLlm.State.Failed -> Row(
-                Modifier.padding(top = 14.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(p.danger.copy(alpha = 0.1f)).padding(12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(Icons.Rounded.ErrorOutline, null, tint = p.danger, modifier = Modifier.size(18.dp))
-                Text(st.message, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(start = 10.dp))
-            }
-
-            LocalLlm.State.Off -> Unit
-        }
-
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 18.dp)) {
-            if (!downloaded) {
-                GhostButton("Скачать заранее", { c.downloadLocalModel(selected) }, icon = Icons.Rounded.Download)
-            } else {
-                GhostButton("Удалить с диска", { c.deleteLocalModel(selected) }, danger = true)
-            }
-            Text(
-                if (downloaded) "Файл модели уже скачан." else "При включении модель скачается сама — заранее скачивать не обязательно.",
-                style = MaterialTheme.typography.bodySmall,
-            )
-        }
-        Text(
-            "Модель хранится в папке данных Нова рядом с базой. Здесь же лежит llama.cpp — сервер, который её запускает: " +
-                "ставится из готового архива, компилятор не нужен.",
-            style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 14.dp),
-        )
-    }
-}
-
-/** «806 МБ» — размер для строки прогресса. */
-private fun mb(bytes: Long): String = when {
-    bytes >= 1024L * 1024 * 1024 -> "%.1f ГБ".format(java.util.Locale.US, bytes / 1024.0 / 1024 / 1024)
-    else -> "%.0f МБ".format(java.util.Locale.US, bytes / 1024.0 / 1024)
-}
 
 @Composable
-private fun ToggleSwitch(checked: Boolean, onChange: (Boolean) -> Unit) {
+internal fun ToggleSwitch(checked: Boolean, onChange: (Boolean) -> Unit) {
     val p = palette
     androidx.compose.material3.Switch(
         checked, onChange,

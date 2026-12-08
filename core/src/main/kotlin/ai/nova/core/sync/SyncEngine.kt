@@ -69,6 +69,15 @@ class SyncEngine(
 
     suspend fun sync(): SyncReport = mutex.withLock {
         _status.value = SyncStatus.Running
+        // Строки здоровья, осевшие в заметках от старых сборок, убираем до обмена: иначе они
+        // путешествуют между устройствами и остаются в списке заметок навсегда.
+        try {
+            local.purgeForeignRows()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Logger.w(TAG, "Не удалось почистить заметки", e)
+        }
         var pulled = 0
         var pushed = 0
         var conflicts = 0
@@ -86,6 +95,7 @@ class SyncEngine(
                 } catch (e: Exception) {
                     if (!table.optionalRemote) throw e
                     Logger.w(TAG, "Таблица ${table.remoteTable} пока не синхронизируется (нет на сервере?)", e)
+                    table.remoteMissing()
                 }
             }
             syncProfile()
@@ -175,9 +185,49 @@ class SyncEngine(
         }
         if (p.isDirty()) {
             val body = p.local() ?: return
-            remote.upsert(PROFILE_TABLE, listOf(JsonObject(body + ("id" to JsonPrimitive(uid)))))
-            localUpdated?.let { p.markSynced(it) }
+            val payload = JsonObject(body + ("id" to JsonPrimitive(uid)))
+            // Снимаем dirty, только если уехали все поля: иначе после применения миграции профиль дошлётся сам.
+            if (pushProfile(payload) && localUpdated != null) p.markSynced(localUpdated)
         }
+    }
+
+    /**
+     * Отправка профиля с откатом на уже существующие колонки.
+     *
+     * Если миграция с новыми полями ещё не применена, PostgREST отвергает всю строку целиком (PGRST204),
+     * и профиль (включая имя ассистента и настройки AI) молча перестаёт синхронизироваться. Поэтому колонку,
+     * которой нет на сервере, выбрасываем из запроса и повторяем — остальное уезжает.
+     *
+     * @return true, если на сервер ушёл весь профиль целиком.
+     */
+    private suspend fun pushProfile(payload: JsonObject): Boolean {
+        var current = payload
+        var complete = true
+        repeat(PROFILE_PUSH_ATTEMPTS) {
+            try {
+                remote.upsert(PROFILE_TABLE, listOf(current))
+                return complete
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: RemoteException.Offline) {
+                throw e
+            } catch (e: Exception) {
+                val missing = missingColumn(e) ?: throw e
+                if (current[missing] == null) throw e
+                Logger.w(TAG, "Колонки $missing нет в $PROFILE_TABLE — пропускаю её до применения миграции")
+                complete = false
+                current = JsonObject(current.filterKeys { it != missing })
+            }
+        }
+        Logger.w(TAG, "Профиль отправлен без новых полей: сервер не принял их за $PROFILE_PUSH_ATTEMPTS попыток")
+        return false
+    }
+
+    /** Имя колонки из ответа PostgREST/Postgres о том, что такой колонки нет. */
+    private fun missingColumn(e: Exception): String? {
+        val text = e.message ?: return null
+        return MISSING_COLUMN_PGRST.find(text)?.groupValues?.getOrNull(1)
+            ?: MISSING_COLUMN_SQL.find(text)?.groupValues?.getOrNull(1)
     }
 
     companion object {
@@ -186,6 +236,11 @@ class SyncEngine(
         const val PROFILE_TABLE = "profiles"
         /** Перекрытие окна скачивания: транзакции могут фиксироваться не в порядке своих меток времени. */
         const val OVERLAP_SECONDS = 120L
+        private const val PROFILE_PUSH_ATTEMPTS = 8
+        /** `{"code":"PGRST204","message":"Could not find the 'age_years' column of 'profiles' in the schema cache"}` */
+        private val MISSING_COLUMN_PGRST = Regex("""Could not find the ['"`](\w+)['"`] column""")
+        /** Ответ самого Postgres: `column "age_years" of relation "profiles" does not exist`. */
+        private val MISSING_COLUMN_SQL = Regex("""column "?(\w+)"? of relation "?\w+"? does not exist""")
         private val SERVER_ONLY_COLUMNS = setOf("user_id", "server_updated_at")
     }
 }

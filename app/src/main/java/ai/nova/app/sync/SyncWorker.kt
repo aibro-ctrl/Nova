@@ -23,6 +23,8 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         if (c.auth.state.value !is AuthState.SignedIn) return Result.success()
         val report = c.syncNow()
         if (report.pulled > 0) c.rescheduleReminders()
+        // «Найди телефон»: команда пришла с компьютера — отзываемся.
+        runCatching { c.runPhoneCommands() }
         return when {
             report.ok -> Result.success()
             runAttemptCount >= 5 -> Result.failure()

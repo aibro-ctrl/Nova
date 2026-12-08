@@ -44,6 +44,8 @@ object Notifications {
     const val RESULT_ID = 1005
     const val LISTENING_ID = 1001
     const val REACTIVATE_ID = 1002
+    /** Отслеживание товаров: «появилось новое по вашей просьбе». */
+    const val WATCH_ID = 1300
 
     fun createChannels(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return

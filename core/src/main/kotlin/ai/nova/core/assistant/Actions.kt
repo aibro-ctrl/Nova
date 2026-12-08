@@ -220,7 +220,15 @@ sealed interface SlotRequest {
         override val question: String,
     ) : SlotRequest
 
-    data class ReminderTime(val text: String, override val question: String) : SlotRequest
+    /**
+     * «Напомни завтра» или «напоминай раз в 10 дней» без часа → «Во сколько?».
+     * [recurrence] переносит период в готовое напоминание: иначе после уточнения он терялся.
+     */
+    data class ReminderTime(
+        val text: String,
+        override val question: String,
+        val recurrence: Recurrence? = null,
+    ) : SlotRequest
 
     /** «Будильник на воскресенье» без времени → «Во сколько?» → будильник на этот день. */
     data class AlarmTime(val days: Set<DayOfWeek>, override val question: String) : SlotRequest

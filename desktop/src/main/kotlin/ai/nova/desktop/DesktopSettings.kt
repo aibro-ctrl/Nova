@@ -18,6 +18,16 @@ class DesktopSettings(private val file: File) {
         val assistantName: String = "Нова",
         val userName: String = "",
         val city: String = "",
+        /** День рождения: `1990-05-05` или `--05-05`, если год не назвали. */
+        val birthday: String = "",
+        /** Возраст, когда дату рождения не назвали; 0 — не задан. */
+        val ageYears: Int = 0,
+        /** Размеры для поиска товаров: обувь, верх и низ одежды. Пусто — не заполнено. */
+        val shoeSize: String = "",
+        val topSize: String = "",
+        val bottomSize: String = "",
+        /** Что включать в «Итоги недели»: money,tasks,mood,water,habits; пусто — всё. */
+        val reviewSections: String = "",
         val persona: String = "caring",
         /** null — как в системе. */
         val darkTheme: Boolean? = null,
@@ -29,6 +39,8 @@ class DesktopSettings(private val file: File) {
         /** Локальная модель на этом компьютере: id выбранной и включена ли она. */
         val localModelId: String = "",
         val localModelOn: Boolean = false,
+        /** Свои локальные модели (репозитории Hugging Face и файлы .gguf с диска) — списком в JSON. */
+        val localModels: String = "",
         // --- Голос
         val voiceReplies: Boolean = true,
         /** Скорость речи Windows: −10…10. */
@@ -41,6 +53,9 @@ class DesktopSettings(private val file: File) {
         val wakeWord: Boolean = false,
         /** Плавающий значок на рабочем столе: нажал — поговорил, не открывая окно. */
         val widgetOn: Boolean = false,
+        /** Глобальные сочетания: «Ctrl+Alt+Space» — быстрый вопрос, «Ctrl+Alt+D» — диктовка. */
+        val hotkeyAsk: String = "Ctrl+Alt+Space",
+        val hotkeyDictate: String = "Ctrl+Alt+D",
         /** Здоровье: принимать данные с телефона — синхронизацией аккаунта и по домашней сети. */
         val healthShare: Boolean = true,
         /** Код приёма здоровья: один и тот же между запусками, чтобы телефон отправлял данные сам. */
@@ -48,6 +63,29 @@ class DesktopSettings(private val file: File) {
         /** Где стоит значок; null — правый нижний угол. */
         val widgetX: Int? = null,
         val widgetY: Int? = null,
+        /** Ширина значка в пикселях: размер меняется перетаскиванием края или в настройках. */
+        val widgetSize: Int = 176,
+        /** Своё фото как фон приложения; пусто — обычный органический фон. */
+        val backgroundPhoto: String = "",
+        /** Мягкая подложка под сферой. По умолчанию её нет: на рабочем столе виден только орб. */
+        val widgetBackdrop: Boolean = false,
+
+        /** Откуда берётся музыка: folder — своя папка, zvuk / yandex — сервис в браузере. */
+        val musicSource: String = "folder",
+        /** Папка с музыкой; пусто — системная «Музыка». Вложенные папки учитываются. */
+        val musicFolder: String = "",
+        /** Где искать видео: youtube / vk / rutube; пусто — спросить один раз и запомнить. */
+        val videoPlatform: String = "",
+
+        // --- Google Таблица (как на телефоне): записи дублируются в лист «Нова»
+        /** Включена ли синхронизация с таблицей. */
+        val sheetsOn: Boolean = false,
+        /** Ссылка на таблицу или её id. */
+        val sheetsId: String = "",
+        /** Адрес опубликованного веб-приложения Apps Script, которое раскладывает строки по листу. */
+        val sheetsUrl: String = "",
+        /** Когда таблица синхронизировалась в последний раз, epoch millis; 0 — ещё ни разу. */
+        val sheetsLastSyncAt: Long = 0,
 
         /** Как пользоваться интернетом: auto — сначала свои знания, research — с проверкой, off — без поиска. */
         val webMode: String = "auto",
@@ -109,8 +147,10 @@ class DesktopSettings(private val file: File) {
 
     private fun markProfileChanged(before: Values, after: Values): Values {
         if (after == before) return after
+        // Имя владельца и город тоже часть общего профиля: их правка здесь доезжает до телефона.
         val same = after.assistantName == before.assistantName && after.aiProvider == before.aiProvider &&
-            after.aiModel == before.aiModel && after.aiEndpoint == before.aiEndpoint
+            after.aiModel == before.aiModel && after.aiEndpoint == before.aiEndpoint &&
+            after.userName == before.userName && after.city == before.city
         if (same) return after
         return after.copy(profileUpdatedAt = System.currentTimeMillis(), profileDirty = true)
     }
@@ -142,16 +182,35 @@ class DesktopSettings(private val file: File) {
             p["aiEndpoint"] = v.aiEndpoint
             p["localModelId"] = v.localModelId
             p["localModelOn"] = v.localModelOn.toString()
+            if (v.localModels.isNotBlank()) p["localModels"] = v.localModels
             p["voiceReplies"] = v.voiceReplies.toString()
             p["speechRate"] = v.speechRate.toString()
             p["voiceName"] = v.voiceName
             p["dialogMode"] = v.dialogMode.toString()
             p["wakeWord"] = v.wakeWord.toString()
             p["widgetOn"] = v.widgetOn.toString()
+            p["hotkeyAsk"] = v.hotkeyAsk
+            p["hotkeyDictate"] = v.hotkeyDictate
             p["healthShare"] = v.healthShare.toString()
             if (v.healthCode.isNotBlank()) p["healthCode"] = v.healthCode
             v.widgetX?.let { p["widgetX"] = it.toString() }
             v.widgetY?.let { p["widgetY"] = it.toString() }
+            p["musicSource"] = v.musicSource
+            v.musicFolder.takeIf { it.isNotBlank() }?.let { p["musicFolder"] = it }
+            v.birthday.takeIf { it.isNotBlank() }?.let { p["birthday"] = it }
+            if (v.ageYears > 0) p["ageYears"] = v.ageYears.toString()
+            v.shoeSize.takeIf { it.isNotBlank() }?.let { p["shoeSize"] = it }
+            v.topSize.takeIf { it.isNotBlank() }?.let { p["topSize"] = it }
+            v.bottomSize.takeIf { it.isNotBlank() }?.let { p["bottomSize"] = it }
+            v.reviewSections.takeIf { it.isNotBlank() }?.let { p["reviewSections"] = it }
+            v.videoPlatform.takeIf { it.isNotBlank() }?.let { p["videoPlatform"] = it }
+            v.backgroundPhoto.takeIf { it.isNotBlank() }?.let { p["backgroundPhoto"] = it }
+            p["widgetSize"] = v.widgetSize.toString()
+            p["widgetBackdrop"] = v.widgetBackdrop.toString()
+            p["sheetsOn"] = v.sheetsOn.toString()
+            v.sheetsId.takeIf { it.isNotBlank() }?.let { p["sheetsId"] = it }
+            v.sheetsUrl.takeIf { it.isNotBlank() }?.let { p["sheetsUrl"] = it }
+            p["sheetsLastSyncAt"] = v.sheetsLastSyncAt.toString()
             p["webMode"] = v.webMode
             p["voiceMode"] = v.voiceMode
             p["novaVoice"] = v.novaVoice
@@ -196,16 +255,35 @@ class DesktopSettings(private val file: File) {
             aiEndpoint = p.getProperty("aiEndpoint").orEmpty(),
             localModelId = p.getProperty("localModelId").orEmpty(),
             localModelOn = p.getProperty("localModelOn")?.toBooleanStrictOrNull() ?: d.localModelOn,
+            localModels = p.getProperty("localModels").orEmpty(),
             voiceReplies = p.getProperty("voiceReplies")?.toBooleanStrictOrNull() ?: d.voiceReplies,
             speechRate = p.getProperty("speechRate")?.toIntOrNull()?.coerceIn(-10, 10) ?: 0,
             voiceName = p.getProperty("voiceName").orEmpty(),
             dialogMode = p.getProperty("dialogMode")?.toBooleanStrictOrNull() ?: d.dialogMode,
             wakeWord = p.getProperty("wakeWord")?.toBooleanStrictOrNull() ?: d.wakeWord,
             widgetOn = p.getProperty("widgetOn")?.toBooleanStrictOrNull() ?: d.widgetOn,
+            hotkeyAsk = p.getProperty("hotkeyAsk")?.ifBlank { null } ?: d.hotkeyAsk,
+            hotkeyDictate = p.getProperty("hotkeyDictate")?.ifBlank { null } ?: d.hotkeyDictate,
             healthShare = p.getProperty("healthShare")?.toBooleanStrictOrNull() ?: d.healthShare,
             healthCode = p.getProperty("healthCode").orEmpty().filter { it.isDigit() }.take(6).takeIf { it.length == 6 }.orEmpty(),
             widgetX = p.getProperty("widgetX")?.toIntOrNull(),
             widgetY = p.getProperty("widgetY")?.toIntOrNull(),
+            musicSource = p.getProperty("musicSource") ?: d.musicSource,
+            musicFolder = p.getProperty("musicFolder").orEmpty(),
+            birthday = p.getProperty("birthday").orEmpty(),
+            ageYears = p.getProperty("ageYears")?.toIntOrNull()?.coerceIn(0, 120) ?: 0,
+            shoeSize = p.getProperty("shoeSize").orEmpty(),
+            topSize = p.getProperty("topSize").orEmpty(),
+            bottomSize = p.getProperty("bottomSize").orEmpty(),
+            reviewSections = p.getProperty("reviewSections").orEmpty(),
+            videoPlatform = p.getProperty("videoPlatform").orEmpty(),
+            backgroundPhoto = p.getProperty("backgroundPhoto").orEmpty(),
+            widgetSize = p.getProperty("widgetSize")?.toIntOrNull()?.coerceIn(120, 320) ?: d.widgetSize,
+            widgetBackdrop = p.getProperty("widgetBackdrop")?.toBooleanStrictOrNull() ?: d.widgetBackdrop,
+            sheetsOn = p.getProperty("sheetsOn")?.toBooleanStrictOrNull() ?: d.sheetsOn,
+            sheetsId = p.getProperty("sheetsId").orEmpty(),
+            sheetsUrl = p.getProperty("sheetsUrl").orEmpty(),
+            sheetsLastSyncAt = p.getProperty("sheetsLastSyncAt")?.toLongOrNull() ?: 0L,
             webMode = p.getProperty("webMode") ?: d.webMode,
             voiceMode = p.getProperty("voiceMode")?.takeIf { it == "nova" || it == "windows" } ?: d.voiceMode,
             novaVoice = p.getProperty("novaVoice")?.ifBlank { null } ?: d.novaVoice,

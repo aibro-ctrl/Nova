@@ -39,6 +39,7 @@ import ai.nova.desktop.ui.MeetingNotesWindow
 import ai.nova.desktop.ui.Section
 import ai.nova.desktop.ui.WhatsNewAutoShow
 import ai.nova.desktop.GlobalHotkey
+import ai.nova.desktop.HotkeyCombo
 import ai.nova.desktop.SystemPaste
 import ai.nova.desktop.voice.VoiceController
 import kotlinx.coroutines.delay
@@ -108,19 +109,6 @@ fun main(args: Array<String>) {
             quickSeed = seed
             quickOpen = true
         }
-        // Глобальные сочетания работают на Windows; в остальных системах те же действия есть в трее.
-        val hotkey = remember {
-            GlobalHotkey(
-                listOf(
-                    GlobalHotkey.ask { openQuick() },
-                    GlobalHotkey.dictate { c.dictation.toggle() },
-                ),
-            )
-        }
-        DisposableEffect(hotkey) {
-            hotkey.start()
-            onDispose { hotkey.stop() }
-        }
         // Окно заметок встречи открывается по требованию: в фоне оно не нужно.
         var notesOpen by remember { mutableStateOf(false) }
         // Тема системы читается внутри окна; окно напоминаний берёт её отсюда.
@@ -130,6 +118,30 @@ fun main(args: Array<String>) {
         val icon: Painter = painterResource("icons/nova.png")
         val settings by c.settings.state.collectAsState()
         val initial = remember { c.settings.value }
+        // Глобальные сочетания работают на Windows; в остальных системах те же действия есть в трее.
+        // Сочетания берём из настроек: занятое другой программой можно сменить, не пересобирая Нову.
+        val hotkeyAskText = settings.hotkeyAsk
+        val hotkeyDictateText = settings.hotkeyDictate
+        val hotkey = remember(hotkeyAskText, hotkeyDictateText) {
+            GlobalHotkey(
+                listOf(
+                    GlobalHotkey.Binding(
+                        GlobalHotkey.ID_ASK,
+                        HotkeyCombo.parse(hotkeyAskText) ?: GlobalHotkey.DEFAULT_ASK,
+                        hotkeyAskText,
+                    ) { openQuick() },
+                    GlobalHotkey.Binding(
+                        GlobalHotkey.ID_DICTATE,
+                        HotkeyCombo.parse(hotkeyDictateText) ?: GlobalHotkey.DEFAULT_DICTATE,
+                        hotkeyDictateText,
+                    ) { c.dictation.toggle() },
+                ),
+            )
+        }
+        DisposableEffect(hotkey) {
+            hotkey.start()
+            onDispose { hotkey.stop() }
+        }
         val windowState = rememberWindowState(
             placement = if (initial.windowMaximized) WindowPlacement.Maximized else WindowPlacement.Floating,
             position = savedPosition(initial),
@@ -142,6 +154,11 @@ fun main(args: Array<String>) {
                 if (c.settings.value.reminderPopup) c.alerts.show(fired.title, fired.text, fired.note, fired.routine)
                 else if (c.settings.value.reminderSound) ReminderAlerts.Chime.play(c.settings.value.speaker)
                 runCatching { tray.sendNotification(Notification(fired.title, fired.full, Notification.Type.Info)) }
+            }.start()
+            // Отслеживание товаров: «следи за часами Samsung не дороже 5000» — раз в сутки, пока Нова запущена.
+            ProductWatchTicker(c) { found ->
+                if (c.settings.value.reminderPopup) c.alerts.show(found.title, found.text, null, routine = false)
+                runCatching { tray.sendNotification(Notification(found.title, found.text, Notification.Type.Info)) }
             }.start()
             // Приём здоровья с телефона по домашней сети: код виден в разделе «Здоровье».
             if (c.settings.value.healthShare) c.healthReceiver.start()
@@ -197,9 +214,9 @@ fun main(args: Array<String>) {
                     "Значок на рабочем столе", checked = settings.widgetOn,
                     onCheckedChange = { on -> c.settings.update { it.copy(widgetOn = on) } },
                 )
-                Item("Спросить…  Ctrl+Alt+Пробел", onClick = { openQuick() })
+                Item("Спросить…  ${settings.hotkeyAsk}", onClick = { openQuick() })
                 Item("Спросить про буфер…", onClick = { openQuick(SystemPaste.read()) })
-                Item("Надиктовать в окно  Ctrl+Alt+D", onClick = { c.dictation.toggle() })
+                Item("Надиктовать в окно  ${settings.hotkeyDictate}", onClick = { c.dictation.toggle() })
                 Item("Заметки встречи…", onClick = { notesOpen = true })
                 Item("Новая заметка", onClick = { visible = true; windowState.isMinimized = false; section = Section.RECORDS })
                 Item("Планы", onClick = { visible = true; windowState.isMinimized = false; section = Section.PLANS })

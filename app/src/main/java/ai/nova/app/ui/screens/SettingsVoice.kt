@@ -35,6 +35,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -350,21 +351,39 @@ internal fun TextDialog(
     )
 }
 
-/** Места для напоминаний «когда буду дома»: запомнить текущее место одним нажатием или забыть. */
+/**
+ * Места для напоминаний «когда буду дома».
+ *
+ * Кроме готовых «дом» и «работа» человек может завести своё место: дача, гараж, школа ребёнка.
+ * Запоминается текущая точка под этим именем — отдельно адрес вводить не нужно.
+ */
 @Composable
 internal fun PlacesDialog(c: AppContainer, onDismiss: () -> Unit) {
     val scope = rememberCoroutineScope()
     var tick by remember { mutableIntStateOf(0) }
     var status by remember { mutableStateOf<String?>(null) }
+    var custom by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
     val places = remember(tick) { c.geo.places() }
     val reminders = remember(tick) { c.geo.reminders() }
-    fun save(name: String) {
+    fun save(name: String, done: String? = null) {
+        val clean = name.trim().lowercase().take(24)
+        if (clean.isEmpty()) return
         status = "Определяю, где вы…"
+        busy = true
         scope.launch {
-            status = runCatching { c.skillHost.savePlace(name) }.fold(
-                onSuccess = { p -> if (p != null) "Запомнила: здесь — $name." else "Не удалось определить место. Включите геолокацию." },
+            status = runCatching { c.skillHost.savePlace(clean) }.fold(
+                onSuccess = { p ->
+                    if (p != null) {
+                        custom = ""
+                        done ?: "Запомнила: здесь — $clean."
+                    } else {
+                        "Не удалось определить место. Включите геолокацию."
+                    }
+                },
                 onFailure = { "Нужен доступ к геолокации." },
             )
+            busy = false
             tick++
         }
     }
@@ -380,8 +399,8 @@ internal fun PlacesDialog(c: AppContainer, onDismiss: () -> Unit) {
                     style = captionStyle(),
                 )
                 places.forEach { p ->
-                    Row {
-                        Column(Modifier.weight(1f).padding(top = 12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f).padding(top = 8.dp)) {
                             Text(p.name, style = MaterialTheme.typography.bodyLarge)
                             val n = reminders.count { it.place == p.name }
                             if (n > 0) Text("Напоминаний: $n", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -390,11 +409,20 @@ internal fun PlacesDialog(c: AppContainer, onDismiss: () -> Unit) {
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton(onClick = { save("дом") }) { Text("Я сейчас дома") }
-                    TextButton(onClick = { save("работа") }) { Text("Я на работе") }
+                    TextButton(onClick = { save("дом") }, enabled = !busy) { Text("Я сейчас дома") }
+                    TextButton(onClick = { save("работа") }, enabled = !busy) { Text("Я на работе") }
+                }
+                // Своё место: имя придумывает человек, координаты берутся текущие.
+                NovaField(custom, { custom = it.take(24) }, "Своё место")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = { save(custom) }, enabled = !busy && custom.isNotBlank()) { Text("Запомнить это место") }
+                    if (busy) Text("…", style = MaterialTheme.typography.bodySmall)
                 }
                 status?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
-                Text("Можно и голосом: «запомни, здесь моя дача».", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    "Своё место — это точка, где вы сейчас: «дача», «гараж», «школа». Можно и голосом: «запомни, здесь моя дача».",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Готово") } },

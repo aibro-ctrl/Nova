@@ -1,0 +1,12 @@
+-- 3.12: отслеживание товаров — «следи за часами Samsung не дороже 5000».
+-- Список проверок хранится на устройстве: телефон проверяет его раз в сутки и говорит о новинках,
+-- компьютер — при запуске и по таймеру.
+CREATE TABLE product_watch (
+    id TEXT NOT NULL PRIMARY KEY,
+    text TEXT NOT NULL,
+    price_to INTEGER,
+    marketplaces TEXT NOT NULL,
+    seen TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL,
+    last_checked_at INTEGER
+);

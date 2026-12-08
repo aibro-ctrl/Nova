@@ -59,6 +59,29 @@ internal fun RoutinesPage(c: AppContainer, onBack: () -> Unit) {
             )
             RoutinesSection(c)
         }
+        item(key = "review") {
+            SectionLabel("Итоги недели")
+            Hint(
+                "Что рассказывать в итогах — по просьбе «итоги недели» и в вечерней сводке. " +
+                    "Снимайте галочки с того, что слушать не нужно: короткое пожелание остаётся всегда.",
+                Modifier.padding(bottom = 4.dp),
+            )
+            val picked = ai.nova.core.review.ReviewSection.parse(s.reviewSections)
+            Group {
+                ai.nova.core.review.ReviewSection.entries.forEachIndexed { i, section ->
+                    if (i > 0) GroupDivider()
+                    SwitchItem(
+                        section.title,
+                        section.hint,
+                        section in picked,
+                    ) { on ->
+                        val next = if (on) picked + section else picked - section
+                        // Пустой набор читался бы как «всё»: последний раздел выключить нельзя.
+                        if (next.isNotEmpty()) scope.launch { c.settings.setReviewSections(ai.nova.core.review.ReviewSection.encode(next)) }
+                    }
+                }
+            }
+        }
         item(key = "dialog") {
             SectionLabel("Разговор")
             Group {

@@ -1,5 +1,6 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import java.security.MessageDigest
+import java.util.Properties
 
 plugins {
     id("com.android.application")
@@ -9,16 +10,18 @@ plugins {
 }
 
 /**
- * Конфигурация берётся из переменных окружения (GitHub Secrets / Variables)
- * или из gradle-свойств (-P). В репозитории секретов нет.
+ * Настройки подключения берутся из переменных окружения (CI), из -P или из local.properties.
+ * В репозитории адреса и ключей проекта нет: каждый собирает клиент под свой Supabase.
  */
-fun config(name: String): String =
-    (System.getenv(name) ?: providers.gradleProperty(name).orNull ?: "").trim()
+val localProps: Properties = Properties().apply {
+    val file = rootProject.file("local.properties")
+    if (file.exists()) file.inputStream().use { load(it) }
+}
 
-/**
- * Адрес и публичный ключ Supabase. Значения по умолчанию лежат в gradle.properties (проект «из коробки»),
- * переменные окружения и -P позволяют собрать клиент под другой проект.
- */
+fun config(name: String): String =
+    (System.getenv(name) ?: providers.gradleProperty(name).orNull ?: localProps.getProperty(name) ?: "").trim()
+
+/** Адрес и публичный ключ Supabase: SUPABASE_URL / SUPABASE_ANON_KEY, дальше — local.properties. */
 val supabaseUrl: String = config("SUPABASE_URL").ifEmpty { config("nova.supabaseUrl") }
 val supabaseAnonKey: String = config("SUPABASE_ANON_KEY").ifEmpty { config("nova.supabaseKey") }
 
@@ -26,7 +29,7 @@ fun String.asBuildConfigString(): String =
     "\"" + replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 
 /** Текущая версия приложения (релиз может передать свою через NOVA_VERSION_NAME). */
-val APP_VERSION = "3.11.0"
+val APP_VERSION = "3.12.0"
 
 // Офлайн-модель для разговора: llama.cpp (MIT), фиксированная версия. Исходники скачиваются при сборке
 // и проверяются по sha256 — в репозиторий они не попадают.

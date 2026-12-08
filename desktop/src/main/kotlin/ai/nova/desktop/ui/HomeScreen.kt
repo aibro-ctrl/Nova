@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Insights
+import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.TaskAlt
@@ -45,6 +46,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -130,7 +132,8 @@ fun HomeScreen(c: DesktopContainer, onOpenChat: () -> Unit, openSettings: (Setti
                     openSettings(SettingsSection.AI)
                 }
                 Spacer(Modifier.width(NovaSpace.s))
-                IconCircle(Icons.Rounded.Tune, "Настройки", { openSettings(SettingsSection.PROFILE) }, size = 36.dp)
+                // Настройки живут в нижнем меню; рядом с именем остаются только цифры нагрузки.
+                UsageChip()
             }
 
             OrbPanel(voice, onTap = { c.voice.toggle() })
@@ -155,6 +158,34 @@ fun HomeScreen(c: DesktopContainer, onOpenChat: () -> Unit, openSettings: (Setti
                 SUGGESTIONS.forEach { s -> SuggestionCard(s) { send(s.phrase) } }
             }
         }
+    }
+}
+
+/** Нагрузка Нова: процессор и память — видно, что приложение не «ест» компьютер. */
+@Composable
+private fun UsageChip() {
+    val p = palette
+    var usage by remember { mutableStateOf(ai.nova.desktop.SystemStats.read()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            usage = ai.nova.desktop.SystemStats.read()
+            kotlinx.coroutines.delay(3_000)
+        }
+    }
+    Row(
+        Modifier.clip(RoundedCornerShape(NovaRadius.field)).background(p.surfaceHigh)
+            .border(1.dp, p.outline, RoundedCornerShape(NovaRadius.field))
+            .padding(horizontal = NovaSpace.m, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Rounded.Memory, null, tint = p.muted, modifier = Modifier.size(16.dp))
+        Text(
+            "${usage.cpuPercent}% · ${usage.memoryMb} МБ",
+            style = MaterialTheme.typography.labelMedium,
+            color = p.muted,
+            maxLines = 1,
+            modifier = Modifier.padding(start = 6.dp),
+        )
     }
 }
 

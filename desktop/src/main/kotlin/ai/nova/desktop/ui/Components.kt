@@ -17,6 +17,7 @@ import androidx.compose.foundation.ScrollbarStyle
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
@@ -50,8 +51,10 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -66,16 +69,24 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
 import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.key.utf16CodePoint
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.Dp
@@ -199,6 +210,183 @@ fun Field(
 }
 
 /**
+ * Поле сочетания клавиш: нажали на него — оно ждёт, пока вы нажмёте сочетание, и просит подтвердить.
+ *
+ * Раньше сюда писали текст руками («Ctrl+Alt+Space»), и опечатка молча выключала сочетание.
+ * Теперь сочетание просто нажимают: поле показывает, что уже зажато, берёт клавишу и ждёт
+ * «Сохранить» (или Enter). Esc — отмена, прежнее значение остаётся.
+ *
+ * [onCaptureChange] сообщает «начали/закончили запись»: пока идёт запись, глобальные сочетания
+ * отпускаются, иначе занятое системой сочетание до окна не доходит.
+ */
+@Composable
+fun HotkeyField(
+    label: String,
+    value: String,
+    onSave: (String) -> Unit,
+    hint: String? = null,
+    onCaptureChange: (Boolean) -> Unit = {},
+    modifier: Modifier = Modifier,
+) {
+    val p = palette
+    var capturing by remember { mutableStateOf(false) }
+    var captured by remember { mutableStateOf<String?>(null) }
+    var live by remember { mutableStateOf("") }
+    var message by remember { mutableStateOf<String?>(null) }
+    val focus = remember { FocusRequester() }
+
+    fun stop() {
+        if (capturing) onCaptureChange(false)
+        capturing = false
+        captured = null
+        live = ""
+        message = null
+    }
+    fun start() {
+        if (capturing) return
+        onCaptureChange(true)
+        capturing = true
+        captured = null
+        live = ""
+        message = null
+    }
+
+    // Захваченное сочетание читаем один раз на кадр: значение состояния меняется из обработчика клавиш.
+    val pending = captured
+    LaunchedEffect(capturing) { if (capturing) runCatching { focus.requestFocus() } }
+
+    Column(modifier) {
+        Text(label, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(bottom = 6.dp))
+        Row(
+            Modifier.fillMaxWidth()
+                .clip(RoundedCornerShape(NovaRadius.field))
+                .background(if (capturing) p.surfaceHover else p.surfaceHigh)
+                .border(1.dp, if (capturing) p.accent.copy(alpha = 0.8f) else p.outline, RoundedCornerShape(NovaRadius.field))
+                .then(if (capturing) Modifier.focusRequester(focus).focusable() else Modifier.clickable { start() })
+                .onPreviewKeyEvent { e -> if (capturing) captureKey(e, { live = it }, { captured = it }, { message = it }) else false }
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val shown = when {
+                pending != null -> pending
+                capturing -> live.ifBlank { "Нажмите сочетание…" }
+                else -> value
+            }
+            Text(
+                shown,
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    color = when {
+                        message != null -> p.danger
+                        capturing && pending == null -> p.muted
+                        else -> p.text
+                    },
+                    fontWeight = if (pending != null) FontWeight.SemiBold else null,
+                ),
+                modifier = Modifier.weight(1f),
+            )
+            when {
+                pending != null -> {
+                    GhostButton("Отмена", { stop() })
+                    Spacer(Modifier.width(8.dp))
+                    AccentButton("Сохранить", { onSave(pending); stop() })
+                }
+                capturing -> GhostButton("Отмена", { stop() })
+                else -> Text("Изменить", style = MaterialTheme.typography.labelLarge.copy(color = p.accent))
+            }
+        }
+        val note = when {
+            message != null -> message
+            pending != null -> "Enter — сохранить, Esc — отмена."
+            capturing -> "Зажмите Ctrl, Alt или Win и нажмите клавишу. Esc — отмена."
+            else -> hint
+        }
+        if (note != null) {
+            Text(
+                note,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (message != null) p.danger else p.muted,
+                modifier = Modifier.padding(top = 6.dp),
+            )
+        }
+    }
+}
+
+/**
+ * Разбор нажатия в поле сочетания. Возвращает true всегда, пока идёт запись: иначе клавиша
+ * сработает как команда интерфейса (Space прокрутит список) вместо того, чтобы попасть в сочетание.
+ */
+private fun captureKey(
+    e: androidx.compose.ui.input.key.KeyEvent,
+    onLive: (String) -> Unit,
+    onCaptured: (String) -> Unit,
+    onProblem: (String?) -> Unit,
+): Boolean {
+    if (e.type != KeyEventType.KeyDown) return true
+    if (e.key == Key.Escape) return false
+    val ctrl = e.isCtrlPressed
+    val alt = e.isAltPressed
+    val shift = e.isShiftPressed
+    val win = e.isMetaPressed
+    val name = hotkeyKeyName(e)
+    if (name == null) {
+        // Нажали только модификатор — показываем, что уже зажато, и ждём клавишу.
+        val prefix = listOfNotNull(
+            "Ctrl".takeIf { ctrl }, "Alt".takeIf { alt }, "Shift".takeIf { shift }, "Win".takeIf { win },
+        ).joinToString("+")
+        onLive(if (prefix.isEmpty()) "" else "$prefix+…")
+        return true
+    }
+    val combo = ai.nova.desktop.HotkeyCombo.describe(ctrl, alt, shift, win, name)
+    if (combo == null) {
+        onProblem("Нужен хотя бы Ctrl, Alt или Win — иначе сочетание перехватит обычный ввод. Попробуйте ещё раз.")
+        return true
+    }
+    onProblem(null)
+    onCaptured(combo)
+    return true
+}
+
+/** Клавиши-модификаторы: их нажатие ничего не завершает, поле ждёт настоящую клавишу. */
+private val MODIFIER_KEYS = setOf(
+    Key.CtrlLeft, Key.CtrlRight, Key.AltLeft, Key.AltRight, Key.ShiftLeft, Key.ShiftRight, Key.MetaLeft, Key.MetaRight,
+    Key.CapsLock, Key.NumLock, Key.ScrollLock, Key.Function,
+)
+
+/** Служебные клавиши так, как их понимает [ai.nova.desktop.HotkeyCombo.parse]. */
+private val SPECIAL_KEYS = mapOf(
+    Key.Spacebar to "SPACE", Key.Enter to "ENTER", Key.NumPadEnter to "ENTER", Key.Tab to "TAB",
+    Key.DirectionLeft to "LEFT", Key.DirectionUp to "UP", Key.DirectionRight to "RIGHT", Key.DirectionDown to "DOWN",
+    Key.Insert to "INSERT", Key.Delete to "DELETE", Key.MoveHome to "HOME", Key.MoveEnd to "END",
+    Key.PageUp to "PAGEUP", Key.PageDown to "PAGEDOWN",
+    Key.Minus to "MINUS", Key.Equals to "EQUALS", Key.Comma to "COMMA", Key.Period to "PERIOD",
+    Key.Slash to "SLASH", Key.Semicolon to "SEMICOLON", Key.Apostrophe to "QUOTE", Key.Backslash to "BACKSLASH",
+    Key.Grave to "BACKTICK", Key.LeftBracket to "LEFT_BRACKET", Key.RightBracket to "RIGHT_BRACKET",
+)
+
+private val FUNCTION_KEYS = listOf(
+    Key.F1, Key.F2, Key.F3, Key.F4, Key.F5, Key.F6, Key.F7, Key.F8, Key.F9, Key.F10, Key.F11, Key.F12,
+)
+
+private val NUMPAD_KEYS = listOf(
+    Key.NumPad0, Key.NumPad1, Key.NumPad2, Key.NumPad3, Key.NumPad4,
+    Key.NumPad5, Key.NumPad6, Key.NumPad7, Key.NumPad8, Key.NumPad9,
+)
+
+private fun hotkeyKeyName(e: androidx.compose.ui.input.key.KeyEvent): String? {
+    val key = e.key
+    if (key in MODIFIER_KEYS) return null
+    SPECIAL_KEYS[key]?.let { return it }
+    FUNCTION_KEYS.indexOf(key).takeIf { it >= 0 }?.let { return "F${it + 1}" }
+    NUMPAD_KEYS.indexOf(key).takeIf { it >= 0 }?.let { return "NUM$it" }
+    val ch = e.utf16CodePoint
+    return when {
+        ch in 'a'.code..'z'.code || ch in 'A'.code..'Z'.code || ch in '0'.code..'9'.code ->
+            ch.toChar().uppercaseChar().toString()
+        else -> null
+    }
+}
+
+/**
  * Окно подтверждения поверх экрана (удаление и т. п.). [danger] — красная кнопка.
  */
 @Composable
@@ -249,7 +437,7 @@ fun Toast(message: Pair<Boolean, String>?, onTimeout: () -> Unit, modifier: Modi
  * Ответ Новы с простой разметкой: **жирный** термин и названия разделов, «#» — заголовок, «-» — пункт.
  * Полноценный Markdown на компьютере не нужен: модели отвечают именно этой разметкой.
  */
-fun markdownAnnotated(text: String): AnnotatedString = buildAnnotatedString {
+fun markdownAnnotated(text: String, linkColor: Color = Color(0xFF3FB6AC)): AnnotatedString = buildAnnotatedString {
     text.replace("\r\n", "\n").split('\n').forEachIndexed { index, raw ->
         if (index > 0) append('\n')
         val line = raw.trimEnd()
@@ -262,18 +450,34 @@ fun markdownAnnotated(text: String): AnnotatedString = buildAnnotatedString {
         }
         if (bullet) append("•  ")
         var pos = 0
-        MD_BOLD.findAll(body).forEach { m ->
-            append(body.substring(pos, m.range.first))
-            withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(m.groupValues[1]) }
+        // Сначала ссылки [название](адрес): так источник в ответе занимает строку заголовка,
+        // а не длинный адрес, и открывается нажатием — как на телефоне.
+        MD_LINK.findAll(body).forEach { m ->
+            boldWithLinks(body.substring(pos, m.range.first), linkColor)
+            withLink(LinkAnnotation.Url(m.groupValues[2], TextLinkStyles(SpanStyle(color = linkColor, textDecoration = TextDecoration.Underline)))) {
+                append(m.groupValues[1])
+            }
             pos = m.range.last + 1
         }
-        append(body.substring(pos))
+        boldWithLinks(body.substring(pos), linkColor)
     }
 }
 
 private val MD_HEADING = Regex("^(#{1,6})\\s+(.*)$")
 private val MD_BULLET = Regex("^\\s*[-*•]\\s+")
 private val MD_BOLD = Regex("\\*\\*(.+?)\\*\\*")
+private val MD_LINK = Regex("\\[([^\\]]+)\\]\\((https?://[^)\\s]+)\\)")
+
+/** Жирный внутри куска строки: ссылки и выделения встречаются в одной строке. */
+private fun AnnotatedString.Builder.boldWithLinks(part: String, linkColor: Color) {
+    var pos = 0
+    MD_BOLD.findAll(part).forEach { m ->
+        append(part.substring(pos, m.range.first))
+        withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(m.groupValues[1]) }
+        pos = m.range.last + 1
+    }
+    append(part.substring(pos))
+}
 
 /** Строка настройки: название, пояснение, переключатель. */
 @Composable

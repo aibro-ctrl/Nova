@@ -40,10 +40,18 @@ class LocalStore(
     val agent = ai.nova.core.agent.AgentStore(db, dispatcher)
     /** Сохранённые рецепты и идущая готовка. */
     val cooking = CookingStore(db, dispatcher)
+    /** Отслеживание товаров: свои проверки на каждом устройстве. */
+    val productWatches: ai.nova.core.shopping.ProductWatchStore = ai.nova.core.shopping.SqlProductWatchStore(db, dispatcher)
 
     /** Порядок важен только для удобства отладки; таблицы независимы. */
     val syncTables: List<SyncableTable> =
         listOf(notes, expenses, tasks, reminders, memories, conversations, shopping, routines, habits)
+
+    /**
+     * Чистка заметок от строк здоровья, попавших туда старыми сборками (см. [SqlNoteRepository.purgeForeignRows]).
+     * Вызывается при запуске и перед синхронизацией.
+     */
+    suspend fun purgeForeignRows(): Int = notes.purgeForeignRows()
 
     suspend fun cursor(table: String): String? = withContext(dispatcher) { db.syncStateQueries.selectCursor(table).executeAsOneOrNull() }
     suspend fun setCursor(table: String, value: String) = withContext(dispatcher) { db.syncStateQueries.upsertCursor(table, value); Unit }
@@ -59,6 +67,7 @@ class LocalStore(
             db.habitLogQueries.deleteAll()
             db.agentQueries.deleteAllTasks(); db.agentQueries.deleteAllSteps(); db.agentQueries.deleteAllContext()
             db.recipeQueries.deleteAllRecipes(); db.recipeQueries.deleteAllSessions()
+            db.productWatchQueries.deleteAll()
         }
     }
 

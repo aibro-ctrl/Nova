@@ -31,7 +31,7 @@ object Downloader {
     suspend fun fetch(
         urls: List<String>,
         target: File,
-        sha256: String,
+        sha256: String?,
         expectedSize: Long = 0,
         onProgress: (Long, Long) -> Unit = { _, _ -> },
     ): File = withContext(Dispatchers.IO) {
@@ -70,7 +70,7 @@ object Downloader {
         throw IllegalStateException("Не удалось скачать файл: ${lastError?.message ?: "нет связи"}", lastError)
     }
 
-    private fun download(url: String, part: File, sha256: String, expectedSize: Long, onProgress: (Long, Long) -> Unit) {
+    private fun download(url: String, part: File, sha256: String?, expectedSize: Long, onProgress: (Long, Long) -> Unit) {
         var have = if (part.exists()) part.length() else 0L
         if (expectedSize in 1..have) { part.delete(); have = 0 }
         val request = HttpRequest.newBuilder(URI(url))
@@ -113,9 +113,11 @@ object Downloader {
         }
     }
 
-    fun sha256Matches(file: File, expected: String): Boolean = runCatching {
-        sha256(file).equals(expected, ignoreCase = true)
-    }.getOrDefault(false)
+    /** Сумма не задана (своя модель) — проверять нечего, файл принимаем. */
+    fun sha256Matches(file: File, expected: String?): Boolean {
+        if (expected.isNullOrBlank()) return true
+        return runCatching { sha256(file).equals(expected, ignoreCase = true) }.getOrDefault(false)
+    }
 
     fun sha256(file: File): String {
         val md = MessageDigest.getInstance("SHA-256")

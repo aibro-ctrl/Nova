@@ -1,6 +1,7 @@
 package ai.nova.desktop.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -9,14 +10,18 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
@@ -27,8 +32,8 @@ import ai.nova.desktop.Dictation
 import ai.nova.desktop.DesktopContainer
 import java.awt.GraphicsEnvironment
 
-private const val BAR_WIDTH = 520
-private const val BAR_HEIGHT = 116
+private const val BAR_WIDTH = 640
+private const val BAR_HEIGHT = 176
 
 /**
  * Полоска диктовки поверх всех окон: видно, что Нова слышит, и куда пойдёт текст.
@@ -56,12 +61,12 @@ fun DictationBar(c: DesktopContainer, dark: Boolean, accent: Accent) {
         // Фокус остаётся в чужом окне: текст вставляется туда, а не в Нову.
         focusable = false,
     ) {
-        NovaTheme(dark, accent) { DictationBody(state) }
+        NovaTheme(dark, accent) { DictationBody(state) { c.dictation.stop() } }
     }
 }
 
 @Composable
-private fun DictationBody(state: Dictation.State) {
+private fun DictationBody(state: Dictation.State, onStop: () -> Unit) {
     val level = (state as? Dictation.State.Listening)?.level ?: 0f
     val mode = when (state) {
         is Dictation.State.Listening -> OrbMode.LISTENING
@@ -88,26 +93,37 @@ private fun DictationBody(state: Dictation.State) {
     Box(
         Modifier.fillMaxWidth()
             .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(18.dp))
-            .padding(14.dp),
+            .padding(16.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Orb(44.dp, level = level, mode = mode)
+            Orb(48.dp, level = level, mode = mode)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
                 Text(
                     body,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
+                    maxLines = 3,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.widthIn(max = (BAR_WIDTH - 100).dp),
+                    modifier = Modifier.widthIn(max = (BAR_WIDTH - 120).dp),
                 )
+                // Подсказка важнее текста: раньше она обрывалась на «…», и было непонятно, как закончить.
                 Text(
                     hint,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    maxLines = 2,
+                )
+            }
+            // Окно не берёт фокус, поэтому закрыть его сочетанием можно только зная про него — нужна кнопка.
+            Box(
+                Modifier.clip(RoundedCornerShape(50)).clickable { onStop() }.padding(6.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.Rounded.Close,
+                    contentDescription = "Закончить диктовку",
+                    tint = MaterialTheme.colorScheme.onSurface,
                 )
             }
         }

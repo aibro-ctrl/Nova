@@ -6,6 +6,7 @@ import ai.nova.core.ai.AIRequest
 import ai.nova.core.ai.AIResponse
 import ai.nova.core.ai.EmbeddingProvider
 import ai.nova.core.agent.AgentCore
+import ai.nova.core.personal.UserProfile
 import ai.nova.core.assistant.ActionExecutor
 import ai.nova.core.assistant.ActionSummary
 import ai.nova.core.assistant.AssistantEngine
@@ -66,10 +67,10 @@ class TestEnv(
         onReminderCancelled = { cancelled += it },
         onPlanCreated = { plans += it; engineRef?.notePlan(it) },
         userFacts = {
-            listOfNotNull(
-                settings.userName?.takeIf { it.isNotBlank() }?.let { "Имя: $it" },
-                settings.city?.takeIf { it.isNotBlank() }?.let { "Город: $it" },
-            )
+            UserProfile(
+                name = settings.userName.orEmpty(), city = settings.city.orEmpty(),
+                birthday = settings.birthday, ageYears = settings.ageYears,
+            ).facts(time.today())
         },
         videoPlatform = { videoPlatform },
         onVideoPlatform = { chosenVideoPlatform = it; videoPlatform = it },

@@ -42,19 +42,40 @@ class RuDateTimeParser {
     fun parse(text: String, today: LocalDate): WhenParseResult {
         val tokens = RuTokenizer.tokenize(text)
         val consumed = BooleanArray(tokens.size)
+        // «Напомни завтра в 7 утра, что я работаю с 9 часов»: до «что» стоит срок, после — само
+        // содержание записи. Сначала читаем начало фразы, и только если там времени нет — всю фразу.
+        val head = clauseStart(tokens)
+        val start = scan(text, tokens, consumed, today, head)
+        val spec = if (start.isEmpty && head < tokens.size) scan(text, tokens, consumed, today, tokens.size) else start
+        return WhenParseResult(spec, remainder(text, tokens, consumed))
+    }
+
+    /** Индекс первого слова, которое вводит придаточное («что», «чтобы»): дальше идёт содержание, а не срок. */
+    private fun clauseStart(tokens: List<Tok>): Int {
+        val idx = tokens.indexOfFirst { it.norm == "что" || it.norm == "чтоб" || it.norm == "чтобы" }
+        // «напомни, что…» — придаточное в самом начале: режем только если перед ним что-то было.
+        return if (idx > 0) idx else tokens.size
+    }
+
+    private fun scan(text: String, tokens: List<Tok>, consumed: BooleanArray, today: LocalDate, limit: Int): WhenSpec {
         var spec = WhenSpec()
         var i = 0
-        while (i < tokens.size) {
+        while (i < minOf(limit, tokens.size)) {
+            // «завтра в 7 утра, поработать два часа»: после запятой начинается новая мысль,
+            // и её числа больше не относятся ко времени напоминания.
+            if (i > 0 && spec.time != null &&
+                text.substring(tokens[i - 1].end, tokens[i].start).any { it == ',' || it == ';' }
+            ) break
             val m = matchAt(tokens, i, today, spec)
             if (m != null && m.count > 0) {
-                for (k in i until i + m.count) consumed[k] = true
+                for (k in i until minOf(i + m.count, tokens.size)) consumed[k] = true
                 spec = m.spec
                 i += m.count
             } else {
                 i++
             }
         }
-        return WhenParseResult(spec, remainder(text, tokens, consumed))
+        return spec
     }
 
     /** Вычисляет момент первого срабатывания (для напоминаний). null — если времени в фразе нет. */
@@ -161,16 +182,15 @@ class RuDateTimeParser {
             "ежегодно" -> return Match(1, spec.copy(recurrence = Recurrence(Recurrence.Frequency.YEARLY)))
             "ежечасно" -> return Match(1, spec.copy(recurrence = Recurrence(Recurrence.Frequency.HOURLY)))
         }
-        // «раз в неделю», «раз в день» — то же, что «каждую неделю», «каждый день»
+        // «раз в неделю», «раз в день» — то же, что «каждую неделю», «каждый день».
+        // «раз в 10 дней», «раз в 3 месяца» — то же с периодом.
         if (w == "раз" && at(i + 1) == "в") {
-            val freq = when (at(i + 2)) {
-                "день" -> Recurrence.Frequency.DAILY
-                "неделю" -> Recurrence.Frequency.WEEKLY
-                "месяц" -> Recurrence.Frequency.MONTHLY
-                "год" -> Recurrence.Frequency.YEARLY
-                else -> null
+            val n = t.getOrNull(i + 2)?.intValue
+            val spaced = if (n != null) at(i + 3) else at(i + 2)
+            if (n != null && n in 1..366 && unitFrequency(spaced) != null) {
+                return Match(4, spec.copy(recurrence = Recurrence(unitFrequency(spaced)!!, interval = n)))
             }
-            if (freq != null) return Match(3, spec.copy(recurrence = Recurrence(freq)))
+            unitFrequency(at(i + 2))?.let { return Match(3, spec.copy(recurrence = Recurrence(it))) }
         }
         if (w == "по") {
             val next = at(i + 1)
@@ -473,6 +493,17 @@ class RuDateTimeParser {
 
     companion object {
         private val EVERY = setOf("каждый", "каждую", "каждое", "каждые", "каждого")
+
+        /** Единица периода («раз в 10 дней», «раз в неделю») — во что превращается частота повторения. */
+        private fun unitFrequency(unit: String?): Recurrence.Frequency? = when {
+            unit == null -> null
+            unit == "день" || unit.startsWith("дн") || unit.startsWith("дню") -> Recurrence.Frequency.DAILY
+            unit == "неделю" || unit.startsWith("недел") -> Recurrence.Frequency.WEEKLY
+            unit == "месяц" || unit.startsWith("месяц") || unit.startsWith("мес") -> Recurrence.Frequency.MONTHLY
+            unit == "год" || unit == "года" || unit == "лет" -> Recurrence.Frequency.YEARLY
+            unit == "час" || unit.startsWith("час") || unit == "часа" || unit == "часов" -> Recurrence.Frequency.HOURLY
+            else -> null
+        }
         private val DAY_PREPOSITIONS = setOf("на", "к", "до", "с")
         private val WEEKDAY_PREPOSITIONS = setOf("в", "во", "на", "к", "до", "с")
         private val TIME_PREPOSITIONS = setOf("в", "во", "к", "до", "около", "на")

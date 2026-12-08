@@ -219,7 +219,9 @@ class ActionParser(
         if (interval !in 1..366) throw ValidationException("некорректный интервал повторения")
         val days = stringList(r["days"]).mapNotNull { Recurrence.dayFromCode(it) }.toSet()
         val dom = r.d("day_of_month")?.toInt()?.takeIf { it in 1..31 }
-        return Recurrence(freq, interval, days, r.s("time")?.let { parseTime(it) }, dom)
+        // Месяц нужен ежегодным правилам (дни рождения, годовщины): без него правило цеплялось за дату первого срабатывания.
+        val month = r.d("month")?.toInt()?.takeIf { it in 1..12 && freq == Recurrence.Frequency.YEARLY }
+        return Recurrence(freq, interval, days, r.s("time")?.let { parseTime(it) }, dom, month)
     }
 
     private fun target(a: JsonObject, types: Set<RecordType>, required: Boolean = false): TargetRef {
