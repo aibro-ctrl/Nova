@@ -7,6 +7,10 @@ import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import ai.nova.core.health.WearHealth
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -30,6 +34,35 @@ class WatchHealth(private val context: Context) {
 
     /** Только шаги за сегодня: для проверки связи не нужно ждать пульс несколько секунд. */
     suspend fun stepsNow(): Int = stepsToday()
+
+    /**
+     * Пульс в реальном времени: пока экран открыт, отдаём каждое новое показание датчика.
+     *
+     * Поток закрывается сам, когда экран ушёл с глаз, — датчик не остаётся включённым.
+     * Нет датчика — поток сразу закрывается, и экран показывает прочерк.
+     */
+    fun pulseUpdates(): Flow<Int> = callbackFlow {
+        val manager = manager()
+        val sensor = manager?.getDefaultSensor(Sensor.TYPE_HEART_RATE)
+        if (manager == null || sensor == null) {
+            close()
+            return@callbackFlow
+        }
+        val listener = object : SensorEventListener {
+            override fun onSensorChanged(event: SensorEvent) {
+                val value = event.values.firstOrNull() ?: return
+                if (value > 0f) trySend(value.toInt())
+            }
+
+            override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+        }
+        // Обычная частота: для цифры на экране чаще не нужно, а батарею экономит.
+        if (!manager.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_NORMAL)) {
+            close()
+            return@callbackFlow
+        }
+        awaitClose { manager.unregisterListener(listener) }
+    }.conflate()
 
     suspend fun sample(): WearHealth.Sample {
         val steps = stepsToday()

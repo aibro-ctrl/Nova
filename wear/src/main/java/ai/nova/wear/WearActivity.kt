@@ -57,6 +57,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -124,6 +125,9 @@ class WearActivity : ComponentActivity() {
     /** Ответил ли телефон: если нет, показываем кольца по своим шагам и честно об этом пишем. */
     private var ringsFromPhone by mutableStateOf(false)
     private var ringsBusy by mutableStateOf(false)
+    /** Пульс в реальном времени: пока экран «Активность» открыт, цифра обновляется сама. */
+    private var livePulse by mutableStateOf(0)
+    private var pulseJob: Job? = null
 
     private var listenJob: Job? = null
     private var askJob: Job? = null
@@ -184,6 +188,8 @@ class WearActivity : ComponentActivity() {
                             rings = rings,
                             fromPhone = ringsFromPhone,
                             busy = ringsBusy,
+                            pulse = livePulse,
+                            onLive = { on -> if (on) startLivePulse() else stopLivePulse() },
                             onRefresh = { refreshRings() },
                         )
                     },
@@ -293,6 +299,19 @@ class WearActivity : ComponentActivity() {
             }
             ringsBusy = false
         }
+    }
+
+    /** Пока экран «Активность» на виду, пульс читается с датчика без остановки. */
+    private fun startLivePulse() {
+        if (pulseJob != null) return
+        pulseJob = lifecycleScope.launch {
+            runCatching { health.pulseUpdates().collect { livePulse = it } }
+        }
+    }
+
+    private fun stopLivePulse() {
+        pulseJob?.cancel()
+        pulseJob = null
     }
 
     private fun micAllowed(): Boolean =
@@ -483,6 +502,7 @@ class WearActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        stopLivePulse()
         runCatching { voice.stop() }
         runCatching { tts?.stop() }
         runCatching { tts?.shutdown() }
@@ -568,15 +588,17 @@ private const val LIVE_REFRESH_MS = 15_000L
 /**
  * Экран активности: кольца Новы, как в приложении — расстояние, время активности и калории.
  *
- * Шаги остались на экране здоровья, а здесь главная цифра — расстояние: видно, сколько пройдено,
- * даже когда шагов уже не прибавляется. Цифры приходят с телефона — за день их считает он.
- * Экран обновляется сам, пока его видно, поэтому кнопки «Обновить» здесь нет.
+ * В центре колец — пульс в реальном времени: он меняется сам, пока экран открыт, и читается с датчика
+ * часов, без телефона. Остальные цифры приходят с телефона — за день их считает он — и обновляются
+ * сами, поэтому кнопки «Обновить» здесь нет.
  */
 @Composable
 private fun WatchActivityScreen(
     rings: ai.nova.core.health.WearRings.State?,
     fromPhone: Boolean,
     busy: Boolean,
+    pulse: Int,
+    onLive: (Boolean) -> Unit,
     onRefresh: () -> Unit,
 ) {
     val goals = ai.nova.core.health.ActivityRings
@@ -587,10 +609,15 @@ private fun WatchActivityScreen(
             delay(LIVE_REFRESH_MS)
         }
     }
+    // И пульс живёт только пока экран открыт: ушли — датчик выключился, батарея цела.
+    DisposableEffect(Unit) {
+        onLive(true)
+        onDispose { onLive(false) }
+    }
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 22.dp),
+            .padding(start = 18.dp, end = 18.dp, top = 6.dp, bottom = 18.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -598,11 +625,13 @@ private fun WatchActivityScreen(
             distanceMeters = rings?.distanceMeters ?: 0,
             activeMinutes = rings?.activeMinutes ?: 0,
             calories = rings?.calories ?: 0,
+            pulse = pulse,
             distanceGoal = goals.DISTANCE_GOAL,
             activeGoal = goals.ACTIVE_MINUTES_GOAL,
             caloriesGoal = goals.CALORIES_GOAL,
         )
-        Spacer(Modifier.height(5.dp))
+        Spacer(Modifier.height(4.dp))
+        LegendRow("Расстояние", "${ai.nova.core.health.ActivityRings.kmLabel(rings?.distanceMeters ?: 0)} / ${ai.nova.core.health.ActivityRings.DISTANCE_GOAL_KM} км", Color(0xFF7BD8C0))
         LegendRow("Активность", "${rings?.activeMinutes ?: 0} / ${goals.ACTIVE_MINUTES_GOAL} мин", Color(0xFF7BA9D8))
         LegendRow("Калории", "${rings?.calories ?: 0} / ${goals.CALORIES_GOAL}", Color(0xFFD8B47B))
         Spacer(Modifier.height(2.dp))
@@ -621,11 +650,12 @@ private fun WatchActivityScreen(
 }
 
 /**
- * Три кольца одно внутри другого: расстояние, активность, калории. В центре — расстояние,
- * потому что это единственная цифра экрана, которую человек узнаёт с одного взгляда.
+ * Три кольца одно внутри другого: расстояние, активность, калории. В центре — пульс,
+ * потому что это единственная цифра экрана, которую человек узнаёт с одного взгляда
+ * и которая живёт сама, без телефона.
  *
  * Цифра и подпись идут дугой по внутреннему кругу, как на циферблате: прямая строка в центре
- * цепляла кольца углами. Кольца тоньше, а внутренний круг больше — поэтому и «15,0», и «20,0»
+ * цепляла кольца углами. Кольца тоньше, а внутренний круг больше — поэтому и «—», и «125»
  * помещаются целиком, не задевая дуги.
  */
 @Composable
@@ -633,13 +663,21 @@ private fun ActivityRings(
     distanceMeters: Int,
     activeMinutes: Int,
     calories: Int,
+    pulse: Int,
     distanceGoal: Int,
     activeGoal: Int,
     caloriesGoal: Int,
 ) {
     val ringWidth = 7.5.dp
     val gap = 3.dp
-    Box(Modifier.size(116.dp), contentAlignment = Alignment.Center) {
+    // Озвучка одна на все кольца: цифра «—» без подписи ничего не значит.
+    val spoken = if (pulse > 0) "Пульс $pulse ударов в минуту" else "Пульс: нет данных"
+    Box(
+        Modifier
+            .size(108.dp)
+            .semantics { contentDescription = spoken },
+        contentAlignment = Alignment.Center,
+    ) {
         Canvas(Modifier.fillMaxSize()) {
             val stroke = ringWidth.toPx()
             val gapPx = gap.toPx()
@@ -672,16 +710,16 @@ private fun ActivityRings(
                 }
             }
         }
-        // Цифра сверху, подпись снизу — обе идут по внутреннему кругу, поэтому колец не касаются.
+        // В центре живёт пульс: он меняется каждую секунду, поэтому идёт дугой и без единиц в цифре.
         InnerArc(
-            text = ai.nova.core.health.ActivityRings.kmLabel(distanceMeters),
-            radius = 19.dp,
-            style = MaterialTheme.typography.titleMedium.copy(fontSize = 13.sp, fontWeight = FontWeight.Medium),
-            color = Color(0xFFE6F1EE),
+            text = if (pulse > 0) pulse.toString() else "—",
+            radius = 18.dp,
+            style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.sp, fontWeight = FontWeight.Medium),
+            color = if (pulse > 0) Color(0xFFFF8A80) else Color(0xFF6F827D),
         )
         InnerArc(
-            text = "км из " + ai.nova.core.health.ActivityRings.kmLabel(distanceGoal),
-            radius = 24.dp,
+            text = "уд/мин",
+            radius = 21.dp,
             style = MaterialTheme.typography.bodySmall.copy(fontSize = 7.sp),
             color = Color(0xFF6F827D),
             bottom = true,
@@ -705,7 +743,8 @@ private fun InnerArc(
 ) {
     val measurer = rememberTextMeasurer()
     val glyphs = remember(text, style) { text.map { ch -> measurer.measure(AnnotatedString(ch.toString()), style) } }
-    Canvas(Modifier.fillMaxSize().semantics { contentDescription = text }) {
+    // Текст рисуется на холсте, поэтому озвучка живёт на самом кольце, а не на буквах.
+    Canvas(Modifier.fillMaxSize()) {
         val r = radius.toPx()
         if (r <= 0f || glyphs.isEmpty()) return@Canvas
         // Ширина буквы в радианах: дуга равна ширине, делённой на радиус.
@@ -733,20 +772,21 @@ private fun InnerArc(
 /** Подпись кольца: что это и сколько из цели. */
 @Composable
 private fun LegendRow(title: String, value: String, color: Color) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 1.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(5.dp).clip(CircleShape).background(color))
         Spacer(Modifier.width(5.dp))
-        Text(title, style = MaterialTheme.typography.bodySmall.copy(fontSize = 9.sp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(title, style = MaterialTheme.typography.bodySmall.copy(fontSize = 8.sp, lineHeight = 10.sp), color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.weight(1f))
-        Text(value, style = MaterialTheme.typography.bodySmall.copy(fontSize = 9.sp), color = MaterialTheme.colorScheme.onSurface)
+        Text(value, style = MaterialTheme.typography.bodySmall.copy(fontSize = 8.sp, lineHeight = 10.sp), color = MaterialTheme.colorScheme.onSurface)
     }
 }
 
 /**
  * Экран здоровья: что часы собирают и куда это уходит.
  *
- * Все три показателя — с самих часов: шаги и пульс читаются датчиками, сон берётся из Health Connect
- * на часах (ночь считает сама система часов). Если сна нет, здесь честно «—» и строка о причине.
+ * Все три показателя — с самих часов: шаги читает датчик (расстояние считается из них по длине шага),
+ * сон берётся из Health Connect на часах (ночь считает сама система часов). Пульса здесь нет:
+ * он живёт в кольцах активности, чтобы одна и та же цифра не встречалась дважды.
  */
 @Composable
 private fun WatchHealthScreen(
@@ -768,7 +808,14 @@ private fun WatchHealthScreen(
         Text("Здоровье", style = MaterialTheme.typography.titleSmall, color = Color(0xFF7BD8C0))
         Spacer(Modifier.height(4.dp))
         Metric("Шаги", sample?.steps?.takeIf { it > 0 }?.toString() ?: "—", c.onSurface)
-        Metric("Пульс", sample?.pulse?.takeIf { it > 0 }?.let { "$it" } ?: "—", c.onSurface)
+        // Пульс на часах уже виден в кольцах — здесь расстояние, его больше нигде нет.
+        Metric(
+            "Расстояние",
+            sample?.steps?.takeIf { it > 0 }
+                ?.let { ai.nova.core.health.ActivityRings.kmLabel(ai.nova.core.health.ActivityRings.of(it).distanceMeters) + " км" }
+                ?: "—",
+            c.onSurface,
+        )
         Metric(
             "Сон",
             sample?.sleepHours?.takeIf { it > 0.0 }?.let { String.format(Locale("ru"), "%.1f ч", it) } ?: "—",
