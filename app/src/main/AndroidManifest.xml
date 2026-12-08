@@ -391,6 +391,16 @@
             </intent-filter>
         </service>
 
+        <!-- Часы: ответ на проверку связи из «Настроек → Здоровье». -->
+        <service
+            android:name=".health.WatchPongService"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.google.android.gms.wearable.MESSAGE_RECEIVED" />
+                <data android:scheme="wear" android:host="*" android:pathPrefix="/nova/watch/pong" />
+            </intent-filter>
+        </service>
+
         <!-- Часы: вопрос с часов («Нова, какая погода?») — отвечает телефон. -->
         <service
             android:name=".health.WearChatListener"

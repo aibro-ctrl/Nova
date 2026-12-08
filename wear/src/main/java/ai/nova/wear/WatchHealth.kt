@@ -28,6 +28,9 @@ class WatchHealth(private val context: Context) {
 
     fun hasPulse(): Boolean = runCatching { manager()?.getDefaultSensor(Sensor.TYPE_HEART_RATE) != null }.getOrDefault(false)
 
+    /** Только шаги за сегодня: для проверки связи не нужно ждать пульс несколько секунд. */
+    suspend fun stepsNow(): Int = stepsToday()
+
     suspend fun sample(): WearHealth.Sample {
         val steps = stepsToday()
         val pulse = if (hasPulse()) readPulse() else 0

@@ -101,4 +101,6 @@ dependencies {
     implementation(libs.wear)
     implementation(libs.wear.compose.foundation)
     implementation(libs.play.services.wearable)
+    // Health Connect на часах: оттуда берём посчитанный сон — его определяет система часов.
+    implementation(libs.health.connect)
 }

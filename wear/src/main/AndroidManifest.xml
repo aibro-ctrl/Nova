@@ -17,6 +17,13 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <!-- Сон: часы читают уже посчитанную ночь из Health Connect на самом устройстве. -->
+    <uses-permission android:name="android.permission.health.READ_SLEEP" />
+
+    <!-- Health Connect на часах: без этого пакета система не покажет запрос доступа ко сну. -->
+    <queries>
+        <package android:name="com.google.android.apps.healthdata" />
+    </queries>
 
     <application
         android:allowBackup="false"
@@ -62,6 +69,16 @@
             </intent-filter>
         </service>
 
+        <!-- Телефон проверяет связь: часы отвечают моделью и текущими шагами. -->
+        <service
+            android:name=".LinkService"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.google.android.gms.wearable.MESSAGE_RECEIVED" />
+                <data android:scheme="wear" android:host="*" android:pathPrefix="/nova/watch/ping" />
+            </intent-filter>
+        </service>
+
         <!-- Ожидание «Нова»: микрофон работает в переднем сервисе, пока его не выключат. -->
         <service
             android:name=".WakeWordService"
@@ -87,6 +104,10 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- Health Connect показывает эту активность, когда человек хочет понять, зачем доступ. -->
+            <intent-filter>
+                <action android:name="androidx.health.ACTION_SHOW_PERMISSIONS_RATIONALE" />
             </intent-filter>
         </activity>
     </application>

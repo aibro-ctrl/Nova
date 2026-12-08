@@ -207,8 +207,17 @@ fun HealthScreen(c: AppContainer, name: String, openSettings: () -> Unit) {
                 GroupDivider(inset = 66.dp)
                 RowItem(
                     title = "Часы",
-                    subtitle = "Приложение Нова на часах присылает шаги и пульс напрямую телефону, без интернета",
+                    subtitle = when (settings.healthSource) {
+                        ai.nova.app.settings.HealthSource.WATCH ->
+                            "Выбраны источником: шаги, пульс и сон берём с часов, телефон их не считает"
+                        ai.nova.app.settings.HealthSource.PHONE ->
+                            "Данные часов не используются — включите в настройках, если хотите считать с них"
+                        ai.nova.app.settings.HealthSource.AUTO ->
+                            "Присылают шаги, пульс и сон напрямую телефону, без интернета"
+                    },
                     icon = Icons.Rounded.Watch,
+                    chevron = true,
+                    onClick = openSettings,
                 )
                 GroupDivider(inset = 66.dp)
                 if (accountSync) {

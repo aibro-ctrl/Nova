@@ -1,5 +1,7 @@
 package ai.nova.core.health
 
+import java.util.Locale
+
 /**
  * Кольца активности Новы: шаги, время активности и потраченные калории за сегодня.
  *
@@ -21,6 +23,28 @@ object ActivityRings {
 
     /** Длина шага в метрах. */
     const val STRIDE_METERS = 0.7
+
+    /** Цель по расстоянию — те же 6000 шагов в метрах: 4,2 км. */
+    val DISTANCE_GOAL: Int = Math.round(STEPS_GOAL * STRIDE_METERS).toInt()
+
+    /** Расстояние словами: «4,2 км», «850 м». Метры до километра — понятнее, чем «0,9 км». */
+    fun distanceText(meters: Int): String {
+        val safe = meters.coerceAtLeast(0)
+        if (safe < 1000) return "$safe м"
+        return String.format(Locale("ru"), "%.1f км", safe / 1000.0)
+    }
+
+    /** Число и единица отдельно — для крупной цифры в центре кольца на часах. */
+    fun distanceNumber(meters: Int): String {
+        val safe = meters.coerceAtLeast(0)
+        if (safe < 1000) return safe.toString()
+        return String.format(Locale("ru"), "%.1f", safe / 1000.0)
+    }
+
+    fun distanceUnit(meters: Int): String = if (meters.coerceAtLeast(0) < 1000) "м" else "км"
+
+    /** Сколько осталось до цели по расстоянию: короткая подпись для часов и карточки. */
+    fun distanceToGoal(meters: Int): Int = (DISTANCE_GOAL - meters).coerceAtLeast(0)
 
     /** Сегодняшние значения колец. */
     data class Rings(

@@ -10,6 +10,7 @@ import android.speech.tts.UtteranceProgressListener
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.health.connect.client.PermissionController
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -91,6 +92,7 @@ private const val HEALTH_PAGE = 2
 class WearActivity : ComponentActivity() {
 
     private val health by lazy { WatchHealth(this) }
+    private val sleep by lazy { WatchSleep(this) }
     private val sender by lazy { WatchSender(this) }
     private val voice by lazy { WatchVoice(this) }
     private val chat by lazy { WatchChat(this) }
@@ -111,6 +113,10 @@ class WearActivity : ComponentActivity() {
     private var sampleStatus by mutableStateOf("")
     /** Идёт измерение: пульс читается несколько секунд, кнопку на это время не дёргаем. */
     private var measuring by mutableStateOf(false)
+    /** Почему сна нет: без Health Connect или без разрешения — человек должен видеть причину. */
+    private var sleepNote by mutableStateOf("")
+    /** Разрешение на сон спрашиваем один раз за запуск: повторный отказ система уже не покажет. */
+    private var sleepAsked by mutableStateOf(false)
 
     /** Кольца активности с телефона: те же цифры, что в приложении. */
     private var rings by mutableStateOf<ai.nova.core.health.WearRings.State?>(null)
@@ -129,6 +135,11 @@ class WearActivity : ComponentActivity() {
 
     private val micPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) startListening() else flashError()
+    }
+
+    /** Доступ ко сну в Health Connect на часах: после ответа сразу перечитываем ночь. */
+    private val sleepPermission = registerForActivityResult(PermissionController.createRequestPermissionResultContract()) { granted ->
+        if (granted.isNotEmpty()) refreshHealth()
     }
 
     /** Разрешения спрашиваем один раз при открытии: микрофон, шаги, пульс и уведомление об ожидании. */
@@ -152,7 +163,10 @@ class WearActivity : ComponentActivity() {
                     onPageChange = { page ->
                         when (page) {
                             ACTIVITY_PAGE -> refreshRings()
-                            HEALTH_PAGE -> refreshHealth()
+                            HEALTH_PAGE -> {
+                                askSleepPermission()
+                                refreshHealth()
+                            }
                         }
                     },
                     chat = {
@@ -177,6 +191,7 @@ class WearActivity : ComponentActivity() {
                             sample = sample,
                             status = sampleStatus,
                             measuring = measuring,
+                            sleepNote = sleepNote,
                             onRefresh = { refreshHealth() },
                         )
                     },
@@ -225,13 +240,36 @@ class WearActivity : ComponentActivity() {
         if (measuring) return
         measuring = true
         lifecycleScope.launch {
-            val fresh = runCatching { health.sample() }.getOrNull()
+            val measured = runCatching { health.sample() }.getOrNull()
+            // Сон измеряет не датчик, а система часов: забираем посчитанную ночь из Health Connect.
+            val slept = runCatching { sleep.lastNightHours() }.getOrNull()
+            sleepNote = when {
+                slept != null -> ""
+                !sleep.available() -> "Сон: на часах нет Health Connect"
+                else -> "Сон: нужен доступ к Health Connect"
+            }
+            val fresh = measured?.copy(sleepHours = slept ?: 0.0)
             if (fresh != null) sample = fresh
             sampleStatus = when {
                 fresh == null -> "Датчики не ответили"
                 else -> runCatching { sender.send(fresh) }.getOrElse { "Телефон не подключён" }
             }
             measuring = false
+        }
+    }
+
+    /** Спросить доступ ко сну: без него часы могут показать только шаги и пульс. */
+    private fun askSleepPermission() {
+        if (sleepAsked) return
+        sleepAsked = true
+        if (!sleep.available()) {
+            sleepNote = "Сон: на часах нет Health Connect"
+            return
+        }
+        lifecycleScope.launch {
+            if (sleep.granted()) return@launch
+            runCatching { sleepPermission.launch(sleep.permissions) }
+                .onFailure { sleepNote = "Сон: нужен доступ к Health Connect" }
         }
     }
 
@@ -519,11 +557,15 @@ private fun PageDots(count: Int, current: Int, onSelect: (Int) -> Unit, modifier
     }
 }
 
+/** Как часто экран активности сам спрашивает телефон: цифры должны жить, а не ждать нажатия. */
+private const val LIVE_REFRESH_MS = 15_000L
+
 /**
- * Экран активности: кольца Новы, как в приложении — шаги, время активности и калории.
+ * Экран активности: кольца Новы, как в приложении — расстояние, время активности и калории.
  *
- * Цифры приходят с телефона: за день шаги считает он. Если телефон не ответил, кольца строятся
- * по шагам самих часов, и подпись честно говорит, откуда они.
+ * Шаги остались на экране здоровья, а здесь главная цифра — расстояние: видно, сколько пройдено,
+ * даже когда шагов уже не прибавляется. Цифры приходят с телефона — за день их считает он.
+ * Экран обновляется сам, пока его видно, поэтому кнопки «Обновить» здесь нет.
  */
 @Composable
 private fun WatchActivityScreen(
@@ -532,78 +574,74 @@ private fun WatchActivityScreen(
     busy: Boolean,
     onRefresh: () -> Unit,
 ) {
-    val c = MaterialTheme.colorScheme
     val goals = ai.nova.core.health.ActivityRings
+    // Экран на виду — цифры подтягиваются сами: одно движение меньше, а данные свежие.
+    LaunchedEffect(Unit) {
+        while (true) {
+            onRefresh()
+            delay(LIVE_REFRESH_MS)
+        }
+    }
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(start = 22.dp, end = 22.dp, top = 22.dp, bottom = 26.dp),
+            .padding(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 22.dp),
+        verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         ActivityRings(
-            steps = rings?.steps ?: 0,
+            distanceMeters = rings?.distanceMeters ?: 0,
             activeMinutes = rings?.activeMinutes ?: 0,
             calories = rings?.calories ?: 0,
-            stepsGoal = goals.STEPS_GOAL,
+            distanceGoal = goals.DISTANCE_GOAL,
             activeGoal = goals.ACTIVE_MINUTES_GOAL,
             caloriesGoal = goals.CALORIES_GOAL,
         )
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(5.dp))
         LegendRow("Активность", "${rings?.activeMinutes ?: 0} / ${goals.ACTIVE_MINUTES_GOAL} мин", Color(0xFF7BA9D8))
         LegendRow("Калории", "${rings?.calories ?: 0} / ${goals.CALORIES_GOAL}", Color(0xFFD8B47B))
-        Spacer(Modifier.height(4.dp))
+        Spacer(Modifier.height(2.dp))
         Text(
             when {
-                busy -> "Спрашиваю телефон…"
-                rings == null -> "Телефон не ответил"
+                rings == null && busy -> "Спрашиваю телефон…"
+                rings == null -> "Нет связи с телефоном"
                 fromPhone -> "Как в приложении"
-                else -> "Считаю по шагам часов"
+                else -> "По шагам часов"
             },
-            style = MaterialTheme.typography.bodySmall.copy(fontSize = 9.sp, lineHeight = 11.sp),
-            color = c.onSurfaceVariant,
+            style = MaterialTheme.typography.bodySmall.copy(fontSize = 8.sp, lineHeight = 10.sp),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
         )
-        Spacer(Modifier.height(6.dp))
-        Box(
-            modifier = Modifier
-                .clip(RoundedCornerShape(14.dp))
-                .background(Color(0xFF1B2624))
-                .clickable(enabled = !busy) { onRefresh() }
-                .padding(horizontal = 14.dp, vertical = 6.dp),
-        ) {
-            Text("Обновить", style = MaterialTheme.typography.labelMedium, color = if (busy) c.onSurfaceVariant else Color(0xFF7BD8C0))
-        }
     }
 }
 
 /**
- * Три кольца одно внутри другого: шаги, активность, калории. В центре — шаги, потому что это
- * единственная цифра, которую человек узнаёт с одного взгляда.
+ * Три кольца одно внутри другого: расстояние, активность, калории. В центре — расстояние,
+ * потому что это единственная цифра экрана, которую человек узнаёт с одного взгляда.
  */
 @Composable
 private fun ActivityRings(
-    steps: Int,
+    distanceMeters: Int,
     activeMinutes: Int,
     calories: Int,
-    stepsGoal: Int,
+    distanceGoal: Int,
     activeGoal: Int,
     caloriesGoal: Int,
 ) {
-    val ringWidth = 9.dp
+    val ringWidth = 10.dp
     val gap = 3.dp
-    Box(Modifier.size(116.dp), contentAlignment = Alignment.Center) {
+    Box(Modifier.size(112.dp), contentAlignment = Alignment.Center) {
         Canvas(Modifier.fillMaxSize()) {
             val stroke = ringWidth.toPx()
             val gapPx = gap.toPx()
-            // От внешнего кольца внутрь: шаги → активность → калории.
+            // От внешнего кольца внутрь: расстояние → активность → калории.
             val radii = listOf(
                 size.minDimension / 2f - stroke / 2f,
                 size.minDimension / 2f - stroke - gapPx - stroke / 2f,
                 size.minDimension / 2f - 2 * (stroke + gapPx) - stroke / 2f,
             )
             val rings = listOf(
-                Triple(steps, stepsGoal, Color(0xFF7BD8C0)),
+                Triple(distanceMeters, distanceGoal, Color(0xFF7BD8C0)),
                 Triple(activeMinutes, activeGoal, Color(0xFF7BA9D8)),
                 Triple(calories, caloriesGoal, Color(0xFFD8B47B)),
             )
@@ -627,14 +665,19 @@ private fun ActivityRings(
         }
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(
-                steps.toString(),
-                style = MaterialTheme.typography.titleMedium,
+                ai.nova.core.health.ActivityRings.distanceNumber(distanceMeters),
+                style = MaterialTheme.typography.titleMedium.copy(fontSize = 19.sp, lineHeight = 21.sp),
                 color = Color(0xFFE6F1EE),
             )
             Text(
-                "шагов",
+                ai.nova.core.health.ActivityRings.distanceUnit(distanceMeters),
                 style = MaterialTheme.typography.bodySmall.copy(fontSize = 8.sp, lineHeight = 9.sp),
                 color = Color(0xFF9DB5AE),
+            )
+            Text(
+                "из " + ai.nova.core.health.ActivityRings.distanceText(distanceGoal),
+                style = MaterialTheme.typography.bodySmall.copy(fontSize = 7.sp, lineHeight = 8.sp),
+                color = Color(0xFF6F827D),
             )
         }
     }
@@ -655,14 +698,15 @@ private fun LegendRow(title: String, value: String, color: Color) {
 /**
  * Экран здоровья: что часы собирают и куда это уходит.
  *
- * Показываем ровно те показатели, которые часы умеют читать сами, и строку о том, что с ними
- * происходит дальше. Сон приходит с телефона — поэтому здесь он честно «—», а не выдуманное число.
+ * Все три показателя — с самих часов: шаги и пульс читаются датчиками, сон берётся из Health Connect
+ * на часах (ночь считает сама система часов). Если сна нет, здесь честно «—» и строка о причине.
  */
 @Composable
 private fun WatchHealthScreen(
     sample: ai.nova.core.health.WearHealth.Sample?,
     status: String,
     measuring: Boolean,
+    sleepNote: String,
     onRefresh: () -> Unit,
 ) {
     val c = MaterialTheme.colorScheme
@@ -670,27 +714,35 @@ private fun WatchHealthScreen(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(start = 26.dp, end = 26.dp, top = 30.dp, bottom = 26.dp),
+            .padding(start = 24.dp, end = 24.dp, top = 24.dp, bottom = 22.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text("Здоровье", style = MaterialTheme.typography.titleSmall, color = Color(0xFF7BD8C0))
         Spacer(Modifier.height(6.dp))
         Metric("Шаги", sample?.steps?.takeIf { it > 0 }?.toString() ?: "—", c.onSurface)
         Metric("Пульс", sample?.pulse?.takeIf { it > 0 }?.let { "$it" } ?: "—", c.onSurface)
-        // Сон часы не измеряют: его считает телефон, поэтому так и подписано.
         Metric(
             "Сон",
-            sample?.sleepHours?.takeIf { it > 0.0 }?.let { String.format(Locale.US, "%.1f ч", it) } ?: "с телефона",
-            c.onSurfaceVariant,
+            sample?.sleepHours?.takeIf { it > 0.0 }?.let { String.format(Locale("ru"), "%.1f ч", it) } ?: "—",
+            c.onSurface,
         )
-        Spacer(Modifier.height(8.dp))
+        if (sleepNote.isNotBlank()) {
+            Text(
+                sleepNote,
+                style = MaterialTheme.typography.bodySmall.copy(fontSize = 8.sp, lineHeight = 10.sp),
+                color = c.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(top = 2.dp),
+            )
+        }
+        Spacer(Modifier.height(6.dp))
         Text(
             if (measuring) "Измеряю…" else status.ifBlank { "Данных пока нет" },
             style = MaterialTheme.typography.bodySmall.copy(fontSize = 9.sp, lineHeight = 11.sp),
             color = c.onSurfaceVariant,
             textAlign = TextAlign.Center,
         )
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(6.dp))
         Box(
             modifier = Modifier
                 .clip(RoundedCornerShape(14.dp))

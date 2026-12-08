@@ -7,11 +7,15 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.MonitorHeart
+import androidx.compose.material.icons.rounded.Sensors
 import androidx.compose.material.icons.rounded.Watch
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -67,6 +71,20 @@ fun HealthSettingsPage(c: AppContainer, onBack: () -> Unit) {
     val context = LocalContext.current
     val askCamera = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> if (ok) scanning = true }
     var sending by remember { mutableStateOf(false) }
+    // Источник показателей и связанные часы: две настройки, без которых «Часы» на часах — только слово.
+    var pickingSource by remember { mutableStateOf(false) }
+    var watchDialog by remember { mutableStateOf(false) }
+    var checking by remember { mutableStateOf(false) }
+    var checks by remember { mutableStateOf<List<ai.nova.app.health.WatchLink.Check>?>(null) }
+    val watchLink = remember { c.watchLink }
+    val checkWatches: () -> Unit = check@{
+        if (checking) return@check
+        checking = true
+        scope.launch {
+            checks = runCatching { watchLink.checkAll() }.getOrDefault(emptyList())
+            checking = false
+        }
+    }
     var result by remember { mutableStateOf<String?>(null) }
     val hcAvailable = remember { hc.available() }
     val auth by c.auth.state.collectAsStateWithLifecycle()
@@ -131,14 +149,39 @@ fun HealthSettingsPage(c: AppContainer, onBack: () -> Unit) {
                 )
                 GroupDivider(inset = 66.dp)
                 RowItem(
+                    title = "Откуда берём показатели",
+                    subtitle = "${s.healthSource.title}: ${s.healthSource.hint}",
+                    icon = Icons.Rounded.Sensors,
+                    chevron = true,
+                    onClick = { pickingSource = true },
+                )
+                GroupDivider(inset = 66.dp)
+                RowItem(
                     title = "Часы Нова",
-                    subtitle = "Приложение на часах отправляет шаги и пульс телефону напрямую, без интернета",
+                    subtitle = when {
+                        checking -> "Проверяю связь с часами…"
+                        checks == null -> "Посмотреть связанные часы и проверить связь"
+                        checks!!.isEmpty() -> "Часы не сопряжены. Подключите их в приложении Wear OS"
+                        else -> checks!!.joinToString("; ") { check ->
+                            "${check.watch.name}: " + if (check.pong != null) "на связи" else "не отвечает"
+                        }
+                    },
                     icon = Icons.Rounded.Watch,
+                    chevron = true,
+                    onClick = {
+                        watchDialog = true
+                        checkWatches()
+                    },
                 )
             }
             Hint(
-                "Порядок источников: часы → Health Connect → счётчик телефона. Данные одного дня не складываются, " +
-                    "поэтому шаги не удвоятся, если их считают и часы, и телефон.",
+                if (s.healthSource == ai.nova.app.settings.HealthSource.WATCH) {
+                    "Показатели берём только с часов: шаги и пульс читаются датчиками, сон — из Health Connect на часах. " +
+                        "Телефон в это время ничего не считает."
+                } else {
+                    "Порядок источников: часы → Health Connect → счётчик телефона. Данные одного дня не складываются, " +
+                        "поэтому шаги не удвоятся, если их считают и часы, и телефон."
+                },
             )
         }
 
@@ -241,6 +284,166 @@ fun HealthSettingsPage(c: AppContainer, onBack: () -> Unit) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
                 )
+            }
+        }
+    }
+
+    if (pickingSource) {
+        SourceDialog(
+            current = s.healthSource,
+            onPick = { pick ->
+                pickingSource = false
+                scope.launch {
+                    c.settings.setHealthSource(pick)
+                    // Сменили источник — сразу перечитываем, иначе на экране останутся старые цифры.
+                    c.refreshHealth()
+                }
+            },
+            onDismiss = { pickingSource = false },
+        )
+    }
+
+    if (watchDialog) {
+        WatchDialog(
+            checks = checks,
+            checking = checking,
+            source = s.healthSource,
+            onTakeFromWatch = { on ->
+                scope.launch {
+                    c.settings.setHealthSource(if (on) ai.nova.app.settings.HealthSource.WATCH else ai.nova.app.settings.HealthSource.AUTO)
+                    c.refreshHealth()
+                }
+            },
+            onCheck = checkWatches,
+            onDismiss = { watchDialog = false },
+        )
+    }
+}
+
+/** Выбор источника показателей: три понятных варианта, каждый — одна строка с объяснением. */
+@Composable
+private fun SourceDialog(
+    current: ai.nova.app.settings.HealthSource,
+    onPick: (ai.nova.app.settings.HealthSource) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = androidx.compose.foundation.shape.RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.surface,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(Modifier.padding(vertical = 12.dp)) {
+                Text(
+                    "Откуда берём показатели",
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+                )
+                ai.nova.app.settings.HealthSource.entries.forEach { source ->
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clickable { onPick(source) }
+                            .padding(horizontal = 20.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(source.title, style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                source.hint,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (source == current) {
+                            Text("выбрано", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                        }
+                    }
+                }
+                SecondaryButton("Закрыть", onDismiss, modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp))
+            }
+        }
+    }
+}
+
+/**
+ * Связанные часы: что уже подключено, отвечают ли они и какие цифры с них придут.
+ *
+ * Отдельной «связки» внутри Новы нет и не нужно: часы сопрягаются в приложении Wear OS, а здесь
+ * видно результат — так человек понимает, почему на часах есть данные или их нет.
+ */
+@Composable
+private fun WatchDialog(
+    checks: List<ai.nova.app.health.WatchLink.Check>?,
+    checking: Boolean,
+    source: ai.nova.app.settings.HealthSource,
+    onTakeFromWatch: (Boolean) -> Unit,
+    onCheck: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = androidx.compose.foundation.shape.RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.surface,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(Modifier.padding(vertical = 12.dp)) {
+                Text(
+                    "Часы Нова",
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
+                )
+                Text(
+                    "Часы подключаются в приложении Wear OS на телефоне — Нова работает с теми, что уже сопряжены.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+                )
+                when {
+                    checking && checks == null -> Text(
+                        "Проверяю связь…",
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
+                    )
+                    checks.isNullOrEmpty() -> Text(
+                        "Связанных часов нет. Откройте Wear OS на телефоне и подключите часы — " +
+                            "Нова на часах встанет сама.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
+                    )
+                    else -> checks.forEach { check ->
+                        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
+                            Text(check.watch.name, style = MaterialTheme.typography.bodyLarge)
+                            val pong = check.pong
+                            Text(
+                                when {
+                                    pong == null -> "не отвечает: проверьте, что часы надеты и рядом с телефоном"
+                                    pong.describe().isBlank() -> "на связи · ${pong.model}"
+                                    else -> "на связи · ${pong.describe()}"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (pong == null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+                SwitchItem(
+                    "Брать показатели с часов",
+                    "Шаги, пульс и сон — только с часов; телефон их не считает",
+                    checked = source == ai.nova.app.settings.HealthSource.WATCH,
+                    onChange = onTakeFromWatch,
+                )
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    SecondaryButton(
+                        if (checking) "Проверяю…" else "Проверить",
+                        { if (!checking) onCheck() },
+                        modifier = Modifier.weight(1f),
+                    )
+                    SecondaryButton("Закрыть", onDismiss, modifier = Modifier.weight(1f))
+                }
             }
         }
     }

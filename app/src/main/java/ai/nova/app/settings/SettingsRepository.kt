@@ -103,6 +103,23 @@ enum class BankPushMode(val id: String, val title: String, val hint: String) {
     }
 }
 
+/**
+ * Откуда берём шаги, сон и пульс.
+ *
+ * Часы Нова — отдельный источник не «для галочки»: сон считает система часов, а не телефон,
+ * поэтому человек сам решает, чьим цифрам верить. Авто — привычный порядок: часы, потом
+ * Health Connect, потом счётчик телефона.
+ */
+enum class HealthSource(val id: String, val title: String, val hint: String) {
+    AUTO("auto", "Автоматически", "Часы → Health Connect → счётчик телефона"),
+    WATCH("watch", "Часы Нова", "Шаги, пульс и сон берём только с часов; телефон ничего не считает"),
+    PHONE("phone", "Телефон", "Health Connect и счётчик телефона; данные часов не используются");
+
+    companion object {
+        fun fromId(id: String?) = entries.firstOrNull { it.id == id } ?: AUTO
+    }
+}
+
 /** Вид виджета «Спросить Нова»: плашка, орб или карточка — выбирается в «Оформлении». */
 /**
  * Вид виджета Нова. Вид не настройка, а отдельный виджет на рабочем столе: у каждого свой размер ячейки,
@@ -242,6 +259,8 @@ data class AppSettings(
     val healthShare: Boolean = true,
     /** Без аккаунта здоровье уходит на компьютер по домашней сети само, как только оба устройства оказались рядом. */
     val healthLan: Boolean = true,
+    /** Откуда берём показатели: часы Нова, телефон или автоматически. */
+    val healthSource: HealthSource = HealthSource.AUTO,
     /** Характер Нова: caring / business / playful. */
     val persona: String = "caring",
     /** Постоянное уведомление с полем быстрого ввода («кофе 250»). */
@@ -316,6 +335,7 @@ class SettingsRepository(context: Context, scope: CoroutineScope) : ProfileSync 
         val healthNudges = booleanPreferencesKey("health_nudges")
         val healthShare = booleanPreferencesKey("health_share")
         val healthLan = booleanPreferencesKey("health_lan")
+        val healthSource = stringPreferencesKey("health_source")
         val mapsApp = stringPreferencesKey("maps_app")
         val searchEngine = stringPreferencesKey("search_engine")
         val musicApp = stringPreferencesKey("music_app")
@@ -457,6 +477,7 @@ class SettingsRepository(context: Context, scope: CoroutineScope) : ProfileSync 
             healthNudges = p[K.healthNudges] ?: true,
             healthShare = p[K.healthShare] ?: true,
             healthLan = p[K.healthLan] ?: true,
+            healthSource = HealthSource.fromId(p[K.healthSource]),
             mapsApp = p[K.mapsApp].orEmpty(),
             searchEngine = p[K.searchEngine].orEmpty(),
             musicApp = p[K.musicApp].orEmpty(),
@@ -577,6 +598,7 @@ class SettingsRepository(context: Context, scope: CoroutineScope) : ProfileSync 
     suspend fun setHealthNudges(v: Boolean) = store.edit { it[K.healthNudges] = v }
     suspend fun setHealthShare(v: Boolean) = store.edit { it[K.healthShare] = v }
     suspend fun setHealthLan(v: Boolean) = store.edit { it[K.healthLan] = v }
+    suspend fun setHealthSource(v: HealthSource) = store.edit { it[K.healthSource] = v.id }
     suspend fun setMapsApp(id: String) = store.edit { it[K.mapsApp] = id }
     suspend fun setSearchEngine(id: String) = store.edit { it[K.searchEngine] = id }
     suspend fun setMusicApp(id: String) = store.edit { it[K.musicApp] = id }
