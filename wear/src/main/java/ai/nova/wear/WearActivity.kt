@@ -155,7 +155,7 @@ class WearActivity : ComponentActivity() {
         }
     }
 
-    private fun startListening() {
+    private fun startListening(attempt: Int = 1) {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             micPermission.launch(Manifest.permission.RECORD_AUDIO)
             return
@@ -182,17 +182,29 @@ class WearActivity : ComponentActivity() {
                 if (said.isEmpty()) flashError() else ask(said)
             },
             onError = { code ->
-                // Ошибку распознавания показываем словами: вибрация без объяснения выглядит как поломка.
-                explain(
-                    when (code) {
-                        SpeechRecognizer.ERROR_NO_MATCH -> "Не расслышала. Скажите ещё раз."
-                        SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Не дождалась голоса. Попробуйте снова."
-                        SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
-                            "Распознаванию нужна сеть или офлайн-модель в Google-приложении."
-                        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Нет разрешения на микрофон: включите его в настройках часов."
-                        else -> "Распознавание не сработало. Попробуйте ещё раз."
-                    },
-                )
+                // Ожидание имени держало распознаватель: он освобождается не мгновенно.
+                // Пара попыток после короткой паузы лучше, чем «не расслышала» на ровном месте.
+                if (code == SpeechRecognizer.ERROR_RECOGNIZER_BUSY && attempt < BUSY_RETRIES) {
+                    lifecycleScope.launch {
+                        delay(BUSY_RETRY_MS)
+                        if (mode == OrbMode.LISTENING) startListening(attempt + 1)
+                    }
+                } else {
+                    // Ошибку распознавания показываем словами: вибрация без объяснения выглядит как поломка.
+                    explain(
+                        when (code) {
+                            SpeechRecognizer.ERROR_NO_MATCH -> "Не расслышала. Скажите ещё раз."
+                            SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Не дождалась голоса. Попробуйте снова."
+                            SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
+                                "Распознаванию нужна сеть или офлайн-модель в Google-приложении."
+                            // Часть движков сообщает о тишине этим кодом, а не «не расслышала».
+                            SpeechRecognizer.ERROR_SERVER_DISCONNECTED ->
+                                "Распознавание оборвалось. Попробуйте ещё раз."
+                            SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Нет разрешения на микрофон: включите его в настройках часов."
+                            else -> "Распознавание не сработало. Попробуйте ещё раз."
+                        },
+                    )
+                }
             },
             onLevel = { value -> level = value },
         )
@@ -323,6 +335,10 @@ class WearActivity : ComponentActivity() {
 
     private companion object {
         const val UTTERANCE = "nova-watch"
+
+        /** Сколько раз пробуем начать слушать, пока распознаватель занят ожиданием имени. */
+        const val BUSY_RETRIES = 3
+        const val BUSY_RETRY_MS = 400L
     }
 }
 
