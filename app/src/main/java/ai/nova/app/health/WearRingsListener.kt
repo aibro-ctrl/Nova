@@ -29,16 +29,15 @@ class WearRingsListener : WearableListenerService() {
         val node = event.sourceNodeId ?: return
         val container = (application as? NovaApp)?.container ?: return
         scope.launch {
-            // Свежие цифры важнее мгновенного ответа: шаги могли прийти с другого источника.
-            runCatching {
-                container.awaitReady()
-                container.refreshHealth()
-            }
+            // Отвечаем тем, что уже посчитано: экран часов не должен ждать Health Connect.
+            runCatching { container.awaitReady() }
             val state = WearRings.of(container.lastHealthDay)
             runCatching {
                 Wearable.getMessageClient(this@WearRingsListener)
                     .sendMessage(node, WearRings.STATE, WearRings.encode(state)).await()
             }.onFailure { Logger.w(TAG, "Кольца не ушли на часы", it) }
+            // А цифры обновляем следом: следующий взгляд на часы покажет свежие шаги.
+            runCatching { container.refreshHealth() }
         }
     }
 
