@@ -36,6 +36,11 @@ internal fun ActionsPage(c: AppContainer, onBack: () -> Unit) {
     val context = LocalContext.current
     var bankPush by remember { mutableStateOf(settings.bankPushes) }
     var cityEdit by remember { mutableStateOf(false) }
+    var telegramEdit by remember { mutableStateOf(false) }
+    var telegramToken by remember { mutableStateOf(c.telegram.token()) }
+    var telegramChats by remember { mutableStateOf(c.telegram.cachedChats()) }
+    var telegramBusy by remember { mutableStateOf(false) }
+    var telegramStatus by remember { mutableStateOf<String?>(null) }
     if (cityEdit) {
         TextDialog(
             title = "Город для новостей",
@@ -43,6 +48,30 @@ internal fun ActionsPage(c: AppContainer, onBack: () -> Unit) {
             hint = "Пусто — беру город из профиля. Например: Казань.",
             onDismiss = { cityEdit = false },
         ) { value -> scope.launch { c.settings.setNewsCity(value) } }
+    }
+    if (telegramEdit) {
+        TextDialog(
+            title = "Токен Telegram-бота",
+            initial = telegramToken,
+            hint = "Получите у @BotFather: /newbot или /token. Токен хранится в защищённом хранилище телефона.",
+            onDismiss = { telegramEdit = false },
+        ) { value ->
+            c.telegram.saveToken(value)
+            telegramToken = c.telegram.token()
+            telegramStatus = null
+            if (telegramToken.isNotBlank()) {
+                telegramBusy = true
+                scope.launch {
+                    val result = c.telegram.connect()
+                    telegramChats = c.telegram.cachedChats()
+                    telegramStatus = result.fold(
+                        onSuccess = { "Готово: бот @$it на связи. Чатов найдено — ${telegramChats.size}." },
+                        onFailure = { "Не получилось подключиться: ${it.message ?: "Telegram не ответил"}." },
+                    )
+                    telegramBusy = false
+                }
+            }
+        }
     }
 
     NovaScreen(title = "Действия", onBack = onBack) {
@@ -62,6 +91,61 @@ internal fun ActionsPage(c: AppContainer, onBack: () -> Unit) {
                     }
                 }
             }
+        }
+
+        item(key = "telegram") {
+            SectionLabel("Telegram-бот")
+            Group {
+                RowItem(
+                    title = "Токен бота",
+                    subtitle = if (telegramToken.isBlank()) "не задан — вставьте токен от @BotFather" else "сохранён — можно заменить",
+                    chevron = true,
+                    onClick = { telegramEdit = true },
+                )
+                GroupDivider(inset = 16.dp)
+                RowItem(
+                    title = if (telegramBusy) "Проверяю связь…" else "Проверить и обновить чаты",
+                    subtitle = "Бот должен получить сообщение от человека, группы или канала",
+                    chevron = !telegramBusy,
+                    onClick = if (telegramBusy || telegramToken.isBlank()) null else {
+                        {
+                            telegramBusy = true
+                            telegramStatus = null
+                            scope.launch {
+                                val result = c.telegram.connect()
+                                telegramChats = c.telegram.cachedChats()
+                                telegramStatus = result.fold(
+                                    onSuccess = { "Готово: бот @$it на связи. Чатов найдено — ${telegramChats.size}." },
+                                    onFailure = { "Не получилось подключиться: ${it.message ?: "Telegram не ответил"}." },
+                                )
+                                telegramBusy = false
+                            }
+                        }
+                    },
+                )
+            }
+            telegramStatus?.let { Hint(it) }
+            if (telegramChats.isNotEmpty()) {
+                SectionLabel("Кому можно писать")
+                Group {
+                    telegramChats.forEachIndexed { i, chat ->
+                        if (i > 0) GroupDivider(inset = 16.dp)
+                        RowItem(
+                            title = chat.title,
+                            subtitle = when (chat.type) {
+                                "private" -> "личный чат" + (chat.username?.let { " · @$it" } ?: "")
+                                "group", "supergroup" -> "группа" + (chat.username?.let { " · @$it" } ?: "")
+                                "channel" -> "канал" + (chat.username?.let { " · @$it" } ?: "")
+                                else -> chat.username?.let { "@$it" } ?: "чат"
+                            },
+                        )
+                    }
+                }
+            }
+            Hint(
+                "Бот не может написать первым: человек или группа должны сначала отправить ему сообщение. " +
+                    "Скажите: «напиши в телеграм Маше привет» или «отправь в телеграм в чат Семья: я задержусь».",
+            )
         }
 
         item(key = "web-mode") {

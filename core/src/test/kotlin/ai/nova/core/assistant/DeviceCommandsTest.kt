@@ -173,6 +173,13 @@ class DeviceCommandsTest {
         assertEquals(DeviceCommand.OpenSettings(SettingsSection.AIRPLANE), device("включи режим полета"))
         assertEquals(DeviceCommand.AddContact("Саша", "89001234567"), device("добавь контакт саша 8 900 123 45 67"))
         assertEquals(DeviceCommand.Share("телеграм", "привет всем"), device("отправь в телеграм привет всем"))
+        // Telegram-бот: адресат по имени, чат и явный @username.
+        assertEquals(DeviceCommand.Telegram("маше", "привет"), device("напиши в телеграм маше привет"))
+        assertEquals(DeviceCommand.Telegram("маше", "привет"), device("отправь в телеграм маше привет"))
+        assertEquals(DeviceCommand.Telegram("маше", "я задержусь"), device("напиши в телеграм маше что я задержусь"))
+        assertEquals(DeviceCommand.Telegram("семья", "я задержусь"), device("отправь сообщение в телеграм в чат семья: я задержусь"))
+        assertEquals(DeviceCommand.Telegram("семья", "я задержусь"), device("отправь в телеграм в чат семья я задержусь"))
+        assertEquals(DeviceCommand.Telegram("@nova_test", "готово"), device("отправь в телеграм @nova_test готово"))
         val event = device("добавь в календарь встречу с машей завтра в 15:00") as DeviceCommand.CalendarEvent
         assertEquals("Встречу с машей", event.title)
         assertEquals(Instant.parse("2026-09-26T12:00:00Z"), event.start)

@@ -271,6 +271,8 @@ data class AppSettings(
     /** Google Таблица: ID листа и адрес веб-приложения Apps Script. Код доступа хранится в Keystore. */
     val sheetsId: String = "",
     val sheetsWebAppUrl: String = "",
+    /** Известные Telegram-чаты (JSON): бот уже видел их сообщения, можно писать по имени. */
+    val telegramChats: String = "",
     /** Отправлять изменения в таблицу сама, без нажатия кнопки. */
     val sheetsAutoSync: Boolean = false,
     /** Когда последний раз синхронизировались с таблицей (миллисекунды). */
@@ -383,6 +385,7 @@ class SettingsRepository(context: Context, scope: CoroutineScope) : ProfileSync 
         val supabaseUrl = stringPreferencesKey("supabase_url")
         val sheetsId = stringPreferencesKey("sheets_id")
         val sheetsWebAppUrl = stringPreferencesKey("sheets_webapp_url")
+        val telegramChats = stringPreferencesKey("telegram_chats")
         val sheetsAutoSync = booleanPreferencesKey("sheets_auto_sync")
         val sheetsLastSyncAt = longPreferencesKey("sheets_last_sync_at")
         val calendarMirror = booleanPreferencesKey("calendar_mirror")
@@ -506,6 +509,7 @@ class SettingsRepository(context: Context, scope: CoroutineScope) : ProfileSync 
             supabaseUrlOverride = p[K.supabaseUrl].orEmpty(),
             sheetsId = p[K.sheetsId].orEmpty(),
             sheetsWebAppUrl = p[K.sheetsWebAppUrl].orEmpty(),
+            telegramChats = p[K.telegramChats].orEmpty(),
             sheetsAutoSync = p[K.sheetsAutoSync] ?: false,
             sheetsLastSyncAt = p[K.sheetsLastSyncAt] ?: 0,
             calendarMirror = p[K.calendarMirror] ?: false,
@@ -670,6 +674,7 @@ class SettingsRepository(context: Context, scope: CoroutineScope) : ProfileSync 
     suspend fun setSupabaseUrl(v: String) = store.edit { it[K.supabaseUrl] = v.trim() }
     suspend fun setSheetsId(v: String) = store.edit { it[K.sheetsId] = v.trim() }
     suspend fun setSheetsWebAppUrl(v: String) = store.edit { it[K.sheetsWebAppUrl] = v.trim() }
+    suspend fun setTelegramChats(v: String) = store.edit { it[K.telegramChats] = v.take(20_000) }
     suspend fun setSheetsAutoSync(v: Boolean) = store.edit { it[K.sheetsAutoSync] = v }
     suspend fun setSheetsLastSyncAt(v: Long) = store.edit { it[K.sheetsLastSyncAt] = v }
     suspend fun setCalendarMirror(v: Boolean) = store.edit { it[K.calendarMirror] = v }

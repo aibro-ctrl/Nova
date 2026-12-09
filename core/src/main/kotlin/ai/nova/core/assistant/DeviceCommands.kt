@@ -21,6 +21,8 @@ sealed interface DeviceCommand {
     data class OpenApp(val name: String) : DeviceCommand
     data class Call(val who: String) : DeviceCommand
     data class Message(val who: String, val text: String) : DeviceCommand
+    /** Сообщение через Telegram-бота: пользователю, группе или каналу. */
+    data class Telegram(val who: String, val text: String) : DeviceCommand
     data class Flashlight(val on: Boolean) : DeviceCommand
     data object Battery : DeviceCommand
     data class Media(val action: MediaAction) : DeviceCommand
@@ -353,6 +355,41 @@ object DevicePhrases {
             val phone = re("""(\+?[\d][\d\s()-]{5,}\d)""").find(rest)?.value?.filter { it.isDigit() || it == '+' }
             val name = rest.replace(re("""(?:\s+(?:номер|телефон))?\s*\+?[\d][\d\s()-]{5,}\d"""), "").trim().replaceFirstChar { it.uppercase() }
             if (name.isNotEmpty()) return cmd(DeviceCommand.AddContact(name, phone))
+        }
+
+        // Telegram-бот: «напиши в телеграм Маше привет», «отправь сообщение в телеграм в чат Семья: …».
+        // Общий «поделиться в телеграм» остаётся ниже: там текст целиком уходит в приложение, а не боту.
+        val tgStart = """(?:отправь|напиши|черкни|скинь|пошли|передай|сообщи)"""
+        re("""^$tgStart\s+(?:сообщение\s+)?(?:в\s+)?телеграм\w*\s+(?:в\s+)?(?:чат|группу|канал)\s+(.+?)\s*(?:,|что|:)\s*(.+)$""").find(t)?.let {
+            return cmd(DeviceCommand.Telegram(it.groupValues[1].trim(), it.groupValues[2].trim()))
+        }
+        // Без двоеточия: «отправь в телеграм в чат Семья я задержусь» — название чата одним словом.
+        re("""^$tgStart\s+(?:сообщение\s+)?(?:в\s+)?телеграм\w*\s+(?:в\s+)?(?:чат|группу|канал)\s+(\S+)\s+(.+)$""").find(t)?.let {
+            return cmd(DeviceCommand.Telegram(it.groupValues[1].trim(), it.groupValues[2].trim()))
+        }
+        re("""^$tgStart\s+(?:сообщение\s+)?(?:в\s+)?телеграм\w*\s+(?:пользователю|контакту|человеку)\s+(.+?)\s*(?:,|что|:)\s*(.+)$""").find(t)?.let {
+            return cmd(DeviceCommand.Telegram(it.groupValues[1].trim(), it.groupValues[2].trim()))
+        }
+        re("""^$tgStart\s+(?:сообщение\s+)?(?:в\s+)?телеграм\w*\s+(?:пользователю|контакту|человеку)\s+(\S+)\s+(.+)$""").find(t)?.let {
+            return cmd(DeviceCommand.Telegram(it.groupValues[1].trim(), it.groupValues[2].trim()))
+        }
+        re("""^$tgStart\s+(?:сообщение\s+)?(?:в\s+)?телеграм\w*\s+(@\w+|[-+]?\d[\d\s-]{3,})\s*(?:,|что|:)?\s+(.+)$""").find(t)?.let {
+            return cmd(DeviceCommand.Telegram(it.groupValues[1].trim(), it.groupValues[2].trim()))
+        }
+        // «напиши в телеграм Маше привет»: глагол «напиши» уже означает адресата.
+        re("""^(?:напиши|черкни|передай|сообщи|(?:отправь|скинь|пошли)\s+(?:сообщение|смс|текст))\s+(?:в\s+)?телеграм\w*\s+(\S+(?:\s+\S+)?)\s*(?:,|что|:)\s*(.+)$""").find(t)?.let {
+            return cmd(DeviceCommand.Telegram(it.groupValues[1].trim(), it.groupValues[2].trim()))
+        }
+        re("""^(?:напиши|черкни|передай|сообщи|(?:отправь|скинь|пошли)\s+(?:сообщение|смс|текст))\s+(?:в\s+)?телеграм\w*\s+(\S+)\s+(.+)$""").find(t)?.let {
+            val who = it.groupValues[1].trim()
+            if (!re("""^(?:привет|сообщение|текст|всем|все|мне|нам)$""").matches(who)) {
+                return cmd(DeviceCommand.Telegram(who, it.groupValues[2].trim()))
+            }
+        }
+        // «отправь в телеграм Маше привет»: дательный падеж выдаёт адресата, а не начало текста.
+        re("""^(?:отправь|скинь|пошли|передай)\s+(?:в\s+)?телеграм\w*\s+(\S+[еуюиам])\s+(.+)$""").find(t)?.let {
+            val who = it.groupValues[1].trim()
+            if (isRecipient(who)) return cmd(DeviceCommand.Telegram(who, it.groupValues[2].trim()))
         }
 
         // Поделиться текстом в приложении: «отправь в телеграм привет всем».

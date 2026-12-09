@@ -61,6 +61,8 @@ class AppContainer(private val context: Context) {
 
     val secrets = KeystoreSecretStore(context)
     val settings = SettingsRepository(context, appScope)
+    /** Telegram-бот: токен в Keystore, список чатов — в настройках. */
+    val telegram by lazy { ai.nova.app.telegram.TelegramBridge(http, secrets, settings) }
     /** Что Нова сделала: журнал действий, только на этом телефоне. */
     val journal = ai.nova.app.diagnostics.ActionJournal(context)
 
@@ -442,7 +444,9 @@ class AppContainer(private val context: Context) {
             at?.let { it.latitude to it.longitude }
         },
         // «Где часы», «найди часы»: часы звенят, пока их не найдут.
-        watchFinder = watchFinder)
+        watchFinder = watchFinder,
+        // Голосовая отправка в Telegram-бот: пользователю, группе или каналу.
+        telegram = telegram)
     /** Связь с «Финансовым помощником»: траты уходят туда, ответы о деньгах — оттуда. */
     val finance = ai.nova.app.device.FinanceBridge(context, appScope)
     /** Траты, которые заодно уходят в помощник. Сама Нова пишет их так же, как раньше. */
