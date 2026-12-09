@@ -49,11 +49,18 @@ class LocalLlm(private val root: File) {
     private val binDir = File(root, "llama-${LlamaRuntime.TAG}")
     private val modelsDir = File(root, "models")
     private val logFile = File(root, "llama-server.log")
+    /** PID запущенного сервера: если программу закрыли аварийно, при следующем старте уберём сироту. */
+    private val pidFile = File(root, "llama-server.pid")
 
     @Volatile private var process: Process? = null
     @Volatile private var port: Int = 0
     @Volatile private var running: LocalModel? = null
     @Volatile private var cached: Pair<String, AIProvider>? = null
+    /** Когда модель последний раз отвечала: по простою сервер выгружается и возвращает память. */
+    @Volatile private var lastUsed: Long = 0L
+    @Volatile private var idleThread: Thread? = null
+
+    init { killStaleServer() }
 
     /** Отдельный клиент: загрузка модели и первый ответ идут дольше обычного таймаута API. */
     private val http = HttpClient(Java) {
@@ -193,6 +200,9 @@ class LocalLlm(private val root: File) {
         val command = listOf(
             exe.absolutePath,
             "-m", file.absolutePath,
+            // 4К контекста: промпт и история уже обрезаются, но с запасом на ответ модели.
+            // Память сервера в основном занимают веса модели, поэтому экономить на контексте
+            // почти нечего, а длинный ответ молча обрезался бы.
             "-c", "4096",
             // Один слот: разобранный системный промпт остаётся в кэше и не считается заново
             // на каждой реплике. Для личного помощника параллельные ответы не нужны.
@@ -213,6 +223,8 @@ class LocalLlm(private val root: File) {
         val p = pb.start()
         process = p
         port = free
+        lastUsed = System.currentTimeMillis()
+        runCatching { pidFile.writeText(p.pid().toString()) }
         if (!awaitHealthy(p, free)) {
             val tail = logFile.takeIf { it.isFile }?.readLines()?.takeLast(6)?.joinToString("\n").orEmpty()
             p.destroyForcibly()
@@ -222,6 +234,50 @@ class LocalLlm(private val root: File) {
             )
         }
         running = model
+        startIdleWatch()
+    }
+
+    /**
+     * Убирает сервер, оставшийся от прошлого запуска, который был закрыт аварийно.
+     * Без этого каждый перезапуск после сбоя оставлял бы ещё один llama-server на ~1 ГБ.
+     */
+    private fun killStaleServer() {
+        val pid = runCatching { pidFile.readText().trim().toLong() }.getOrNull()
+        runCatching { pidFile.delete() }
+        if (pid == null || pid <= 0) return
+        runCatching {
+            ProcessHandle.of(pid).ifPresent { h ->
+                val cmd = h.info().commandLine().orElse("")
+                // Убиваем, только если это действительно наш llama-server (PID мог достаться другому процессу).
+                if (h.isAlive && cmd.contains("llama-server", ignoreCase = true)) {
+                    Logger.i("LocalLlm", "Останавливаю сервер от прошлого запуска (pid $pid)")
+                    h.descendants().forEach { runCatching { it.destroy() } }
+                    h.destroy()
+                    runCatching { h.onExit().get(3, java.util.concurrent.TimeUnit.SECONDS) }
+                    if (h.isAlive) {
+                        h.descendants().forEach { runCatching { it.destroyForcibly() } }
+                        h.destroyForcibly()
+                    }
+                }
+            }
+        }.onFailure { Logger.w("LocalLlm", "Не удалось убрать сервер от прошлого запуска", it) }
+    }
+
+    /** Раз в полминуты проверяем простой: если модель долго не нужна, выгружаем её и отдаём память ОС. */
+    private fun startIdleWatch() {
+        if (idleThread?.isAlive == true) return
+        idleThread = Thread({
+            while (true) {
+                Thread.sleep(IDLE_CHECK_MS)
+                if (process == null) break
+                if (System.currentTimeMillis() - lastUsed > IDLE_STOP_MS) {
+                    Logger.i("LocalLlm", "Модель простаивает ${IDLE_STOP_MS / 60_000} мин — освобождаю память")
+                    stopServer()
+                    _state.value = State.Off
+                    break
+                }
+            }
+        }, "llama-idle").apply { isDaemon = true; start() }
     }
 
     private suspend fun awaitHealthy(p: Process, port: Int): Boolean {
@@ -251,6 +307,7 @@ class LocalLlm(private val root: File) {
     private fun stopServer() {
         cached = null
         running = null
+        runCatching { pidFile.delete() }
         val p = process
         process = null
         if (p == null) return
@@ -268,6 +325,7 @@ class LocalLlm(private val root: File) {
     /** Провайдер для готового локального сервера; null — модель не запущена. */
     fun provider(): AIProvider? {
         val st = _state.value as? State.Ready ?: return null
+        lastUsed = System.currentTimeMillis()
         val key = "${st.port}|${st.model.fileName}"
         cached?.takeIf { it.first == key }?.let { return it.second }
         val cfg = AIConfig(AIProviderType.CUSTOM, "http://127.0.0.1:${st.port}/v1", st.model.fileName, apiKey = "", embeddingsEnabled = false)
@@ -282,7 +340,7 @@ class LocalLlm(private val root: File) {
      * (разбор команды, запасной ответ), и без этого в неё уходят все сообщения разговора.
      * 3–4 тысячи токенов на процессоре — это те самые десятки секунд ожидания.
      */
-    private class TrimmedProvider(private val base: AIProvider) : AIProvider {
+    private inner class TrimmedProvider(private val base: AIProvider) : AIProvider {
         override val type: AIProviderType get() = base.type
         override val model: String get() = base.model
         override val supportsTools: Boolean get() = base.supportsTools
@@ -290,6 +348,8 @@ class LocalLlm(private val root: File) {
         override suspend fun listModels(): List<ai.nova.core.ai.ModelInfo> = base.listModels()
 
         override suspend fun complete(request: AIRequest): AIResponse {
+            // Любой запрос продлевает жизнь сервера: пока модель нужна, память не освобождаем.
+            lastUsed = System.currentTimeMillis()
             val system = trimSystem(request.system)
             val last = request.messages.lastOrNull()
             var budget = HISTORY_CHARS - (last?.content?.length ?: 0).coerceAtMost(LAST_CHARS)
@@ -345,6 +405,10 @@ class LocalLlm(private val root: File) {
         const val LAST_CHARS = 1200
         const val EARLIER_CHARS = 2000
         const val SHORT_HISTORY_CHARS = 300
+
+        /** Простой, после которого сервер выгружается и возвращает ~1 ГБ памяти системе. */
+        const val IDLE_STOP_MS = 3 * 60_000L
+        const val IDLE_CHECK_MS = 30_000L
 
         /** Убирает суррогаты и режет строку: длина в символах, а не в токенах — как на телефоне. */
         fun clean(s: String, max: Int): String =

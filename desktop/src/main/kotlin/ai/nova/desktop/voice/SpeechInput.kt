@@ -197,12 +197,23 @@ class SpeechInput(private val dataDir: File) {
             line.start()
             try {
                 val buf = ByteArray(RATE / 10 * 2) // 100 мс
+                // Распознавание — самая дорогая часть ожидания по имени: в тишине Vosk зря жжёт
+                // почти целое ядро. Кормим его только речью (и коротким хвостом после неё),
+                // а долгую тишину пропускаем — тогда в покое ожидание почти не нагружает процессор.
+                var quietMs = 0
                 while (!stopRequested) {
                     val n = line.read(buf, 0, buf.size)
                     if (n <= 0) continue
                     val level = rms(buf, n)
-                    val finished = rec.acceptWaveForm(buf, n)
                     onLevel((level / 5000f).coerceIn(0f, 1f))
+                    if (level < WAKE_QUIET_LEVEL) {
+                        quietMs += 100
+                        // ~0,8 с хвоста после последнего слова, чтобы не оборвать его на полуслове.
+                        if (quietMs > WAKE_HANGOVER_MS) continue
+                    } else {
+                        quietMs = 0
+                    }
+                    val finished = rec.acceptWaveForm(buf, n)
                     // Имя ловим уже в частичном результате: не ждём, пока распознаватель решит,
                     // что фраза закончилась. Иначе в шуме «Нова» отзывалась через много секунд.
                     val partial = json(rec.partialResult, "partial")
@@ -301,6 +312,10 @@ class SpeechInput(private val dataDir: File) {
         private const val RATE = 16000
         private val FORMAT = AudioFormat(RATE.toFloat(), 16, 1, true, false)
         private const val SPEECH_LEVEL = 700f
+        /** Ниже этого уровня — тишина: такой звук не отдаём распознавателю, чтобы не жечь процессор. */
+        private const val WAKE_QUIET_LEVEL = 250f
+        /** Сколько ещё кормить распознаватель после последнего громкого куска (хвост слова). */
+        private const val WAKE_HANGOVER_MS = 800
         private const val END_SILENCE_MS = 1200
         /** Сколько ждём первых слов: человек нажал сочетание и может собраться с мыслями. */
         private const val NO_SPEECH_MS = 30_000

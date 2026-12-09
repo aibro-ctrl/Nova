@@ -51,6 +51,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
@@ -275,7 +276,7 @@ class DesktopContainer(val dataDir: File = defaultDataDir()) {
         return AIProviderFactory.createChain(http, listOf(cfg)).also { cached = key to it }
     }
 
-    val aiReady: Boolean get() = cloudActive() || llm.ready || (settings.value.aiEnabled && aiConfig().isComplete)
+    val aiReady: Boolean get() = cloudActive() || llm.ready || localModelCanRun() || (settings.value.aiEnabled && aiConfig().isComplete)
 
     /**
      * Короткое резюме длинного текста (расшифровка встречи). Отдельный запрос, а не диалог:
@@ -323,11 +324,52 @@ class DesktopContainer(val dataDir: File = defaultDataDir()) {
     /**
      * Локальная модель для движка. Когда работает «Облако Нова», движок не должен отвечать
      * локально первым: иначе большой промпт снова уходит на процессор и ответ ждётся десятки секунд.
+     *
+     * Модель может быть выгружена по простою (см. [LocalLlm]) — тогда первый запрос поднимет её
+     * за пару секунд. Так память не занята, когда ассистентом не пользуются, но возможность
+     * ответить офлайн не теряется.
      */
+    private val localStartLock = kotlinx.coroutines.sync.Mutex()
+
+    /** Модель выбрана, скачана и её сборка на месте — сервер можно поднять по требованию. */
+    private fun localModelCanRun(): Boolean {
+        val s = settings.value
+        if (!s.localModelOn) return false
+        val model = LocalModels.byId(s.localModelId, customModels)
+        return llm.modelDownloaded(model) && llm.binaryInstalled()
+    }
+
+    private suspend fun ensureLocalStarted() {
+        if (llm.ready) return
+        localStartLock.withLock {
+            if (llm.ready) return@withLock
+            val s = settings.value
+            if (!s.localModelOn) return@withLock
+            val model = LocalModels.byId(s.localModelId, customModels)
+            if (llm.modelDownloaded(model) && llm.binaryInstalled()) llm.start(model)
+        }
+    }
+
     private val engineLocalChat: ai.nova.core.ai.LocalChat by lazy {
-        object : ai.nova.core.ai.LocalChat by llm.chat {
-            override val available: Boolean get() = !cloudActive() && llm.chat.available
-            override val canAnswerNow: Boolean get() = !cloudActive() && llm.chat.canAnswerNow
+        object : ai.nova.core.ai.LocalChat {
+            override val available: Boolean get() = !cloudActive() && (llm.chat.available || localModelCanRun())
+            override val canAnswerNow: Boolean get() = !cloudActive() && (llm.chat.canAnswerNow || localModelCanRun())
+            override val problem: String? get() = llm.chat.problem
+
+            override suspend fun reply(
+                system: String,
+                history: List<ai.nova.core.ai.ChatMessage>,
+                maxTokens: Int,
+                onChunk: ((String) -> Unit)?,
+            ): String? {
+                if (!llm.chat.available) ensureLocalStarted()
+                return llm.chat.reply(system, history, maxTokens, onChunk)
+            }
+
+            override suspend fun plan(system: String, phrase: String): String? {
+                if (!llm.chat.available) ensureLocalStarted()
+                return llm.chat.plan(system, phrase)
+            }
         }
     }
 
@@ -776,9 +818,13 @@ class DesktopContainer(val dataDir: File = defaultDataDir()) {
         // Профиль добираем из памяти один раз: дальше он живёт в настройках.
         adoptProfileFromMemory()
 
-        // Модель была включена в прошлый раз — поднимаем её в фоне, не задерживая окно.
+        // Модель была включена в прошлый раз. Если основным провайдером выбрано «Облако Нова»,
+        // не держим локальную модель в памяти «на всякий случай»: она поднимется сама, если
+        // облако окажется недоступно (см. engineLocalChat). Иначе большая модель (8B — это
+        // несколько гигабайт) занимала бы ОЗУ и процессор, хотя ответы идут из облака.
         val s = settings.value
-        if (s.localModelOn) {
+        val cloudPreferred = s.aiEnabled && s.novaCloud
+        if (s.localModelOn && !cloudPreferred) {
             val model = LocalModels.byId(s.localModelId, customModels)
             // Не качаем многогигабайтную модель молча при каждом запуске: если файлов ещё нет,
             // запуск откладываем до явного «Скачать» в настройках. Раньше неудачная загрузка
@@ -788,6 +834,8 @@ class DesktopContainer(val dataDir: File = defaultDataDir()) {
             } else {
                 Logger.i("LocalLlm", "Локальная модель ${model.title} не скачана — жду загрузки в настройках")
             }
+        } else if (cloudPreferred) {
+            Logger.i("LocalLlm", "Основной провайдер — облако: локальную модель держу выгруженной до первого офлайн-запроса")
         }
 
         // Аккаунт и обмен с телефоном: восстанавливаем сессию и сразу подтягиваем изменения.

@@ -230,6 +230,17 @@ compose.desktop {
                 "-Djna.encoding=UTF-8",
                 "-Dsun.stdout.encoding=UTF-8",
                 "-Dsun.stderr.encoding=UTF-8",
+                // Память JVM: без потолка она равна 1/4 ОЗУ (на 16 ГБ — до 4 ГБ резерва) и после
+                // всплеска долго держит занятые страницы. Приложению хватает 768 МБ: данные маленькие,
+                // тяжёлые модели (речь, LLM) живут в своих процессах, а не в куче Java.
+                "-Xms64m",
+                "-Xmx768m",
+                "-XX:MaxMetaspaceSize=192m",
+                // G1 по умолчанию разрешает оставлять до 70% кучи свободной и не отдаёт её ОС.
+                // Возвращаем память системе, когда нагрузка спала, — «Диспетчер задач» это увидит.
+                "-XX:+UseG1GC",
+                "-XX:MaxHeapFreeRatio=20",
+                "-XX:MinHeapFreeRatio=10",
             )
             // java.sql — SQLite, jdk.crypto.ec — HTTPS к AI, java.desktop — микрофон и трей, jdk.unsupported — JNA (Vosk, DPAPI),
             // jdk.httpserver — приём здоровья с телефона по домашней сети (без него приём молча не поднимается),

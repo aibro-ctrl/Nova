@@ -12,7 +12,11 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -50,20 +54,46 @@ fun NovaOrb(
     val core by animateColorAsState(Color(tone.core), tween(420), label = "orb-core")
     val deep by animateColorAsState(Color(tone.deep), tween(420), label = "orb-deep")
     val ink by animateColorAsState(Color(tone.ink), tween(420), label = "orb-ink")
-    // Разные состояния дают разный темп: обработка — живее, покой — почти незаметно.
-    val period = when (mode) {
-        OrbMode.THINKING -> 3000
-        OrbMode.LISTENING -> 5200
-        OrbMode.SPEAKING -> 4200
-        else -> 9000
+    // Покой — самый частый режим: значок висит на рабочем столе часами. Полноценная анимация
+    // в покое заставляла видеокарту перерисовывать окно 60 раз в секунду ради еле заметного
+    // «дыхания» — это и была основная нагрузка Нова на процессор. Поэтому в покое двигаем сферу
+    // редко (≈8 кадров/с) и без бесконечных переходов, а плавную анимацию оставляем только
+    // мгновенным состояниям — слушаю, думаю, говорю.
+    val idle = mode == OrbMode.IDLE
+    val idlePhase = remember { mutableFloatStateOf(0.5f) }
+    if (idle) {
+        LaunchedEffect(Unit) {
+            val start = System.nanoTime()
+            while (true) {
+                val elapsed = (System.nanoTime() - start) / 1_000_000_000.0
+                idlePhase.floatValue = ((elapsed / 9.0) % 1.0).toFloat()
+                delay(120)
+            }
+        }
     }
-    val transition = rememberInfiniteTransition(label = "orb")
-    val phase by transition.animateFloat(
-        0f, 1f, infiniteRepeatable(tween(period, easing = LinearEasing), RepeatMode.Restart), label = "orb-phase",
-    )
-    val breath by transition.animateFloat(
-        0f, 1f, infiniteRepeatable(tween(3600, easing = LinearEasing), RepeatMode.Reverse), label = "orb-breath",
-    )
+    val phase: Float
+    val breath: Float
+    if (idle) {
+        phase = idlePhase.floatValue
+        breath = 0.5f
+    } else {
+        // Разные состояния дают разный темп: обработка — живее, остальные — спокойнее.
+        val period = when (mode) {
+            OrbMode.THINKING -> 3000
+            OrbMode.LISTENING -> 5200
+            OrbMode.SPEAKING -> 4200
+            else -> 9000
+        }
+        val transition = rememberInfiniteTransition(label = "orb")
+        val animatedPhase by transition.animateFloat(
+            0f, 1f, infiniteRepeatable(tween(period, easing = LinearEasing), RepeatMode.Restart), label = "orb-phase",
+        )
+        val animatedBreath by transition.animateFloat(
+            0f, 1f, infiniteRepeatable(tween(3600, easing = LinearEasing), RepeatMode.Reverse), label = "orb-breath",
+        )
+        phase = animatedPhase
+        breath = animatedBreath
+    }
     // Громкость голоса сглаживаем: волна должна двигаться плавно, а не дёргаться.
     val voice by animateFloatAsState(
         if (mode == OrbMode.LISTENING) level.coerceIn(0f, 1f) else 0f,
