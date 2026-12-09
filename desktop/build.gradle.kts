@@ -84,6 +84,8 @@ java {
 
 kotlin {
     compilerOptions { jvmTarget.set(JvmTarget.JVM_17) }
+    // Общие Compose-компоненты с телефоном: графики и органический фон.
+    sourceSets.named("main") { kotlin.srcDir("../shared-ui/src/main/kotlin") }
 }
 
 /**

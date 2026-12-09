@@ -1,12 +1,7 @@
-package ai.nova.app.sync
+package ai.nova.core.sync
 
-import ai.nova.app.security.KeystoreSecretStore
-import ai.nova.app.settings.SettingsRepository
 import ai.nova.core.data.LocalStore
 import ai.nova.core.data.NovaJson
-import ai.nova.core.sync.SheetsRow
-import ai.nova.core.sync.SheetsSync
-import ai.nova.core.sync.SyncableTable
 import ai.nova.core.util.Logger
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.timeout
@@ -16,6 +11,8 @@ import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.contentType
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -26,28 +23,31 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import java.time.Instant
 
 /**
- * Двусторонняя синхронизация с Google Таблицей.
+ * Двусторонняя синхронизация с Google Таблицей — общая для телефона и компьютера.
  *
  * Прямого доступа к Sheets API нет: он требует OAuth-клиента, которого в открытом проекте быть не может.
  * Вместо этого приложение шлёт JSON в веб-приложение Apps Script, опубликованное владельцем таблицы.
  * Скрипт хранит строки листа «Нова», сливает их с присланными по updated_at и возвращает итог.
  *
- * Это тот же принцип, что у резервной копии: last-write-wins по метке изменения, удаления едут
- * надгробиями. Поэтому переустановка приложения не теряет данные: после ввода тех же трёх значений
- * таблица отдаёт всё, что в ней накопилось.
+ * Платформы отличаются только тем, где лежат настройки и секрет доступа, поэтому конфигурация
+ * приходит лямбдой. Всё остальное — один и тот же протокол, слияние и отчёты.
  */
 class SheetsSyncEngine(
     private val store: LocalStore,
-    private val settings: SettingsRepository,
-    private val secrets: KeystoreSecretStore,
     private val http: HttpClient,
+    /** Всё, что нужно для работы, задано; null — настройка не заполнена. */
+    private val config: suspend () -> Config?,
+    /** Синхронизировать ли историю разговоров. На компьютере она тоже может быть выключена. */
+    private val includeChat: suspend () -> Boolean = { true },
+    /** Успешный проход: платформа запоминает время последней синхронизации. */
+    private val onSynced: suspend (Instant) -> Unit = {},
     private val clock: () -> Instant = Instant::now,
 ) {
+    data class Config(val spreadsheetId: String, val url: String, val token: String)
+
     /** Итог одного прохода: сколько отправили, сколько забрали и что пошло не так. */
     data class Report(
         val sent: Int = 0,
@@ -58,8 +58,6 @@ class SheetsSyncEngine(
     ) {
         val ok: Boolean get() = error == null
     }
-
-    private data class Config(val spreadsheetId: String, val url: String, val token: String)
 
     private data class Reply(val rows: List<SheetsRow>, val tooLong: Int, val error: String?)
 
@@ -92,14 +90,14 @@ class SheetsSyncEngine(
      */
     suspend fun sync(): Report = mutex.withLock {
         val cfg = config() ?: return@withLock Report(error = NOT_CONFIGURED)
-        val s = settings.current()
-        val tables = store.syncTables.filter { enabled(it, s.syncChat) }
+        val syncChat = includeChat()
+        val tables = store.syncTables.filter { enabled(it, syncChat) }
         val local = tables.flatMap { table -> table.allRows().map { it.toSheets(table.remoteTable) } }
         try {
             val reply = request(cfg, ACTION_SYNC, local)
             if (reply.error != null) return@withLock Report(sent = local.size, error = reply.error, finishedAt = clock())
             val pulled = apply(tables, local, reply.rows)
-            settings.setSheetsLastSyncAt(clock().toEpochMilli())
+            onSynced(clock())
             Report(sent = local.size, pulled = pulled, tooLong = reply.tooLong, finishedAt = clock())
         } catch (e: CancellationException) {
             throw e
@@ -124,15 +122,6 @@ class SheetsSyncEngine(
             pulled++
         }
         return pulled
-    }
-
-    private suspend fun config(): Config? {
-        val s = settings.current()
-        val id = SheetsSync.spreadsheetId(s.sheetsId) ?: return null
-        val url = s.sheetsWebAppUrl.trim()
-        val token = secrets.get(KeystoreSecretStore.SHEETS_TOKEN)?.trim().orEmpty()
-        if (url.isEmpty() || token.isEmpty()) return null
-        return Config(id, url, token)
     }
 
     private suspend fun request(cfg: Config, action: String, rows: List<SheetsRow>): Reply {
@@ -176,7 +165,7 @@ class SheetsSyncEngine(
     private fun enabled(table: SyncableTable, syncChat: Boolean): Boolean =
         table.remoteTable != CHAT_TABLE || syncChat
 
-    private fun ai.nova.core.sync.SyncRow.toSheets(table: String) =
+    private fun SyncRow.toSheets(table: String) =
         SheetsRow(table = table, id = id, updatedAt = updatedAt, deleted = deleted, payload = payload.toString())
 
     private fun SheetsRow.toJson() = buildJsonObject {

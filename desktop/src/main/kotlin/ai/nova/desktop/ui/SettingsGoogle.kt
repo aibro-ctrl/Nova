@@ -1,68 +1,13 @@
 package ai.nova.desktop.ui
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.hoverable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.VolumeUp
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Backup
-import androidx.compose.material.icons.rounded.TableChart
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Description
-import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.FolderOpen
-import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.Lightbulb
-import androidx.compose.material.icons.rounded.NewReleases
-import androidx.compose.material.icons.rounded.Keyboard
-import androidx.compose.material.icons.rounded.LibraryMusic
-import androidx.compose.material.icons.rounded.NotificationsActive
-import androidx.compose.material.icons.rounded.Palette
-import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.PlaylistPlay
-import androidx.compose.material.icons.rounded.QrCode2
-import androidx.compose.material.icons.rounded.RecordVoiceOver
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.SystemUpdate
-import androidx.compose.material.icons.rounded.Visibility
-import androidx.compose.material.icons.rounded.VisibilityOff
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -70,41 +15,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
-import ai.nova.core.ai.AIConfig
-import ai.nova.core.ai.AIProviderFactory
-import ai.nova.core.ai.AIProviderType
-import ai.nova.core.assistant.Persona
-import ai.nova.core.backup.BackupCodec
-import ai.nova.core.model.Routine
-import ai.nova.desktop.AppVersion
-import ai.nova.desktop.Autostart
 import ai.nova.desktop.DesktopContainer
-import ai.nova.desktop.MusicSource
-import ai.nova.desktop.GlobalHotkey
 import ai.nova.desktop.DesktopSettings
-import ai.nova.desktop.UpdateChecker
-import ai.nova.desktop.llm.LocalLlm
-import ai.nova.desktop.llm.HuggingFaceCatalog
-import ai.nova.desktop.llm.LocalModelBook
-import ai.nova.desktop.llm.LocalModels
-import ai.nova.desktop.voice.AudioDevice
-import ai.nova.desktop.voice.AudioDevices
-import ai.nova.desktop.voice.NovaVoice
-import ai.nova.desktop.voice.SpeechOutput
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlin.system.exitProcess
-import java.awt.FileDialog
-import java.awt.Frame
-import java.io.File
-import javax.swing.JFileChooser
-import java.time.LocalDate
 
 // ---------------------------------------------------------------- Оформление
 
@@ -193,7 +109,7 @@ internal fun GoogleSection(c: DesktopContainer, s: DesktopSettings.Values) {
     }
 }
 
-private fun report(r: ai.nova.desktop.SheetsSyncDesktop.Report): Pair<Boolean, String> = when {
+private fun report(r: ai.nova.core.sync.SheetsSyncEngine.Report): Pair<Boolean, String> = when {
     !r.ok -> false to (r.error ?: "Не получилось")
     else -> true to buildString {
         append("Отправлено: ").append(r.sent)

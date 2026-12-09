@@ -40,16 +40,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
 import ai.nova.app.AppContainer
 import ai.nova.app.health.StepSync
-import ai.nova.app.ui.components.BarChart
+import ai.nova.ui.shared.BarChart
 import ai.nova.app.ui.components.Group
 import ai.nova.app.ui.components.GroupDivider
 import ai.nova.app.ui.components.Hint
-import ai.nova.app.ui.components.LineChart
+import ai.nova.ui.shared.LineChart
 import ai.nova.app.ui.components.Pill
 import ai.nova.app.ui.components.Segmented
 import ai.nova.app.ui.components.NovaScreen
@@ -84,7 +83,6 @@ fun HealthScreen(c: AppContainer, name: String, openSettings: () -> Unit) {
     // Аккаунт синхронизирует здоровье с компьютером сам — тогда Wi-Fi передача не нужна.
     val accountSync = auth is ai.nova.core.auth.AuthState.SignedIn
     val scope = rememberCoroutineScope()
-    val context = androidx.compose.ui.platform.LocalContext.current
     val steps = remember { c.stepSync }
     val hc = remember { c.healthConnect }
     var reload by remember { mutableIntStateOf(0) }
@@ -384,7 +382,7 @@ private fun RingLegend(rings: ai.nova.core.health.ActivityRings.Rings, stepsColo
         RingRow("Калории", "${rings.calories} / ${ai.nova.core.health.ActivityRings.CALORIES_GOAL} ккал", caloriesColor)
         RingRow(
             "Расстояние",
-            String.format(Locale("ru"), "%.2f км", rings.distanceMeters / 1000.0),
+            String.format(Locale.forLanguageTag("ru"), "%.2f км", rings.distanceMeters / 1000.0),
             MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
@@ -497,7 +495,7 @@ private fun StepsDayDetail(day: HealthDay, today: LocalDate) {
     }
     Text(
         if (rings.steps > 0) {
-            "${String.format(Locale("ru"), "%.1f", rings.distanceMeters / 1000.0)} км · " +
+            "${String.format(Locale.forLanguageTag("ru"), "%.1f", rings.distanceMeters / 1000.0)} км · " +
                 "${rings.activeMinutes} мин активности · ${rings.calories} ккал"
         } else {
             "За этот день шагов не записано"
@@ -643,5 +641,5 @@ private fun DayCard(day: HealthDay, today: LocalDate, title: String, enabled: Bo
     }
 }
 
-private fun fmt(x: Double): String = if (x % 1.0 == 0.0) x.toLong().toString() else String.format(Locale("ru"), "%.1f", x)
+private fun fmt(x: Double): String = if (x % 1.0 == 0.0) x.toLong().toString() else String.format(Locale.forLanguageTag("ru"), "%.1f", x)
 

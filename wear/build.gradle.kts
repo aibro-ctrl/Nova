@@ -78,6 +78,9 @@ android {
         resources.excludes += setOf("/META-INF/{AL2.0,LGPL2.1}")
     }
 
+    // Общая сфера Нова с телефоном и компьютером.
+    sourceSets.getByName("main").java.srcDir("../shared-ui/src/main/kotlin")
+
     lint {
         abortOnError = false
     }
@@ -103,4 +106,7 @@ dependencies {
     implementation(libs.play.services.wearable)
     // Health Connect на часах: оттуда берём посчитанный сон — его определяет система часов.
     implementation(libs.health.connect)
+
+    testImplementation(libs.junit)
+    testImplementation(libs.kotlin.test)
 }

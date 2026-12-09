@@ -1,4 +1,4 @@
-package ai.nova.app.ui.components
+package ai.nova.ui.shared
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize

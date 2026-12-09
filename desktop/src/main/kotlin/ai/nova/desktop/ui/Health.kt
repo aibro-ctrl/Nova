@@ -29,7 +29,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.foundation.background
@@ -42,8 +41,8 @@ import ai.nova.core.health.HealthDay
 import ai.nova.core.health.HealthDays
 import ai.nova.core.health.HealthPeriod
 import ai.nova.core.health.HealthTransfer
-import ai.nova.desktop.ui.charts.BarChart
-import ai.nova.desktop.ui.charts.LineChart
+import ai.nova.ui.shared.BarChart
+import ai.nova.ui.shared.LineChart
 import ai.nova.core.qr.QrCodes
 import ai.nova.core.health.Vitals
 import ai.nova.desktop.DesktopContainer
@@ -305,7 +304,7 @@ private fun dayLabel(day: HealthDay, period: HealthPeriod): String = when (perio
     HealthPeriod.MONTH -> day.date.dayOfMonth.toString()
 }
 
-private fun fmt(x: Double): String = if (x % 1.0 == 0.0) x.toLong().toString() else String.format(Locale("ru"), "%.1f", x)
+private fun fmt(x: Double): String = if (x % 1.0 == 0.0) x.toLong().toString() else String.format(Locale.forLanguageTag("ru"), "%.1f", x)
 
 /** QR с кодом приёма здоровья: телефон наводит камеру — и передача уже настроена. */
 @Composable

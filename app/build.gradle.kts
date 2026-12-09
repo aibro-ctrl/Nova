@@ -116,6 +116,8 @@ android {
 
     // Офлайн-модель речи (scripts/fetch-vosk-model.sh) встраивается в APK, если скачана.
     sourceSets.getByName("main").assets.srcDir("vosk-assets")
+    // Общие Compose-компоненты с компьютерной версией: графики и органический фон.
+    sourceSets.getByName("main").java.srcDir("../shared-ui/src/main/kotlin")
 
     signingConfigs {
         if (hasReleaseSigning) {

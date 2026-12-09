@@ -1,4 +1,4 @@
-package ai.nova.app.ui.components
+package ai.nova.ui.shared
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing

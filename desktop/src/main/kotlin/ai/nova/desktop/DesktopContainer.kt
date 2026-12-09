@@ -13,9 +13,9 @@ import ai.nova.core.assistant.AssistantReply
 import ai.nova.core.assistant.AssistantSettings
 import ai.nova.core.assistant.ConversationContext
 import ai.nova.core.assistant.InputSource
+import ai.nova.core.assistant.NoopReminderScheduler
 import ai.nova.core.assistant.Persona
 import ai.nova.core.assistant.QuickAdd
-import ai.nova.core.assistant.ReminderScheduler
 import ai.nova.core.assistant.TargetResolver
 import ai.nova.core.auth.AuthManager
 import ai.nova.core.auth.AuthState
@@ -25,7 +25,6 @@ import ai.nova.core.backup.BackupService
 import ai.nova.core.data.LocalStore
 import ai.nova.core.db.NovaDatabase
 import ai.nova.core.health.Habits
-import ai.nova.core.model.Reminder
 import ai.nova.core.remote.PostgrestRemote
 import ai.nova.core.remote.RemoteDataSource
 import ai.nova.core.search.SearchService
@@ -99,16 +98,11 @@ class DesktopContainer(val dataDir: File = defaultDataDir()) {
     private val resolver = TargetResolver(search, store.notes, store.tasks, store.reminders, store.memories)
 
     /** Будильников в Windows нет: напоминания проверяет [ReminderTicker], пока Нова запущена (в том числе в трее). */
-    private val scheduler = object : ReminderScheduler {
-        override fun schedule(reminder: Reminder) = Unit
-        override fun cancel(reminderId: String) = Unit
-    }
-
     val music = MusicPlayer(settings = { settings.state.value }, browse = { url -> DeviceBrowser.open(url) }, openFile = { file -> DeviceBrowser.openFile(file) })
     val device = DesktopDevice(store, time, music)
 
     val executor = ActionExecutor(
-        store.notes, store.expenses, store.tasks, store.reminders, store.memories, search, resolver, scheduler, time, device,
+        store.notes, store.expenses, store.tasks, store.reminders, store.memories, search, resolver, NoopReminderScheduler, time, device,
         shopping = store.shopping, routines = store.routines, secrets = store.secrets,
         userFacts = { profile().facts(time.today()) },
         // Видео: платформу спрашиваем один раз, выбор запоминаем — как на телефоне.

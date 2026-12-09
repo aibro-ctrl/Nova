@@ -1,7 +1,6 @@
 package ai.nova.desktop.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -12,7 +11,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -26,7 +24,6 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.NotificationsNone
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.ShoppingCart
-import androidx.compose.material.icons.rounded.TaskAlt
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -43,12 +40,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import ai.nova.core.assistant.NoopReminderScheduler
 import ai.nova.core.assistant.QuickAdd
-import ai.nova.core.assistant.ReminderScheduler
 import ai.nova.core.assistant.RuFormat
 import ai.nova.core.assistant.TaskReminders
 import ai.nova.core.model.Reminder
@@ -62,12 +58,6 @@ import java.time.LocalDate
 import java.time.LocalTime
 import java.time.YearMonth
 import java.time.ZoneId
-
-/** На компьютере будильников нет: напоминания проверяет ReminderTicker по базе. */
-private object NoScheduler : ReminderScheduler {
-    override fun schedule(reminder: Reminder) = Unit
-    override fun cancel(reminderId: String) = Unit
-}
 
 /** Вкладка «Планы» — как на телефоне: задачи, напоминания и списки покупок. */
 @Composable
@@ -143,8 +133,8 @@ fun PlansScreen(c: DesktopContainer) {
                                     TaskRow(t, today, now, onToggle = {
                                         scope.launch {
                                             val upd = c.store.tasks.setDone(t.id, !t.done) ?: return@launch
-                                            if (upd.done) TaskReminders.cancel(upd.title, c.store.reminders, NoScheduler)
-                                            else TaskReminders.schedule(upd, c.store.reminders, NoScheduler, c.time.zone(), c.time.now())
+                                            if (upd.done) TaskReminders.cancel(upd.title, c.store.reminders, NoopReminderScheduler)
+                                            else TaskReminders.schedule(upd, c.store.reminders, NoopReminderScheduler, c.time.zone(), c.time.now())
                                         }
                                     }, onOpen = { editTask = t })
                                 }
@@ -199,8 +189,8 @@ fun PlansScreen(c: DesktopContainer) {
                                         onToggleTask = { t ->
                                             scope.launch {
                                                 val upd = c.store.tasks.setDone(t.id, !t.done) ?: return@launch
-                                                if (upd.done) TaskReminders.cancel(upd.title, c.store.reminders, NoScheduler)
-                                                else TaskReminders.schedule(upd, c.store.reminders, NoScheduler, c.time.zone(), c.time.now())
+                                                if (upd.done) TaskReminders.cancel(upd.title, c.store.reminders, NoopReminderScheduler)
+                                                else TaskReminders.schedule(upd, c.store.reminders, NoopReminderScheduler, c.time.zone(), c.time.now())
                                             }
                                         },
                                         onOpenTask = { editTask = it },
@@ -376,7 +366,7 @@ private fun TaskEditor(c: DesktopContainer, task: TaskItem?, onDone: (Pair<Boole
                 val clean = parsed.remainder.ifBlank { title }.trim().replaceFirstChar { it.uppercase() }
                 val created = c.store.tasks.create(clean, details.trim(), dueDate, parsed.spec.time)
                 // Задача со временем — напоминание к сроку (окно поверх программ в назначенное время).
-                val alarm = TaskReminders.schedule(created, c.store.reminders, NoScheduler, c.time.zone(), c.time.now())
+                val alarm = TaskReminders.schedule(created, c.store.reminders, NoopReminderScheduler, c.time.zone(), c.time.now())
                 onDone(true to if (alarm != null) "Добавила задачу. Напомню в ${RuFormat.time(created.dueTime!!)}." else "Добавила задачу.")
             } else {
                 c.store.tasks.update(task.copy(title = title.trim(), details = details.trim()))
@@ -410,7 +400,7 @@ private fun TaskEditor(c: DesktopContainer, task: TaskItem?, onDone: (Pair<Boole
         onConfirm = {
             scope.launch {
                 c.store.tasks.delete(task.id)
-                TaskReminders.cancel(task.title, c.store.reminders, NoScheduler)
+                TaskReminders.cancel(task.title, c.store.reminders, NoopReminderScheduler)
                 onDone(true to "Удалила задачу.")
             }
             onDismiss()

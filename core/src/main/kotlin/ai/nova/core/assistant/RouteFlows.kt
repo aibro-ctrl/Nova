@@ -25,8 +25,6 @@ internal data class Step(
  */
 internal class RouteFlows(
     private val device: DeviceController,
-    /** Где искать видео: человек уже выбрал YouTube, VK Видео или Rutube (null — ещё не выбрал). */
-    private val videoPlatform: () -> VideoPlatform? = { null },
     /** Выбор платформы запомнен: приложение сохраняет его в настройках. */
     private val onVideoPlatform: (VideoPlatform) -> Unit = {},
 ) {

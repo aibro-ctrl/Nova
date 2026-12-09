@@ -28,7 +28,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ai.nova.app.AppContainer
 import ai.nova.app.security.KeystoreSecretStore
 import ai.nova.app.sync.SheetsScript
-import ai.nova.app.sync.SheetsSyncEngine
 import ai.nova.app.ui.components.Group
 import ai.nova.app.ui.components.GroupDivider
 import ai.nova.app.ui.components.Hint
@@ -41,13 +40,12 @@ import ai.nova.app.ui.components.SectionLabel
 import ai.nova.app.ui.components.SwitchItem
 import ai.nova.app.ui.components.captionStyle
 import ai.nova.core.sync.SheetsSync
+import ai.nova.core.sync.SheetsSyncEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.util.UUID
 
 /**
  * «Google Таблицы»: все записи Нова — напоминания, заметки, задачи, покупки, траты, сценарии и память —

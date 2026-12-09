@@ -22,7 +22,6 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideInVertically
@@ -169,7 +168,7 @@ class MainActivity : ComponentActivity() {
                     androidx.compose.foundation.layout.Box(Modifier.fillMaxSize()) {
                         // Фон всей программы: тёплая подложка в тон выбранному цвету. Формы приглушены
                         // до 0.6 — они дают глубину, но не спорят с содержимым экранов.
-                        ai.nova.app.ui.components.OrganicBackground(intensity = 0.6f)
+                        ai.nova.ui.shared.OrganicBackground(intensity = 0.6f)
                         NovaRoot(container, listenRequest, openSettingsRequest, openBackupRequest, quickRequest, openChatRequest, openHealthRequest)
                         ai.nova.app.ui.components.VoiceMemoOverlay(container)
                         // Звенит будильник или таймер — «Стоп» всегда под рукой, без шторки уведомлений.
@@ -625,7 +624,7 @@ private fun Screen(
 @Composable
 private fun BottomBar(nav: Navigator) {
     val c = MaterialTheme.colorScheme
-    Column(Modifier.fillMaxWidth().background(ai.nova.app.ui.components.organicPanel(0.94f))) {
+    Column(Modifier.fillMaxWidth().background(ai.nova.ui.shared.organicPanel(0.94f))) {
         HorizontalDivider(thickness = 0.6.dp, color = c.outlineVariant)
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             // Шесть разделов на узком экране не оставляют места прежней подписи: «Настройки»

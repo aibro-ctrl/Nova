@@ -5,15 +5,14 @@ import ai.nova.core.assistant.DeviceController
 import ai.nova.core.assistant.DeviceResult
 import ai.nova.core.assistant.GlobalAction
 import ai.nova.core.assistant.MediaAction
+import ai.nova.core.assistant.NoopReminderScheduler
 import ai.nova.core.assistant.RelaxKind
-import ai.nova.core.assistant.ReminderScheduler
 import ai.nova.core.assistant.RuFormat
 import ai.nova.core.assistant.SettingsSection
 import ai.nova.core.assistant.TaskReminders
 import ai.nova.core.assistant.VolumeChange
 import ai.nova.core.data.LocalStore
 import ai.nova.core.model.Recurrence
-import ai.nova.core.model.Reminder
 import ai.nova.core.nlp.RuTokenizer
 import ai.nova.core.util.Logger
 import ai.nova.core.util.TimeSource
@@ -47,12 +46,6 @@ class DesktopDevice(
 ) : DeviceController {
     private val windows = System.getProperty("os.name").orEmpty().lowercase().contains("win")
     private val home = File(System.getProperty("user.home"))
-
-    /** На компьютере будильников нет: напоминания проверяет ReminderTicker по базе. */
-    private val noScheduler = object : ReminderScheduler {
-        override fun schedule(reminder: Reminder) = Unit
-        override fun cancel(reminderId: String) = Unit
-    }
 
     private fun browse(url: String): Boolean = runCatching {
         if (!Desktop.isDesktopSupported() || !Desktop.getDesktop().isSupported(Desktop.Action.BROWSE)) return false
@@ -314,7 +307,7 @@ class DesktopDevice(
         val zone = time.zone()
         val start = c.start?.atZone(zone)
         val task = store.tasks.create(c.title, "", start?.toLocalDate(), if (c.allDay) null else start?.toLocalTime())
-        val alarm = TaskReminders.schedule(task, store.reminders, noScheduler, zone, time.now())
+        val alarm = TaskReminders.schedule(task, store.reminders, NoopReminderScheduler, zone, time.now())
         return DeviceResult(
             "Записала в планы: ${RuFormat.quote(task.title)}" +
                 (start?.let { " — " + RuFormat.dateTime(it.toInstant(), zone, time.now()) } ?: "") + "." + (if (alarm != null) " Напомню в назначенное время." else ""),

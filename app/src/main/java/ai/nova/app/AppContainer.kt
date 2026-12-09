@@ -18,7 +18,6 @@ import ai.nova.app.voice.VoskModelManager
 import ai.nova.app.voice.VoskSpeechProvider
 import ai.nova.core.ai.AIConfig
 import ai.nova.core.ai.AIRequest
-import ai.nova.core.ai.AIResponse
 import ai.nova.core.ai.ChatMessage
 import ai.nova.core.ai.AIProvider
 import ai.nova.core.ai.AIProviderFactory
@@ -292,8 +291,24 @@ class AppContainer(private val context: Context) {
     )
 
     /** Google Таблица: записи уезжают в лист через веб-приложение Apps Script (без OAuth). */
-    val sheetsSync: ai.nova.app.sync.SheetsSyncEngine by lazy {
-        ai.nova.app.sync.SheetsSyncEngine(store, settings, secrets, http)
+    val sheetsSync: ai.nova.core.sync.SheetsSyncEngine by lazy {
+        ai.nova.core.sync.SheetsSyncEngine(
+            store = store,
+            http = http,
+            config = {
+                val s = settings.current()
+                val id = ai.nova.core.sync.SheetsSync.spreadsheetId(s.sheetsId)
+                val url = s.sheetsWebAppUrl.trim()
+                val token = secrets.get(KeystoreSecretStore.SHEETS_TOKEN)?.trim().orEmpty()
+                if (id == null || url.isEmpty() || token.isEmpty()) {
+                    null
+                } else {
+                    ai.nova.core.sync.SheetsSyncEngine.Config(id, url, token)
+                }
+            },
+            includeChat = { settings.current().syncChat },
+            onSynced = { settings.setSheetsLastSyncAt(it.toEpochMilli()) },
+        )
     }
     val sheetsScheduler = ai.nova.app.sync.SheetsScheduler(context)
 
@@ -604,6 +619,35 @@ class AppContainer(private val context: Context) {
         ai.nova.app.health.HealthConnectSource(context.applicationContext, store.habits, time)
     }
 
+    /** Вся логика здоровья: источники, журнал, отправка на компьютер и обновление виджета. */
+    private val healthController by lazy {
+        ai.nova.app.health.HealthController(
+            context = context.applicationContext,
+            settings = settings,
+            store = store,
+            time = time,
+            stepSync = stepSync,
+            watchLink = watchLink,
+            healthConnect = healthConnect,
+            healthAuto = healthAuto,
+        )
+    }
+
+    /** Обновить шаги, сон и пульс, если человек разрешил. Молча: не вышло — значит, не вышло. */
+    suspend fun refreshHealth() = healthController.refresh()
+
+    /** Положить присланные с часов цифры в журнал здоровья — одним источником «часы». */
+    suspend fun storeWatchSample(sample: ai.nova.core.health.WearHealth.Sample) = healthController.storeWatchSample(sample)
+
+    /** Итог последнего чтения Health Connect — показываем в «Здоровье», чтобы пустой экран не выглядел поломкой. */
+    val lastHealthReport: ai.nova.app.health.HealthConnectSource.Report get() = healthController.lastReport
+
+    /** Сегодняшние кольца активности: шаги, минуты активности, калории и расстояние. */
+    val lastHealthDay: ai.nova.core.health.ActivityRings.Rings get() = healthController.lastDay
+
+    /** Здоровье и привычки: «Мой день» знает, сколько напоминаний сегодня пропущено. */
+    val health: ai.nova.core.health.Habits by lazy { ai.nova.core.health.Habits(store.habits, time) { missedToday() } }
+
     init {
         // Настройка «Уведомления Нова» гейтит информационные пуши: траты из банков, сводки, результаты.
         appScope.launch {
@@ -627,108 +671,6 @@ class AppContainer(private val context: Context) {
             )
         }
     }
-
-    /**
-     * Обновить шаги, сон и пульс, если человек разрешил. Молча: не вышло — значит, не вышло.
-     *
-     * Источник выбирается в «Настройки → Здоровье». При «Часах Нова» телефон ничего не читает и не считает:
-     * цифры уже пришли с часов, включая сон, который считает система часов. Иначе главный источник —
-     * Health Connect, а свой счётчик нужен только там, где Health Connect шагов за сегодня не отдал.
-     */
-    suspend fun refreshHealth() {
-        if (!settings.current().healthSync) return
-        val source = settings.current().healthSource
-        var report = ai.nova.app.health.HealthConnectSource.Report()
-        if (source == ai.nova.app.settings.HealthSource.WATCH) {
-            // Спрашиваем часы напрямую: тогда цифры свежие, даже если приложение на часах не открыто.
-            val pong = runCatching {
-                watchLink.checkAll().mapNotNull { it.pong }.maxByOrNull { it.steps }
-            }.getOrNull()
-            if (pong != null) {
-                storeWatchSample(ai.nova.core.health.WearHealth.Sample(
-                    steps = pong.steps,
-                    pulse = pong.pulse,
-                    sleepHours = pong.sleepHours,
-                    at = pong.at,
-                ))
-            }
-        }
-        if (source != ai.nova.app.settings.HealthSource.WATCH) {
-            report = runCatching { healthConnect.sync() }.getOrDefault(report)
-            // Свой счётчик нужен только как подстраховка: если Health Connect шагов за сегодня не отдал.
-            if (!report.stepsToday) runCatching { stepSync.sync() }
-            val today = time.today()
-            val counted = todaySteps()
-            // Насчитанные шаги кладём в Health Connect: так они видны другим приложениям и часам,
-            // а не только внутри Новы.
-            if (!report.stepsToday && counted > 0) {
-                val wrote = runCatching { healthConnect.writeSteps(counted, today) }.getOrDefault(false)
-                if (wrote) report = report.copy(stepsWritten = true)
-            }
-        }
-        lastHealthReport = report
-        // Кольца активности Нова считает сама — из шагов. При источнике «Часы» берём только их записи:
-        // старые шаги телефона за сегодня не должны подмешиваться к цифрам часов.
-        val stepsForRings = when {
-            source == ai.nova.app.settings.HealthSource.WATCH -> todaySteps(fromWatchOnly = true)
-            report.stepsToday -> report.stepsTodayCount
-            else -> todaySteps()
-        }
-        lastHealthDay = ai.nova.core.health.ActivityRings.of(stepsForRings)
-        Logger.d(
-            "Health",
-            "Health Connect: шаги ${report.stepsRecords}, сон ${report.sleepRecords}, пульс ${report.pulseRecords}, " +
-                "вес ${report.weightRecords}; кольца $lastHealthDay, шаги записаны: ${report.stepsWritten}",
-        )
-        // Новые цифры — повод тихо отправить их на компьютер, если он рядом.
-        healthAuto.requestSoon()
-        // И повод обновить виджет «Здоровье»: на рабочем столе те же цифры, что на экране.
-        runCatching { ai.nova.app.widget.NovaHealthWidget.refreshAll(context) }
-    }
-
-    /**
-     * Положить присланные с часов цифры в журнал здоровья — одним источником «часы».
-     * Одна цифра на день: новая запись заменяет предыдущую, поэтому шаги не складываются.
-     */
-    suspend fun storeWatchSample(sample: ai.nova.core.health.WearHealth.Sample) {
-        if (sample.isEmpty) return
-        val zone = time.zone()
-        val from = java.time.LocalDate.ofInstant(sample.at, zone).atStartOfDay(zone).toInstant()
-        runCatching {
-            if (sample.steps > 0) {
-                store.habits.putDay(ai.nova.core.health.Vitals.STEPS, ai.nova.core.health.WearHealth.SOURCE, sample.steps.toDouble(), from, sample.at)
-            }
-            if (sample.pulse > 0) {
-                store.habits.putDay(ai.nova.core.health.Vitals.PULSE, ai.nova.core.health.WearHealth.SOURCE, sample.pulse.toDouble(), from, sample.at)
-            }
-            if (sample.sleepHours > 0.0) {
-                store.habits.putDay(ai.nova.core.health.Vitals.SLEEP, ai.nova.core.health.WearHealth.SOURCE, sample.sleepHours, from, sample.at)
-            }
-        }
-    }
-
-    /**
-     * Сегодняшние шаги из журнала здоровья: одна цифра на день, какую бы запись ни обновил источник.
-     * [fromWatchOnly] — считать только то, что прислали часы (когда источник выбран вручную).
-     */
-    private suspend fun todaySteps(fromWatchOnly: Boolean = false): Int = runCatching {
-        val dayStart = time.today().atStartOfDay(time.zone()).toInstant()
-        store.habits.since(dayStart)
-            .filter { it.kind == ai.nova.core.health.Vitals.STEPS }
-            .filter { !fromWatchOnly || it.name == ai.nova.core.health.WearHealth.SOURCE }
-            .sumOf { it.amount }.toInt()
-    }.getOrDefault(0)
-
-    /** Итог последнего чтения Health Connect — показываем в «Здоровье», чтобы пустой экран не выглядел поломкой. */
-    @Volatile
-    var lastHealthReport: ai.nova.app.health.HealthConnectSource.Report = ai.nova.app.health.HealthConnectSource.Report()
-
-    /** Сегодняшние кольца активности: шаги, минуты активности, калории и расстояние. */
-    @Volatile
-    var lastHealthDay: ai.nova.core.health.ActivityRings.Rings = ai.nova.core.health.ActivityRings.Rings()
-
-    /** Здоровье и привычки: «Мой день» знает, сколько напоминаний сегодня пропущено. */
-    val health: ai.nova.core.health.Habits by lazy { ai.nova.core.health.Habits(store.habits, time) { missedToday() } }
 
     /** Сколько сегодняшних напоминаний сработало, но так и осталось без «Готово». */
     private suspend fun missedToday(): Int = pending.countToday(time.today(), time.zone())
