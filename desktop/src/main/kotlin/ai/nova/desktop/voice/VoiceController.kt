@@ -105,6 +105,10 @@ class VoiceController(private val c: DesktopContainer) {
     fun warmUp() {
         syncDevices()
         val s = c.settings.value
+        // Распознавание грузим всегда: первая голосовая команда не должна ждать загрузку модели.
+        if (input.modelDir() != null) {
+            Thread({ runCatching { input.prepare() } }, "vosk-warmup").apply { isDaemon = true }.start()
+        }
         if (!s.voiceReplies) return
         if (s.voiceMode == "nova" && nova.anyReady()) {
             Thread({ runCatching { nova.warmUp(s.novaVoice) } }, "nova-voice-warmup").apply { isDaemon = true }.start()
@@ -226,7 +230,9 @@ class VoiceController(private val c: DesktopContainer) {
                     }
                     if (heard.isBlank() || interrupted) break
                     _state.value = State.Thinking(heard)
+                    val asked = System.currentTimeMillis()
                     val reply = c.send(heard, InputSource.VOICE) ?: break
+                    Logger.i("Voice", "Голосовая команда обработана за ${System.currentTimeMillis() - asked} мс: «$heard»")
                     speak(reply)
                     if (reply.endsDialog || interrupted) break
                     // Первый заход продолжается всегда: человек уже начал разговор. Дальше — только

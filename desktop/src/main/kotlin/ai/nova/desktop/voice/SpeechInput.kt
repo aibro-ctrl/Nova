@@ -104,9 +104,13 @@ class SpeechInput(private val dataDir: File) {
     private fun loadModel(): Model? {
         model?.let { return it }
         val dir = modelDir() ?: return null
+        val started = System.currentTimeMillis()
         return runCatching {
             LibVosk.setLogLevel(LogLevel.WARNINGS)
-            Model(dir.absolutePath).also { model = it }
+            Model(dir.absolutePath).also {
+                model = it
+                Logger.i(TAG, "Модель речи загружена за ${System.currentTimeMillis() - started} мс")
+            }
         }.onFailure { Logger.e(TAG, "Модель речи не загрузилась", it) }.getOrNull()
     }
 
@@ -117,9 +121,12 @@ class SpeechInput(private val dataDir: File) {
      * [onPartial] — текст по ходу и уровень громкости 0…1. Возвращает распознанный текст (может быть пустым).
      */
     fun listen(onPartial: (String, Float) -> Unit): String {
+        val t0 = System.currentTimeMillis()
         val m = loadModel() ?: throw IllegalStateException("Модель речи не установлена")
+        val tModel = System.currentTimeMillis()
         stopRequested = false
         val line = AudioDevices.openCapture(deviceId, FORMAT)
+        val tMic = System.currentTimeMillis()
         val text = StringBuilder()
         Recognizer(m, RATE.toFloat()).use { rec ->
             line.start()
@@ -145,7 +152,14 @@ class SpeechInput(private val dataDir: File) {
             }
             json(rec.finalResult, "text").takeIf { it.isNotEmpty() }?.let { text.append(it) }
         }
-        return text.toString().trim()
+        val result = text.toString().trim()
+        val tEnd = System.currentTimeMillis()
+        Logger.i(
+            TAG,
+            "Распознавание за ${tEnd - t0} мс (модель ${tModel - t0} мс, микрофон ${tMic - tModel} мс, " +
+                "речь ${tEnd - tMic} мс): «$result»",
+        )
+        return result
     }
 
     /**
