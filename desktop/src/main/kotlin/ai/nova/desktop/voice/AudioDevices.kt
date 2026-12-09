@@ -62,6 +62,20 @@ object AudioDevices {
     internal fun openCapture(id: String, target: AudioFormat): CaptureLine {
         val mixer = mixer(id)
         val wanted = target.sampleRate.toInt()
+        val selected = runCatching { openCapture(mixer, wanted) }.getOrElse { first ->
+            // Микрофон мог отключиться или сменить имя после сохранения настройки. Не оставляем
+            // человека без голоса: пробуем системный, а выбранный запомнится до следующего раза.
+            if (mixer == null) throw IllegalStateException("Микрофон недоступен: ${describe(id)}", first)
+            Logger.w(TAG, "Микрофон «${describe(id)}» не открылся — беру устройство по умолчанию", first)
+            runCatching { openCapture(null, wanted) }.getOrElse { fallback ->
+                throw IllegalStateException("Микрофон недоступен: ${describe(id)}", fallback)
+            }
+        }
+        return selected
+    }
+
+    /** Открывает микрофон конкретного микшера; [mixer] null — устройство Java по умолчанию. */
+    private fun openCapture(mixer: Mixer?, wanted: Int): CaptureLine {
         var last: Throwable? = null
         for (rate in intArrayOf(wanted) + CAPTURE_RATES) {
             val format = AudioFormat(rate.toFloat(), 16, 1, true, false)
@@ -78,7 +92,7 @@ object AudioDevices {
             }
             return CaptureLine(line, if (rate == wanted) null else Resampler(rate, wanted))
         }
-        throw IllegalStateException("Микрофон недоступен: ${describe(id)}", last)
+        throw IllegalStateException("микрофон не открылся", last)
     }
 
     /** Колонки выбранного устройства; если оно пропало — устройство по умолчанию, чтобы Нова не замолчала. */
