@@ -67,6 +67,7 @@ class NovaHealthWidget : AppWidgetProvider() {
                 )
                 setTextViewText(R.id.widget_health_percent, HealthWidgetText.percent(steps, goal))
                 setProgressBar(R.id.widget_health_progress, goal, steps.coerceAtMost(goal), false)
+                setTextViewText(R.id.widget_health_metrics, HealthWidgetText.metrics(steps))
                 setTextViewText(R.id.widget_health_sleep, sleep)
                 setTextViewText(R.id.widget_health_pulse, pulse)
                 setOnClickPendingIntent(R.id.widget_root, openIntent(context))

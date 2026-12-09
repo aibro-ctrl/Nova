@@ -19,6 +19,13 @@ internal object HealthWidgetText {
     fun pulse(value: Int?, empty: String): String =
         value?.let { "Пульс $it" } ?: empty
 
+    /** Расстояние, калории и время активности — те же цифры, что в кольцах на экране здоровья. */
+    fun metrics(steps: Int): String {
+        val rings = ai.nova.core.health.ActivityRings.of(steps)
+        return "${ai.nova.core.health.ActivityRings.kmLabel(rings.distanceMeters)} км · " +
+            "${rings.calories} ккал · ${rings.activeMinutes} мин"
+    }
+
     /** «7 ч 20 мин» — так же, как на экране здоровья. */
     fun duration(value: Double): String {
         val total = Math.round(value * 60).toInt()

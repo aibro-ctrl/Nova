@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Виджет «Здоровье»: шаги с целью, сон и пульс за сегодня — без открытия приложения. -->
+<!-- Виджет «Здоровье»: шаги, расстояние, калории, сон и пульс за сегодня — без открытия приложения. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/widget_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@drawable/widget_background_card"
     android:orientation="vertical"
-    android:padding="16dp">
+    android:padding="14dp">
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -20,7 +20,7 @@
             android:fontFamily="@font/manrope_semibold"
             android:includeFontPadding="false"
             android:text="@string/widget_health_title"
-            android:textColor="#FF22282A"
+            android:textColor="@color/widget_ink"
             android:textSize="15sp" />
 
         <TextView
@@ -30,16 +30,16 @@
             android:fontFamily="@font/manrope_medium"
             android:includeFontPadding="false"
             android:text=""
-            android:textColor="#FF2E7D6B"
+            android:textColor="@color/widget_accent"
             android:textSize="15sp" />
     </LinearLayout>
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="10dp"
-        android:orientation="horizontal"
-        android:gravity="bottom">
+        android:layout_marginTop="8dp"
+        android:gravity="bottom"
+        android:orientation="horizontal">
 
         <TextView
             android:id="@+id/widget_health_steps"
@@ -48,8 +48,8 @@
             android:fontFamily="@font/manrope_semibold"
             android:includeFontPadding="false"
             android:text="@string/widget_health_steps_empty"
-            android:textColor="#FF22282A"
-            android:textSize="30sp" />
+            android:textColor="@color/widget_ink"
+            android:textSize="28sp" />
 
         <TextView
             android:layout_width="wrap_content"
@@ -59,7 +59,7 @@
             android:fontFamily="@font/manrope_medium"
             android:includeFontPadding="false"
             android:text="@string/widget_health_steps_unit"
-            android:textColor="#FF6B7472"
+            android:textColor="@color/widget_muted"
             android:textSize="12sp" />
     </LinearLayout>
 
@@ -67,30 +67,46 @@
         android:id="@+id/widget_health_progress"
         style="?android:attr/progressBarStyleHorizontal"
         android:layout_width="match_parent"
-        android:layout_height="6dp"
-        android:layout_marginTop="8dp"
+        android:layout_height="5dp"
+        android:layout_marginTop="4dp"
         android:max="6000"
         android:progress="0"
-        android:progressTint="#FF2E7D6B"
-        android:progressBackgroundTint="#1F2E7D6B" />
+        android:progressBackgroundTint="@color/widget_accent_soft"
+        android:progressTint="@color/widget_accent" />
+
+    <!-- Расстояние, калории и время активности: те же цифры, что в кольцах на экране здоровья. -->
+    <TextView
+        android:id="@+id/widget_health_metrics"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:ellipsize="end"
+        android:fontFamily="@font/manrope_medium"
+        android:includeFontPadding="false"
+        android:maxLines="1"
+        android:text="@string/widget_health_metrics_empty"
+        android:textColor="@color/widget_muted"
+        android:textSize="12sp" />
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_marginTop="10dp"
+        android:layout_marginTop="4dp"
         android:layout_weight="1"
-        android:orientation="horizontal"
-        android:gravity="center_vertical">
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
 
         <TextView
             android:id="@+id/widget_health_sleep"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
+            android:ellipsize="end"
             android:fontFamily="@font/manrope_medium"
             android:includeFontPadding="false"
+            android:maxLines="1"
             android:text="@string/widget_health_sleep_empty"
-            android:textColor="#FF6B7472"
+            android:textColor="@color/widget_muted"
             android:textSize="12sp" />
 
         <TextView
@@ -98,11 +114,13 @@
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
+            android:ellipsize="end"
             android:fontFamily="@font/manrope_medium"
-            android:includeFontPadding="false"
             android:gravity="end"
+            android:includeFontPadding="false"
+            android:maxLines="1"
             android:text="@string/widget_health_pulse_empty"
-            android:textColor="#FF6B7472"
+            android:textColor="@color/widget_muted"
             android:textSize="12sp" />
     </LinearLayout>
 </LinearLayout>

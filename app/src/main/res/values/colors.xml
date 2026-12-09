@@ -3,4 +3,10 @@
     <color name="nova_background">#F8F8FA</color>
     <color name="nova_accent">#6366F1</color>
     <color name="ic_launcher_background">#F9F2E9</color>
+
+    <!-- Общие цвета виджетов: одна карточка и одна типографика на все виды. -->
+    <color name="widget_ink">#FF22282A</color>
+    <color name="widget_muted">#FF6B7472</color>
+    <color name="widget_accent">#FF2E7D6B</color>
+    <color name="widget_accent_soft">#1F2E7D6B</color>
 </resources>

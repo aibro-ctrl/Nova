@@ -32,4 +32,10 @@ class HealthWidgetTextTest {
         assertEquals("999%", HealthWidgetText.percent(1_000_000, 6000))
         assertEquals("", HealthWidgetText.percent(0, 6000))
     }
+
+    @Test
+    fun metricsShowDistanceCaloriesAndActiveMinutes() {
+        assertEquals("2,1 км · 90 ккал · 27 мин", HealthWidgetText.metrics(3000))
+        assertEquals("0,0 км · 0 ккал · 0 мин", HealthWidgetText.metrics(0))
+    }
 }

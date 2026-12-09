@@ -22,6 +22,7 @@
     <string name="tile_label">Спросить Нова</string>
     <string name="widget_hint">Голосом или текстом</string>
     <string name="widget_action">Спросить</string>
+    <string name="widget_chevron">›</string>
     <string name="shortcut_listen_short">Говорить</string>
     <string name="shortcut_listen_long">Спросить Нова голосом</string>
     <string name="shortcut_expense_short">Расход</string>
@@ -42,10 +43,11 @@
     <string name="widget_card_label">Нова · Карточка</string>
     <string name="widget_card_description">Крупная карточка с орбом, подсказкой и кнопкой</string>
     <string name="widget_health_label">Нова · Здоровье</string>
-    <string name="widget_health_description">Шаги с целью, сон и пульс за сегодня</string>
+    <string name="widget_health_description">Шаги, расстояние, калории, сон и пульс за сегодня</string>
     <string name="widget_health_title">Сегодня</string>
     <string name="widget_health_steps_empty">—</string>
     <string name="widget_health_steps_unit">из 6000 шагов</string>
+    <string name="widget_health_metrics_empty">—</string>
     <string name="widget_health_sleep_empty">Сон —</string>
     <string name="widget_health_pulse_empty">Пульс —</string>
     <string name="widget_tasks_label">Задачи на сегодня</string>
