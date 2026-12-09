@@ -6,6 +6,7 @@ import android.content.Context
 import android.view.LayoutInflater
 import android.widget.FrameLayout
 import android.widget.RemoteViews
+import android.widget.ViewFlipper
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertEquals
@@ -47,6 +48,16 @@ class WidgetLayoutsTest {
         val views = RemoteViews(context.packageName, R.layout.widget_list)
         views.setTextViewText(R.id.widget_list_title, "Задачи на сегодня")
         assertNotNull(views.apply(context, FrameLayout(context)))
+    }
+
+    @Test
+    fun orbWidgetsHaveAnimatedFrames() {
+        for (layout in listOf(R.layout.widget_nova, R.layout.widget_nova_card, R.layout.widget_nova_orb)) {
+            val view = LayoutInflater.from(context).inflate(layout, null)
+            val flipper = view.findViewById<ViewFlipper>(R.id.widget_orb_anim)
+            assertNotNull("orb animation in $layout", flipper)
+            assertEquals("frames in $layout", 3, flipper.childCount)
+        }
     }
 
     @Test

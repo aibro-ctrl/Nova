@@ -16,10 +16,39 @@
     <FrameLayout
         android:id="@+id/widget_orb"
         android:layout_width="42dp"
-        android:layout_height="42dp"
-        android:background="@drawable/widget_orb_shape">
+        android:layout_height="42dp">
 
-        <!-- Фирменная волна: кадры меняет приложение, пока Нова слушает — как на главном экране. -->
+        <ViewFlipper
+            android:id="@+id/widget_orb_anim"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:autoStart="true"
+            android:flipInterval="900"
+            android:inAnimation="@android:anim/fade_in"
+            android:outAnimation="@android:anim/fade_out">
+
+            <ImageView
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:contentDescription="@null"
+                android:scaleType="fitCenter"
+                android:src="@drawable/widget_orb_pulse_0" />
+
+            <ImageView
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:contentDescription="@null"
+                android:scaleType="fitCenter"
+                android:src="@drawable/widget_orb_pulse_1" />
+
+            <ImageView
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:contentDescription="@null"
+                android:scaleType="fitCenter"
+                android:src="@drawable/widget_orb_pulse_2" />
+        </ViewFlipper>
+
         <ImageView
             android:id="@+id/widget_wave"
             android:layout_width="25dp"

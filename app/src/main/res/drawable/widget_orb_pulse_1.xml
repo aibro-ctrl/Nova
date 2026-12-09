@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Орб, кадр 1: чуть больше и светлее. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="64dp"
+    android:height="64dp"
+    android:viewportWidth="64"
+    android:viewportHeight="64">
+    <path android:pathData="M32,1 a31,31 0 1,1 -0.01,0 z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="radial" android:centerX="26" android:centerY="19" android:gradientRadius="48"
+                android:startColor="#FF4CC4B6" android:centerColor="#FF28998C" android:endColor="#FF17877F" />
+        </aapt:attr>
+    </path>
+    <path android:pathData="M32,5 a27,27 0 1,1 -0.01,0 z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="radial" android:centerX="24" android:centerY="15" android:gradientRadius="32"
+                android:startColor="#4DFFFFFF" android:endColor="#00FFFFFF" />
+        </aapt:attr>
+    </path>
+</vector>
