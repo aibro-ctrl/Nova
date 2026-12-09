@@ -1,9 +1,15 @@
 package ai.nova.app.device
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
 import android.content.Intent
+import android.graphics.Path
+import android.graphics.Rect
+import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
 import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
@@ -13,6 +19,7 @@ import ai.nova.app.NovaApp
 import ai.nova.app.assist.AssistActivity
 import ai.nova.app.settings.KeyTrigger
 import ai.nova.core.assistant.GlobalAction
+import ai.nova.core.util.Logger
 
 /**
  * Спецвозможности Нова: системные кнопки по голосу — «назад», «домой», «недавние», «скриншот»,
@@ -240,6 +247,220 @@ class NovaAccessibilityService : AccessibilityService() {
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         if (!c.launcher.launch(intent)) runCatching { startActivity(intent) }
     }
+
+    /**
+     * Отправить сообщение из официального Telegram от имени владельца.
+     *
+     * Бот и токен не нужны: открываем поиск Telegram, выбираем чат по названию, вставляем текст
+     * и нажимаем «Отправить». Работает только пока включены спецвозможности Нова.
+     */
+    fun sendTelegram(chat: String, text: String, done: (Boolean, String?) -> Unit) {
+        if (packageManager.getLaunchIntentForPackage(TELEGRAM_PKG) == null) {
+            done(false, "Telegram на телефоне не установлен.")
+            return
+        }
+        val query = telegramQuery(chat)
+        if (query.isBlank() || text.isBlank()) {
+            done(false, "Не поняла, кому и что отправить.")
+            return
+        }
+        val opened = runCatching {
+            startActivity(
+                Intent(Intent.ACTION_VIEW, Uri.parse("tg://search?query=" + Uri.encode(query)))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+        }.isSuccess
+        if (!opened) {
+            done(false, "Не удалось открыть Telegram.")
+            return
+        }
+
+        val deadline = SystemClock.uptimeMillis() + TELEGRAM_TIMEOUT_MS
+        var typed = false
+        var typedAt = 0L
+        var sent = false
+        var sentAt = 0L
+        var finished = false
+        fun finish(ok: Boolean, error: String? = null) {
+            if (finished) return
+            finished = true
+            done(ok, error)
+        }
+
+        val poll = object : Runnable {
+            override fun run() {
+                if (finished) return
+                if (SystemClock.uptimeMillis() > deadline) {
+                    finish(false, "Не нашла чат «${chat.trim()}» в Telegram. Проверьте название или откройте чат вручную.")
+                    return
+                }
+                val root = rootInActiveWindow
+                if (root == null || root.packageName?.toString() != TELEGRAM_PKG) {
+                    handler.postDelayed(this, TELEGRAM_POLL_MS)
+                    return
+                }
+                if (!typed) {
+                    val field = findMessageField(root)
+                    if (field != null) {
+                        Logger.d("Telegram", "поле сообщения найдено, вставляю текст")
+                        field.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+                        val args = Bundle().apply {
+                            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+                        }
+                        if (field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
+                            typed = true
+                            typedAt = SystemClock.uptimeMillis()
+                        } else {
+                            Logger.w("Telegram", "не удалось вставить текст в поле сообщения")
+                        }
+                    } else {
+                        // Поиск открылся: выбираем верхний подходящий чат.
+                        val result = findTelegramResult(root, query)
+                        if (result != null) {
+                            Logger.d("Telegram", "результат поиска: «${result.text}»")
+                            if (!clickNode(result)) Logger.w("Telegram", "не удалось нажать результат поиска")
+                        }
+                    }
+                } else if (!sent) {
+                    // Поле появилось и текст вставлен: жмём «Отправить», как только кнопка стала доступна.
+                    val field = findMessageField(root)
+                    val ready = field == null || field.text?.toString()?.contains(text.take(12)) == true
+                    if (ready && SystemClock.uptimeMillis() - typedAt > 250) {
+                        findSendButton(root)?.let {
+                            if (clickNode(it)) {
+                                Logger.d("Telegram", "нажала «Отправить»")
+                                sent = true
+                                sentAt = SystemClock.uptimeMillis()
+                            } else {
+                                Logger.w("Telegram", "не удалось нажать «Отправить»")
+                            }
+                        }
+                    }
+                } else {
+                    val field = findMessageField(root)
+                    val empty = field == null || isMessageFieldEmpty(field)
+                    if (empty) {
+                        finish(true)
+                        return
+                    }
+                    if (SystemClock.uptimeMillis() - sentAt > 5000) {
+                        finish(false, "Telegram не подтвердил отправку. Проверьте чат вручную.")
+                        return
+                    }
+                }
+                handler.postDelayed(this, TELEGRAM_POLL_MS)
+            }
+        }
+        handler.postDelayed(poll, 400)
+    }
+
+    private fun telegramQuery(chat: String): String {
+        val clean = chat.trim()
+            .replace(Regex("""^(?:в\s+)?(?:чат|групп\w*|канал\w*|пользовател\w*|контакт\w*|человек\w*)\s+""", RegexOption.IGNORE_CASE), "")
+            .removePrefix("@")
+            .trim()
+        if (clean.isBlank()) return ""
+        val oneWord = !clean.contains(' ')
+        val searchable = ai.nova.core.nlp.RuQuery.toSearchForm(clean)
+        if (!oneWord) return searchable
+        val stem = ai.nova.core.nlp.TextAnalysis.stems(searchable).firstOrNull().orEmpty()
+        // «Маше» → «маш»: Telegram ищет по началу слова, а падежное окончание только мешает.
+        return if (stem.length >= 3 && stem.length < searchable.length) stem else searchable
+    }
+
+    private fun findMessageField(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        var found: AccessibilityNodeInfo? = null
+        fun walk(node: AccessibilityNodeInfo?, depth: Int) {
+            if (node == null || depth > 40 || found != null) return
+            if (node.isVisibleToUser && node.className?.toString() == "android.widget.EditText") {
+                val hint = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    runCatching { node.hintText?.toString() }.getOrNull().orEmpty()
+                } else {
+                    ""
+                }
+                val desc = node.contentDescription?.toString().orEmpty()
+                val looksSearch = listOf(hint, desc, node.text?.toString().orEmpty()).any {
+                    it.contains("Поиск", ignoreCase = true) || it.contains("Search", ignoreCase = true)
+                }
+                val looksMessage = hint.contains("Сообщение", ignoreCase = true) ||
+                    hint.contains("Message", ignoreCase = true) ||
+                    (hint.isBlank() && desc.isBlank())
+                if (!looksSearch && looksMessage) {
+                    found = node
+                    return
+                }
+            }
+            for (i in 0 until node.childCount) walk(node.getChild(i), depth + 1)
+        }
+        walk(root, 0)
+        return found
+    }
+
+    private fun findTelegramResult(root: AccessibilityNodeInfo, query: String): AccessibilityNodeInfo? {
+        val wanted = ai.nova.core.nlp.TextAnalysis.stems(query)
+        val needle = query.lowercase().replace('ё', 'е')
+        fun walk(node: AccessibilityNodeInfo?, depth: Int): AccessibilityNodeInfo? {
+            if (node == null || depth > 40) return null
+            if (node.isVisibleToUser && node.className?.toString() == "android.view.ViewGroup") {
+                val text = node.text?.toString()?.trim().orEmpty()
+                val rect = Rect().also { node.getBoundsInScreen(it) }
+                // Строка результата, а не вкладка и не заголовок раздела.
+                if (text.isNotBlank() && rect.top > 330 && rect.bottom < 2000 && rect.height() in 80..320) {
+                    val normalized = text.lowercase().replace('ё', 'е')
+                    val stems = ai.nova.core.nlp.TextAnalysis.stems(text)
+                    // Первое совпадение по названию. Наугад чужой чат не открываем: лучше сказать, что не нашла.
+                    if (normalized.contains(needle) || (wanted.isNotEmpty() && stems.any { it in wanted })) return node
+                }
+            }
+            for (i in 0 until node.childCount) walk(node.getChild(i), depth + 1)?.let { return it }
+            return null
+        }
+        return walk(root, 0)
+    }
+
+    /** Пустое поле Telegram показывает подсказкой «Сообщение» — это не отправленный текст. */
+    private fun isMessageFieldEmpty(field: AccessibilityNodeInfo): Boolean {
+        val text = field.text?.toString()?.trim().orEmpty()
+        return text.isBlank() || text == "Сообщение" || text.equals("Message", ignoreCase = true)
+    }
+
+    private fun findSendButton(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {        var found: AccessibilityNodeInfo? = null
+        fun walk(node: AccessibilityNodeInfo?, depth: Int) {
+            if (node == null || depth > 40 || found != null) return
+            if (node.isVisibleToUser) {
+                val desc = node.contentDescription?.toString().orEmpty()
+                val id = node.viewIdResourceName.orEmpty()
+                if (desc.equals("Отправить", true) || desc.equals("Send", true) || id.endsWith("send_button")) {
+                    found = node
+                    return
+                }
+            }
+            for (i in 0 until node.childCount) walk(node.getChild(i), depth + 1)
+        }
+        walk(root, 0)
+        return found
+    }
+
+    /** Нажать узел: сначала обычным действием, если он не кликабельный — по координатам центра. */
+    private fun clickNode(node: AccessibilityNodeInfo): Boolean {
+        var current: AccessibilityNodeInfo? = node
+        var depth = 0
+        while (current != null && depth < 10) {
+            if (current.isClickable && current.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
+            current = current.parent
+            depth++
+        }
+        val rect = Rect().also { node.getBoundsInScreen(it) }
+        if (rect.isEmpty) return false
+        val path = Path().apply { moveTo(rect.exactCenterX(), rect.exactCenterY()) }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0, 60))
+            .build()
+        val ok = dispatchGesture(gesture, null, null)
+        if (!ok) Logger.w("Telegram", "жест по координатам не принят: ${node.text}")
+        return ok
+    }
+
     override fun onInterrupt() = Unit
 
     override fun onUnbind(intent: Intent?): Boolean {
@@ -261,6 +482,9 @@ class NovaAccessibilityService : AccessibilityService() {
         private const val HOLD_MS = 550L
         private const val DOUBLE_MS = 350L
         private const val BOTH_MS = 300L
+        private const val TELEGRAM_PKG = "org.telegram.messenger"
+        private const val TELEGRAM_TIMEOUT_MS = 25_000L
+        private const val TELEGRAM_POLL_MS = 300L
 
         @Volatile private var instance: NovaAccessibilityService? = null
 

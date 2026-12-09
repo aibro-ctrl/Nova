@@ -150,6 +150,30 @@ class NovaNotificationListener : NotificationListenerService() {
         fun messages(): List<IncomingMessage> = synchronized(entries) { entries.map { it.message } }
 
         /**
+         * Ответ от имени владельца в чат, уведомление которого сейчас висит в шторке.
+         * Работает только для Telegram и только когда чат уже прислал сообщение — зато без открытия приложения.
+         */
+        fun replyToTelegram(who: String, text: String): Boolean {
+            val ctx = service ?: return false
+            val key = who.trim()
+            if (key.isEmpty()) return false
+            val wanted = ai.nova.core.nlp.TextAnalysis.stems(key)
+            val hit = synchronized(entries) {
+                entries.firstOrNull { entry ->
+                    val app = entry.message.app.lowercase().replace('ё', 'е')
+                    if (!app.contains("telegram") && !app.contains("телеграм")) return@firstOrNull false
+                    val sender = entry.message.sender.lowercase().replace('ё', 'е')
+                    if (sender.isBlank()) return@firstOrNull false
+                    sender == key.lowercase().replace('ё', 'е') ||
+                        sender.contains(key.lowercase().replace('ё', 'е')) ||
+                        ai.nova.core.nlp.TextAnalysis.stems(sender).any { it in wanted }
+                }
+            } ?: return false
+            if (hit.reply == null) return false
+            return reply(ctx, hit.message.key, text)
+        }
+
+        /**
          * Что играет приложение — из его медиа-уведомления: «25/17 — Чернотроп».
          * Плееры вроде «Звука» не отдают название через медиа-сессию, а в уведомлении оно есть.
          * null — уведомления нет или доступ к ним выключен.

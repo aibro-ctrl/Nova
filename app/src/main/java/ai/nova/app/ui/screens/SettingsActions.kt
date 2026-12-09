@@ -11,7 +11,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import android.content.Intent
+import android.provider.Settings
 import ai.nova.app.AppContainer
+import ai.nova.app.device.NovaAccessibilityService
+import ai.nova.app.notify.NovaNotificationListener
 import ai.nova.app.settings.BankPushMode
 import ai.nova.app.ui.components.Group
 import ai.nova.app.ui.components.GroupDivider
@@ -20,6 +24,7 @@ import ai.nova.app.ui.components.NovaScreen
 import ai.nova.app.ui.components.RowItem
 import ai.nova.app.ui.components.SectionLabel
 import ai.nova.app.ui.components.SwitchItem
+import ai.nova.app.ui.components.rememberResumeTick
 import kotlinx.coroutines.launch
 
 /**
@@ -36,11 +41,9 @@ internal fun ActionsPage(c: AppContainer, onBack: () -> Unit) {
     val context = LocalContext.current
     var bankPush by remember { mutableStateOf(settings.bankPushes) }
     var cityEdit by remember { mutableStateOf(false) }
-    var telegramEdit by remember { mutableStateOf(false) }
-    var telegramToken by remember { mutableStateOf(c.telegram.token()) }
-    var telegramChats by remember { mutableStateOf(c.telegram.cachedChats()) }
-    var telegramBusy by remember { mutableStateOf(false) }
-    var telegramStatus by remember { mutableStateOf<String?>(null) }
+    val resumeTick = rememberResumeTick()
+    val telegramAccess = remember(resumeTick) { NovaAccessibilityService.isEnabled }
+    val notificationsAccess = remember(resumeTick) { NovaNotificationListener.enabled(context) }
     if (cityEdit) {
         TextDialog(
             title = "Город для новостей",
@@ -48,30 +51,6 @@ internal fun ActionsPage(c: AppContainer, onBack: () -> Unit) {
             hint = "Пусто — беру город из профиля. Например: Казань.",
             onDismiss = { cityEdit = false },
         ) { value -> scope.launch { c.settings.setNewsCity(value) } }
-    }
-    if (telegramEdit) {
-        TextDialog(
-            title = "Токен Telegram-бота",
-            initial = telegramToken,
-            hint = "Получите у @BotFather: /newbot или /token. Токен хранится в защищённом хранилище телефона.",
-            onDismiss = { telegramEdit = false },
-        ) { value ->
-            c.telegram.saveToken(value)
-            telegramToken = c.telegram.token()
-            telegramStatus = null
-            if (telegramToken.isNotBlank()) {
-                telegramBusy = true
-                scope.launch {
-                    val result = c.telegram.connect()
-                    telegramChats = c.telegram.cachedChats()
-                    telegramStatus = result.fold(
-                        onSuccess = { "Готово: бот @$it на связи. Чатов найдено — ${telegramChats.size}." },
-                        onFailure = { "Не получилось подключиться: ${it.message ?: "Telegram не ответил"}." },
-                    )
-                    telegramBusy = false
-                }
-            }
-        }
     }
 
     NovaScreen(title = "Действия", onBack = onBack) {
@@ -94,57 +73,37 @@ internal fun ActionsPage(c: AppContainer, onBack: () -> Unit) {
         }
 
         item(key = "telegram") {
-            SectionLabel("Telegram-бот")
+            SectionLabel("Telegram от вашего имени")
             Group {
                 RowItem(
-                    title = "Токен бота",
-                    subtitle = if (telegramToken.isBlank()) "не задан — вставьте токен от @BotFather" else "сохранён — можно заменить",
-                    chevron = true,
-                    onClick = { telegramEdit = true },
-                )
-                GroupDivider(inset = 16.dp)
-                RowItem(
-                    title = if (telegramBusy) "Проверяю связь…" else "Проверить и обновить чаты",
-                    subtitle = "Бот должен получить сообщение от человека, группы или канала",
-                    chevron = !telegramBusy,
-                    onClick = if (telegramBusy || telegramToken.isBlank()) null else {
+                    title = "Спецвозможности",
+                    subtitle = if (telegramAccess) "включены — могу открыть Telegram и отправить сообщение" else "нужны, чтобы нажать «Отправить» в Telegram",
+                    chevron = !telegramAccess,
+                    onClick = if (telegramAccess) null else {
                         {
-                            telegramBusy = true
-                            telegramStatus = null
-                            scope.launch {
-                                val result = c.telegram.connect()
-                                telegramChats = c.telegram.cachedChats()
-                                telegramStatus = result.fold(
-                                    onSuccess = { "Готово: бот @$it на связи. Чатов найдено — ${telegramChats.size}." },
-                                    onFailure = { "Не получилось подключиться: ${it.message ?: "Telegram не ответил"}." },
-                                )
-                                telegramBusy = false
-                            }
+                            context.startActivity(
+                                Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                            )
                         }
                     },
                 )
-            }
-            telegramStatus?.let { Hint(it) }
-            if (telegramChats.isNotEmpty()) {
-                SectionLabel("Кому можно писать")
-                Group {
-                    telegramChats.forEachIndexed { i, chat ->
-                        if (i > 0) GroupDivider(inset = 16.dp)
-                        RowItem(
-                            title = chat.title,
-                            subtitle = when (chat.type) {
-                                "private" -> "личный чат" + (chat.username?.let { " · @$it" } ?: "")
-                                "group", "supergroup" -> "группа" + (chat.username?.let { " · @$it" } ?: "")
-                                "channel" -> "канал" + (chat.username?.let { " · @$it" } ?: "")
-                                else -> chat.username?.let { "@$it" } ?: "чат"
-                            },
-                        )
-                    }
-                }
+                GroupDivider(inset = 16.dp)
+                RowItem(
+                    title = "Ответ из уведомлений",
+                    subtitle = if (notificationsAccess) "включён — для чатов в шторке без открытия Telegram" else "не включён — буду открывать Telegram",
+                    chevron = !notificationsAccess,
+                    onClick = if (notificationsAccess) null else {
+                        { context.startActivity(NovaNotificationListener.settingsIntent(context)) }
+                    },
+                )
             }
             Hint(
-                "Бот не может написать первым: человек или группа должны сначала отправить ему сообщение. " +
-                    "Скажите: «напиши в телеграм Маше привет» или «отправь в телеграм в чат Семья: я задержусь».",
+                "Бот не нужен: Нова открывает ваш Telegram, находит чат по названию и отправляет текст " +
+                    "с вашего аккаунта. Если чат только что прислал сообщение, ответлю из уведомления — " +
+                    "быстро и не открывая приложение.",
+            )
+            Hint(
+                "Попробуйте: «Напиши в Telegram Маше привет» или «Отправь в Telegram в чат Семья: я задержусь».",
             )
         }
 

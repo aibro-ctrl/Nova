@@ -79,8 +79,8 @@ class AndroidDeviceController(
     private val here: suspend () -> Pair<Double, Double>? = { null },
     /** «Где часы», «найди часы»: звоним на приложение Нова на часах. */
     private val watchFinder: ai.nova.app.health.WatchFinder? = null,
-    /** Telegram-бот: голосовая отправка сообщений пользователям и чатам. */
-    private val telegram: ai.nova.app.telegram.TelegramBridge? = null,
+    /** Telegram от имени владельца: голосовая отправка сообщений пользователям и чатам. */
+    private val telegram: ai.nova.app.telegram.TelegramSender? = null,
 ) : DeviceController {
 
     private val players = ai.nova.app.media.OtherPlayers(context)
@@ -261,8 +261,8 @@ class AndroidDeviceController(
                 open(intent, "Сообщение для ${name ?: number} готово — осталось отправить.", "Сообщение")
             }
             is DeviceCommand.Telegram -> {
-                val bridge = telegram ?: return DeviceResult("Telegram-бот не настроен.", ok = false)
-                val sent = withContext(Dispatchers.IO) { bridge.send(c.who, c.text) }
+                val sender = telegram ?: return DeviceResult("Отправка в Telegram не настроена.", ok = false)
+                val sent = sender.send(c.who, c.text)
                 if (sent.ok) {
                     DeviceResult(sent.chat?.let { "Отправила в Telegram — «$it»." } ?: "Отправила в Telegram.")
                 } else {

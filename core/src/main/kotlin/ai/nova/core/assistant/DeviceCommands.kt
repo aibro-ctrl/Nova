@@ -21,7 +21,7 @@ sealed interface DeviceCommand {
     data class OpenApp(val name: String) : DeviceCommand
     data class Call(val who: String) : DeviceCommand
     data class Message(val who: String, val text: String) : DeviceCommand
-    /** Сообщение через Telegram-бота: пользователю, группе или каналу. */
+    /** Сообщение в Telegram от имени владельца: пользователю, группе или каналу. */
     data class Telegram(val who: String, val text: String) : DeviceCommand
     data class Flashlight(val on: Boolean) : DeviceCommand
     data object Battery : DeviceCommand
@@ -357,7 +357,7 @@ object DevicePhrases {
             if (name.isNotEmpty()) return cmd(DeviceCommand.AddContact(name, phone))
         }
 
-        // Telegram-бот: «напиши в телеграм Маше привет», «отправь сообщение в телеграм в чат Семья: …».
+        // Telegram от имени владельца: «напиши в телеграм Маше привет», «отправь сообщение в телеграм в чат Семья: …».
         // Общий «поделиться в телеграм» остаётся ниже: там текст целиком уходит в приложение, а не боту.
         val tgStart = """(?:отправь|напиши|черкни|скинь|пошли|передай|сообщи)"""
         re("""^$tgStart\s+(?:сообщение\s+)?(?:в\s+)?телеграм\w*\s+(?:в\s+)?(?:чат|группу|канал)\s+(.+?)\s*(?:,|что|:)\s*(.+)$""").find(t)?.let {

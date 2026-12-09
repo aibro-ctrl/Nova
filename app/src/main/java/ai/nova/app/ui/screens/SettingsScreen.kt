@@ -100,7 +100,7 @@ enum class SettingsPage(val route: String, val title: String, val subtitle: Stri
     AI("settings/ai", "AI", "Необязательно: ответы на любые вопросы, пересказ, сказки", Icons.Rounded.AutoAwesome),
     // Сценарии и Действия — сразу после AI: это тоже «как Нова понимает и что делает», а не безопасность.
     ROUTINES("settings/routines", "Сценарии", "Свои фразы-команды, разговор и сводки", Icons.Rounded.Bolt),
-    ACTIONS("settings/actions", "Действия", "Куда открывать ссылки, музыка и видео, траты из уведомлений", Icons.AutoMirrored.Rounded.OpenInNew),
+    ACTIONS("settings/actions", "Действия", "Ссылки, музыка, видео, Telegram и траты из уведомлений", Icons.AutoMirrored.Rounded.OpenInNew),
     HEALTH("settings/health", "Здоровье", "Шаги, сон, пульс: телефон, часы, Health Connect", Icons.Rounded.FavoriteBorder),
     ACCESS("settings/access", "Безопасность и разрешения", "Экран блокировки, вход по отпечатку, доступы", Icons.Rounded.Shield),
     ACCOUNT("settings/account", "Аккаунт", "Синхронизация между устройствами", Icons.Rounded.Cloud),

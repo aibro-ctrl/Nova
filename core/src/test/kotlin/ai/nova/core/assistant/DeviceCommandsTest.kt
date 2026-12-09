@@ -173,7 +173,7 @@ class DeviceCommandsTest {
         assertEquals(DeviceCommand.OpenSettings(SettingsSection.AIRPLANE), device("включи режим полета"))
         assertEquals(DeviceCommand.AddContact("Саша", "89001234567"), device("добавь контакт саша 8 900 123 45 67"))
         assertEquals(DeviceCommand.Share("телеграм", "привет всем"), device("отправь в телеграм привет всем"))
-        // Telegram-бот: адресат по имени, чат и явный @username.
+        // Telegram от имени владельца: адресат по имени, чат и явный @username.
         assertEquals(DeviceCommand.Telegram("маше", "привет"), device("напиши в телеграм маше привет"))
         assertEquals(DeviceCommand.Telegram("маше", "привет"), device("отправь в телеграм маше привет"))
         assertEquals(DeviceCommand.Telegram("маше", "привет"), device("отправь в телеграм сообщение маше привет"))
