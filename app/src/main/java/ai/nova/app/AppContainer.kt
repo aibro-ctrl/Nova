@@ -104,7 +104,13 @@ class AppContainer(private val context: Context) {
         clientProvider = { supabaseConfig().takeIf { it.isConfigured }?.let { SupabaseAuthClient(http, it) } },
         store = KeystoreSessionStore(secrets),
         time = time,
+        onLockChanged = { until -> appScope.launch { settings.setLoginLockedUntil(until) } },
     )
+
+    init {
+        // Пауза после неверных паролей хранится в настройках: перезапуск её не снимает.
+        appScope.launch { auth.throttle.restore(settings.current().loginLockedUntil) }
+    }
 
     /**
      * Ключ шифрования данных аккаунта: в базе только шифротекст, ключ живёт на устройствах.

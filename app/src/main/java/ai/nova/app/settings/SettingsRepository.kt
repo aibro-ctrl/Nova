@@ -280,6 +280,8 @@ data class AppSettings(
     /** Выбранный календарь; пусто — первый календарь Google. */
     val calendarId: String = "",
     val localOnly: Boolean = false,
+    /** Когда закончится пауза после неверных паролей (epoch millis); 0 — паузы нет. */
+    val loginLockedUntil: Long = 0,
     val onboardingDone: Boolean = false,
     val profileUpdatedAt: Long = 0,
     val profileDirty: Boolean = false,
@@ -388,6 +390,7 @@ class SettingsRepository(context: Context, scope: CoroutineScope) : ProfileSync 
         val calendarMirror = booleanPreferencesKey("calendar_mirror")
         val calendarId = stringPreferencesKey("calendar_id")
         val localOnly = booleanPreferencesKey("local_only")
+        val loginLockedUntil = longPreferencesKey("login_locked_until")
         val onboarding = booleanPreferencesKey("onboarding_done")
         val profileUpdated = longPreferencesKey("profile_updated_at")
         val profileDirty = booleanPreferencesKey("profile_dirty")
@@ -511,6 +514,7 @@ class SettingsRepository(context: Context, scope: CoroutineScope) : ProfileSync 
             calendarMirror = p[K.calendarMirror] ?: false,
             calendarId = p[K.calendarId].orEmpty(),
             localOnly = p[K.localOnly] ?: false,
+            loginLockedUntil = p[K.loginLockedUntil] ?: 0,
             onboardingDone = p[K.onboarding] ?: false,
             profileUpdatedAt = p[K.profileUpdated] ?: 0,
             profileDirty = p[K.profileDirty] ?: false,
@@ -675,6 +679,8 @@ class SettingsRepository(context: Context, scope: CoroutineScope) : ProfileSync 
     suspend fun setCalendarMirror(v: Boolean) = store.edit { it[K.calendarMirror] = v }
     suspend fun setCalendarId(v: String) = store.edit { it[K.calendarId] = v.trim() }
     suspend fun setLocalOnly(v: Boolean) = store.edit { it[K.localOnly] = v }
+    /** Пауза входа переживает перезапуск: закрытое приложение не обходит защиту от перебора. */
+    suspend fun setLoginLockedUntil(v: Long) = store.edit { it[K.loginLockedUntil] = v }
     suspend fun setOnboardingDone(v: Boolean) = store.edit { it[K.onboarding] = v }
 
     // --- ProfileSync: общий профиль для всех устройств пользователя (без API-ключей) ---

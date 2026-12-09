@@ -581,6 +581,8 @@ fun NovaField(
     visualTransformation: VisualTransformation = VisualTransformation.None,
     supporting: String? = null,
     enabled: Boolean = true,
+    /** Кнопка справа в поле: показать пароль, очистить и т. п. */
+    trailing: (@Composable () -> Unit)? = null,
 ) {
     OutlinedTextField(
         value = value, onValueChange = onChange, singleLine = singleLine, minLines = minLines, enabled = enabled,
@@ -589,6 +591,7 @@ fun NovaField(
         supportingText = supporting?.let { { Text(it) } },
         keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
         visualTransformation = visualTransformation,
+        trailingIcon = trailing,
         shape = RoundedCornerShape(NovaRadius.field),
         modifier = modifier.fillMaxWidth(),
     )

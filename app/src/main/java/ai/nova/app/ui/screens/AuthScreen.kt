@@ -14,17 +14,19 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.foundation.clickable
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
-import androidx.compose.foundation.clickable
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -35,6 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment.Companion.CenterVertically
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import ai.nova.app.AppContainer
@@ -45,6 +48,7 @@ import ai.nova.app.ui.components.PrimaryButton
 import ai.nova.app.ui.components.SecondaryButton
 import ai.nova.core.auth.AuthException
 import ai.nova.core.auth.SignUpResult
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import ai.nova.app.ui.components.bodySecondaryStyle
 
@@ -56,15 +60,34 @@ fun AuthScreen(c: AppContainer, onClose: (() -> Unit)?, onDone: () -> Unit) {
     var register by rememberSaveable { mutableStateOf(false) }
     // Без согласия с обработкой данных регистрация недоступна: это требование, а не формальность.
     var consent by rememberSaveable { mutableStateOf(false) }
+    var showPassword by rememberSaveable { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
+    var info by remember { mutableStateOf<String?>(null) }
+    // Секунды до конца локальной паузы после нескольких неверных паролей.
+    var lockSeconds by remember { mutableLongStateOf(0L) }
     val scope = rememberCoroutineScope()
     val configured = c.supabaseConfig().isConfigured
 
+    // Пауза могла остаться с прошлого запуска: показываем отсчёт сразу, а не после новой попытки.
+    LaunchedEffect(Unit) { lockSeconds = (c.auth.loginLockRemainingMs() + 999) / 1000 }
+    LaunchedEffect(lockSeconds) {
+        if (lockSeconds > 0) { delay(1_000); lockSeconds -= 1 }
+    }
+
     fun submit(block: suspend () -> Unit) {
-        busy = true; message = null
+        busy = true; message = null; info = null
         scope.launch {
-            try { block() } catch (e: AuthException) { message = e.message } catch (e: Exception) { message = "Ошибка: ${e.message}" }
+            try {
+                block()
+            } catch (e: AuthException.Locked) {
+                message = e.message
+                lockSeconds = e.secondsLeft.toLong()
+            } catch (e: AuthException) {
+                message = e.message
+            } catch (e: Exception) {
+                message = "Ошибка: ${e.message}"
+            }
             busy = false
         }
     }
@@ -91,8 +114,20 @@ fun AuthScreen(c: AppContainer, onClose: (() -> Unit)?, onDone: () -> Unit) {
         }
         Spacer(Modifier.height(4.dp))
         NovaField(email, { email = it.trim() }, "Email", keyboardType = KeyboardType.Email, enabled = configured)
-        NovaField(password, { password = it }, "Пароль", keyboardType = KeyboardType.Password, enabled = configured,
-            visualTransformation = PasswordVisualTransformation(), supporting = if (register) "Минимум 8 символов" else null)
+        NovaField(
+            password, { password = it }, "Пароль", keyboardType = KeyboardType.Password, enabled = configured,
+            // Кнопка «глаз»: человек видит, что набрал, и не перепечатывает пароль из-за опечатки.
+            visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+            supporting = if (register) "Минимум 8 символов" else null,
+            trailing = {
+                IconButton(onClick = { showPassword = !showPassword }) {
+                    Icon(
+                        if (showPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                        contentDescription = if (showPassword) "Скрыть пароль" else "Показать пароль",
+                    )
+                }
+            },
+        )
         // Предупреждение до входа: пользователь должен знать, что записи уедут в базу.
         if (configured) {
             Text(
@@ -102,8 +137,14 @@ fun AuthScreen(c: AppContainer, onClose: (() -> Unit)?, onDone: () -> Unit) {
             )
         }
         message?.let { Text(it, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium) }
+        info?.let { Text(it, color = MaterialTheme.colorScheme.primary, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium) }
         PrimaryButton(
-            if (busy) "Подождите…" else if (register) "Зарегистрироваться" else "Войти",
+            when {
+                lockSeconds > 0 -> "Подождите $lockSeconds с"
+                busy -> "Подождите…"
+                register -> "Зарегистрироваться"
+                else -> "Войти"
+            },
             {
                 submit {
                     // Ключ шифрования создаётся первым устройством и разворачивается тем же паролем на остальных.
@@ -131,8 +172,8 @@ fun AuthScreen(c: AppContainer, onClose: (() -> Unit)?, onDone: () -> Unit) {
                     }
                 }
             },
-            enabled = configured && !busy && email.contains("@") && password.length >= (if (register) 8 else 1) &&
-                (!register || consent),
+            enabled = configured && !busy && lockSeconds <= 0 && email.contains("@") &&
+                password.length >= (if (register) 8 else 1) && (!register || consent),
             modifier = Modifier.fillMaxWidth(),
         )
         TextButton(enabled = configured, onClick = { register = !register; message = null }) {
@@ -153,7 +194,12 @@ fun AuthScreen(c: AppContainer, onClose: (() -> Unit)?, onDone: () -> Unit) {
         }
         if (!register) {
             TextButton(enabled = configured && email.contains("@") && !busy, onClick = {
-                submit { c.auth.resetPassword(email); message = "Письмо для сброса пароля отправлено на $email." }
+                submit {
+                    c.auth.resetPassword(email)
+                    // Не пишем «ошибка красным» об успехе: это сбивает с толку.
+                    info = "Письмо для сброса пароля отправлено на ${email.trim()}. Проверьте почту и папку «Спам» — " +
+                        "ссылка в письме действует один час."
+                }
             }) { Text("Забыли пароль?") }
         }
         SecondaryButton("Продолжить без аккаунта", { scope.launch { c.settings.setLocalOnly(true); c.auth.useLocalOnly(); onDone() } }, modifier = Modifier.fillMaxWidth())

@@ -34,6 +34,8 @@ class SpeechInput(private val dataDir: File) {
 
     @Volatile private var model: Model? = null
     @Volatile private var stopRequested = false
+    /** Только один поток может держать микрофон: два одновременно — и Windows отдаёт «устройство занято». */
+    private val captureLock = Any()
 
     private fun bundled(): File? = System.getProperty("compose.application.resources.dir")?.let { File(it, MODEL_DIR) }?.takeIf(::complete)
     private val downloaded: File get() = File(dataDir, MODEL_DIR)
@@ -41,10 +43,21 @@ class SpeechInput(private val dataDir: File) {
 
     fun modelDir(): File? = bundled() ?: downloaded.takeIf(::complete)
 
-    fun hasMicrophone(): Boolean = if (deviceId.isBlank()) {
-        runCatching { AudioSystem.isLineSupported(javax.sound.sampled.DataLine.Info(TargetDataLine::class.java, FORMAT)) }.getOrDefault(false)
-    } else {
-        AudioDevices.inputs().any { it.id == deviceId }
+    /**
+     * Есть ли чем слушать. Сохранённый микрофон мог отключиться (Bluetooth-гарнитура), но системный
+     * при этом работает — поэтому пропавшее устройство не должно отключать голос целиком.
+     */
+    fun hasMicrophone(): Boolean {
+        if (deviceId.isNotBlank() && AudioDevices.inputs().any { it.id == deviceId }) return true
+        return runCatching { AudioSystem.isLineSupported(javax.sound.sampled.DataLine.Info(TargetDataLine::class.java, FORMAT)) }
+            .getOrDefault(false)
+    }
+
+    /** Открывает микрофон; если сохранённый не отвечает — переключается на системный до конца сеанса. */
+    private fun openMic(): CaptureLine {
+        val opened = AudioDevices.openCapture(deviceId, FORMAT)
+        if (opened.deviceId != deviceId) deviceId = opened.deviceId
+        return opened.line
     }
 
     /** Скачивает модель (~45 МБ) с сайта Vosk, если её нет ни в установщике, ни в папке данных. */
@@ -120,12 +133,14 @@ class SpeechInput(private val dataDir: File) {
      * Слушает одну фразу: заканчивает после паузы 1,2 с (если уже говорили), через 8 с тишины или по [stop].
      * [onPartial] — текст по ходу и уровень громкости 0…1. Возвращает распознанный текст (может быть пустым).
      */
-    fun listen(onPartial: (String, Float) -> Unit): String {
+    fun listen(onPartial: (String, Float) -> Unit): String = synchronized(captureLock) { listenLocked(onPartial) }
+
+    private fun listenLocked(onPartial: (String, Float) -> Unit): String {
         val t0 = System.currentTimeMillis()
         val m = loadModel() ?: throw IllegalStateException("Модель речи не установлена")
         val tModel = System.currentTimeMillis()
         stopRequested = false
-        val line = AudioDevices.openCapture(deviceId, FORMAT)
+        val line = openMic()
         val tMic = System.currentTimeMillis()
         val text = StringBuilder()
         Recognizer(m, RATE.toFloat()).use { rec ->
@@ -171,10 +186,13 @@ class SpeechInput(private val dataDir: File) {
      *
      * @return распознанная фраза с именем или null, если остановились без совпадения
      */
-    fun listenForWakeWord(isWake: (String) -> Boolean, onLevel: (Float) -> Unit = {}): String? {
+    fun listenForWakeWord(isWake: (String) -> Boolean, onLevel: (Float) -> Unit = {}): String? =
+        synchronized(captureLock) { listenForWakeWordLocked(isWake, onLevel) }
+
+    private fun listenForWakeWordLocked(isWake: (String) -> Boolean, onLevel: (Float) -> Unit): String? {
         val m = loadModel() ?: throw IllegalStateException("Модель речи не установлена")
         stopRequested = false
-        val line = AudioDevices.openCapture(deviceId, FORMAT)
+        val line = openMic()
         Recognizer(m, RATE.toFloat()).use { rec ->
             line.start()
             try {
@@ -185,6 +203,10 @@ class SpeechInput(private val dataDir: File) {
                     val level = rms(buf, n)
                     val finished = rec.acceptWaveForm(buf, n)
                     onLevel((level / 5000f).coerceIn(0f, 1f))
+                    // Имя ловим уже в частичном результате: не ждём, пока распознаватель решит,
+                    // что фраза закончилась. Иначе в шуме «Нова» отзывалась через много секунд.
+                    val partial = json(rec.partialResult, "partial")
+                    if (partial.isNotEmpty() && isWake(partial)) return partial
                     if (!finished) continue
                     val phrase = json(rec.result, "text")
                     if (phrase.isNotEmpty() && isWake(phrase)) return phrase
@@ -210,10 +232,17 @@ class SpeechInput(private val dataDir: File) {
         onState: (level: Float, partial: String) -> Unit,
         endSilenceMs: Int = 2_400,
         maxMs: Int = 15 * 60_000,
+    ) = synchronized(captureLock) { dictateLocked(onPhrase, onState, endSilenceMs, maxMs) }
+
+    private fun dictateLocked(
+        onPhrase: (String) -> Unit,
+        onState: (level: Float, partial: String) -> Unit,
+        endSilenceMs: Int,
+        maxMs: Int,
     ) {
         val m = loadModel() ?: throw IllegalStateException("Модель речи не установлена")
         stopRequested = false
-        val line = AudioDevices.openCapture(deviceId, FORMAT)
+        val line = openMic()
         Recognizer(m, RATE.toFloat()).use { rec ->
             line.start()
             try {

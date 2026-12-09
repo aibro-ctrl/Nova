@@ -53,7 +53,15 @@ class DesktopDevice(
     }.onFailure { Logger.w(TAG, "Не открылось: $url", it) }.getOrDefault(false)
 
     private fun open(file: File): Boolean = runCatching {
-        if (!file.exists() || !Desktop.isDesktopSupported()) return false
+        if (!file.exists()) return false
+        // Java Desktop не умеет открывать ярлыки Windows («Unsupported URI content»),
+        // поэтому ярлык из меню «Пуск» отдаём оболочке — она запускает программу как двойной клик.
+        // «start» с пустым заголовком окна — единственный надёжный способ для .lnk.
+        if (file.extension.equals("lnk", true) || file.extension.equals("url", true)) {
+            ProcessBuilder("cmd.exe", "/c", "start", "", file.absolutePath).start()
+            return true
+        }
+        if (!Desktop.isDesktopSupported()) return false
         Desktop.getDesktop().open(file); true
     }.onFailure { Logger.w(TAG, "Не открылось: ${file.name}", it) }.getOrDefault(false)
 

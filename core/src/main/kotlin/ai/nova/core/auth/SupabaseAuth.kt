@@ -56,10 +56,22 @@ sealed class AuthException(message: String) : Exception(message) {
     class WeakPassword(detail: String) : AuthException("Слишком простой пароль: $detail")
     class InvalidEmail : AuthException("Некорректный email.")
     class RateLimited : AuthException("Слишком много попыток. Подождите немного.")
+    /** Локальная пауза после нескольких неверных паролей. */
+    class Locked(val secondsLeft: Int) : AuthException(
+        "Слишком много неверных попыток. Вход закрыт ещё на ${formatWait(secondsLeft)}.",
+    )
     class SessionExpired : AuthException("Сессия истекла — войдите снова.")
     class LinkExpired : AuthException("Код связки истёк. Обновите QR на компьютере и отсканируйте заново.")
     class Network : AuthException("Нет связи с сервером. Проверьте интернет.")
     class Server(detail: String) : AuthException("Ошибка сервера авторизации: $detail")
+}
+
+/** «45 секунд», «2 минуты» — без лишних «1 минут». */
+internal fun formatWait(secondsLeft: Int): String {
+    val s = secondsLeft.coerceAtLeast(1)
+    if (s < 60) return "$s ${if (s % 10 == 1 && s % 100 != 11) "секунду" else "секунд"}"
+    val m = (s + 59) / 60
+    return "$m ${if (m % 10 == 1 && m % 100 != 11) "минуту" else "минут"}"
 }
 
 sealed interface SignUpResult {
@@ -174,13 +186,21 @@ class AuthManager(
     private val clientProvider: () -> SupabaseAuthClient?,
     private val store: SessionStore,
     private val time: TimeSource,
+    /** Сохраняет время конца паузы, чтобы она пережила перезапуск. */
+    private val onLockChanged: (Long) -> Unit = {},
 ) {
     private val _state = MutableStateFlow<AuthState>(AuthState.SignedOut)
     val state: StateFlow<AuthState> = _state.asStateFlow()
     private val mutex = Mutex()
     private var session: AuthSession? = null
 
+    /** Локальная защита от перебора пароля: пауза после нескольких неудач. */
+    val throttle = LoginThrottle(time)
+
     val userId: String? get() = session?.userId
+
+    /** Сколько ещё нельзя пытаться войти, мс (0 — можно). */
+    fun loginLockRemainingMs(): Long = throttle.lockRemainingMs()
 
     suspend fun restore() {
         session = store.load()
@@ -189,8 +209,27 @@ class AuthManager(
     }
 
     suspend fun signIn(email: String, password: String) {
+        val left = throttle.lockRemainingMs()
+        if (left > 0) throw AuthException.Locked(((left + 999) / 1000).toInt())
         val client = clientProvider() ?: throw AuthException.NotConfigured()
-        setSession(client.signIn(email, password))
+        try {
+            setSession(client.signIn(email, password))
+            throttle.registerSuccess()
+            onLockChanged(0)
+        } catch (e: AuthException.InvalidCredentials) {
+            // Пауза включается только на неверный пароль: обрыв сети и чужие ошибки
+            // сервера не должны запирать человека снаружи.
+            val pause = throttle.registerFailure()
+            if (pause > 0) {
+                onLockChanged(throttle.lockedUntilEpochMs())
+                throw AuthException.Locked((pause / 1000).toInt())
+            }
+            throw e
+        } catch (e: AuthException.RateLimited) {
+            // Сервер тоже просит подождать — ставим такую же паузу, чтобы экран показал отсчёт.
+            if (throttle.registerFailure() > 0) onLockChanged(throttle.lockedUntilEpochMs())
+            throw e
+        }
     }
 
     suspend fun signUp(email: String, password: String): SignUpResult {

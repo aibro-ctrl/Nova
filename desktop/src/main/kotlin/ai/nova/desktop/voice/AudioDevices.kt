@@ -59,20 +59,25 @@ object AudioDevices {
      * Микрофон выбранного устройства. 16 кГц умеет не каждый: пробуем родные частоты устройства и
      * пересчитываем звук в 16 кГц — Vosk понимает только такой формат.
      */
-    internal fun openCapture(id: String, target: AudioFormat): CaptureLine {
+    internal fun openCapture(id: String, target: AudioFormat): OpenedCapture {
         val mixer = mixer(id)
         val wanted = target.sampleRate.toInt()
-        val selected = runCatching { openCapture(mixer, wanted) }.getOrElse { first ->
-            // Микрофон мог отключиться или сменить имя после сохранения настройки. Не оставляем
-            // человека без голоса: пробуем системный, а выбранный запомнится до следующего раза.
-            if (mixer == null) throw IllegalStateException("Микрофон недоступен: ${describe(id)}", first)
-            Logger.w(TAG, "Микрофон «${describe(id)}» не открылся — беру устройство по умолчанию", first)
-            runCatching { openCapture(null, wanted) }.getOrElse { fallback ->
-                throw IllegalStateException("Микрофон недоступен: ${describe(id)}", fallback)
+        if (mixer != null) {
+            runCatching { openCapture(mixer, wanted) }.onSuccess { return OpenedCapture(it, id) }.onFailure { first ->
+                // Микрофон мог отключиться, быть занят другой программой или сменить имя после
+                // сохранения настройки. Не оставляем человека без голоса: берём системный и
+                // запоминаем это, чтобы не пробовать сломанный микрофон каждый раз.
+                Logger.w(TAG, "Микрофон «${describe(id)}» не открылся — беру устройство по умолчанию", first)
             }
+        } else if (id.isNotBlank()) {
+            Logger.w(TAG, "Выбранный микрофон «${describe(id)}» не найден — беру устройство по умолчанию")
         }
-        return selected
+        val line = openCapture(null, wanted)
+        return OpenedCapture(line, SYSTEM)
     }
+
+    /** Открытая линия и устройство, которое реально сработало. */
+    internal data class OpenedCapture(val line: CaptureLine, val deviceId: String)
 
     /** Открывает микрофон конкретного микшера; [mixer] null — устройство Java по умолчанию. */
     private fun openCapture(mixer: Mixer?, wanted: Int): CaptureLine {

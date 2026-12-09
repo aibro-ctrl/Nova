@@ -5,6 +5,7 @@ import ai.nova.core.assistant.InputSource
 import ai.nova.core.util.Logger
 import ai.nova.core.voice.SpeechText
 import ai.nova.desktop.DesktopContainer
+import ai.nova.desktop.Dictation
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -147,7 +148,7 @@ class VoiceController(private val c: DesktopContainer) {
                     val name = c.settings.value.assistantName
                     val matcher = ai.nova.core.nlp.WakeWordMatcher(name, aliases = ai.nova.core.nlp.WakeWordMatcher.misheardAliases(name))
                     // Микрофон открыт непрерывно: имя ловится в тот же миг, а не после перезапуска потока.
-                    val heard = runCatching { input.listenForWakeWord(isWake = { phrase -> matcher.containsWakeWord(phrase) }) }
+                    val heard = runCatching { input.listenForWakeWord(isWake = { phrase -> matcher.match(phrase) != null || matcher.containsWakeWord(phrase) }) }
                         .getOrElse { delay(1_000); null }
                         .orEmpty()
                     if (heard.isBlank() || !c.settings.value.wakeWord || interrupted) continue
@@ -183,6 +184,8 @@ class VoiceController(private val c: DesktopContainer) {
         if (job?.isActive == true) return
         // Микрофон один: диктовка в чужое окно и запись встречи уступают разговору.
         if (c.dictation.active) c.dictation.stop()
+        // Окно с готовым текстом диктовки убираем: начинается голосовой диалог.
+        if (c.dictation.state.value is Dictation.State.Done) c.dictation.toggle()
         if (c.meeting.active) c.meeting.stopAndSave()
         syncDevices()
         interrupted = false

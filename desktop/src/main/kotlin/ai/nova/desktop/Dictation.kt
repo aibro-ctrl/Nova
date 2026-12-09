@@ -1,7 +1,9 @@
 package ai.nova.desktop
 
+import ai.nova.core.model.NoteKind
 import ai.nova.core.util.Logger
 import ai.nova.desktop.voice.VoiceController
+import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -22,6 +24,8 @@ class Dictation(private val c: DesktopContainer) {
         /** [percent] null — модель загружается в память без процентов. */
         data class Preparing(val percent: Int?) : State
         data class Listening(val level: Float, val partial: String, val said: String) : State
+        /** Диктовка закончена: окно остаётся с полным текстом, чтобы его можно было прочитать и сохранить. */
+        data class Done(val text: String, val saved: Boolean) : State
         data class Error(val message: String) : State
     }
 
@@ -34,7 +38,12 @@ class Dictation(private val c: DesktopContainer) {
 
     /** Пункт трея и сочетание клавиш: начать диктовать или закончить. */
     fun toggle() {
-        if (active) stop() else start()
+        when {
+            active -> stop()
+            // Окно с готовым текстом закрываем тем же сочетанием, а не начинаем диктовку заново.
+            _state.value is State.Done -> _state.value = State.Idle
+            else -> start()
+        }
     }
 
     fun stop() {
@@ -81,7 +90,18 @@ class Dictation(private val c: DesktopContainer) {
                         _state.value = State.Listening(level, partial, said.toString().trim())
                     },
                 )
-                _state.value = State.Idle
+                val transcript = said.toString().trim()
+                if (transcript.isBlank()) {
+                    _state.value = State.Idle
+                } else {
+                    // Текст уже вставлен в чужое окно, но диктовку не теряем: кладём её в заметки,
+                    // чтобы её можно было найти позже и прочитать целиком.
+                    val title = "Диктовка " + c.time.now().atZone(c.time.zone()).format(TITLE_TIME)
+                    val saved = runCatching {
+                        c.store.notes.create(NoteKind.NOTE, title, transcript)
+                    }.onFailure { Logger.w("Dictation", "Не удалось сохранить диктовку в заметки", it) }.isSuccess
+                    _state.value = State.Done(transcript, saved)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -100,5 +120,9 @@ class Dictation(private val c: DesktopContainer) {
             kotlinx.coroutines.delay(6_000)
             if (_state.value is State.Error) _state.value = State.Idle
         }
+    }
+
+    private companion object {
+        val TITLE_TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("dd.MM HH:mm")
     }
 }
