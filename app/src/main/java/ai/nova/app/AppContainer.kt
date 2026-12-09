@@ -91,8 +91,12 @@ class AppContainer(private val context: Context) {
     // --- Supabase ---
     fun supabaseConfig(): SupabaseConfig {
         val s = settings.settings.value
-        val url = s.supabaseUrlOverride.ifBlank { BuildConfig.SUPABASE_URL }
-        val key = secrets.get(KeystoreSecretStore.SUPABASE_ANON_OVERRIDE)?.takeIf { s.supabaseUrlOverride.isNotBlank() } ?: BuildConfig.SUPABASE_ANON_KEY
+        // Значения из сборки; если её собрали без gradle-свойств (CI, старый APK),
+        // берём общий публичный сервер — иначе вход по QR и синхронизация молча не настраиваются.
+        val builtInUrl = BuildConfig.SUPABASE_URL.ifBlank { DEFAULT_SUPABASE_URL }
+        val builtInKey = BuildConfig.SUPABASE_ANON_KEY.ifBlank { DEFAULT_SUPABASE_ANON_KEY }
+        val url = s.supabaseUrlOverride.ifBlank { builtInUrl }
+        val key = secrets.get(KeystoreSecretStore.SUPABASE_ANON_OVERRIDE)?.takeIf { s.supabaseUrlOverride.isNotBlank() } ?: builtInKey
         return SupabaseConfig(url, key)
     }
 
@@ -1025,5 +1029,15 @@ class AppContainer(private val context: Context) {
         deviceIdentity()?.let { me -> appScope.launch { runCatching { deviceRegistry.register(me) } } }
         syncScheduler.schedulePeriodic()
         syncScheduler.requestSoon(0)
+    }
+
+    private companion object {
+        /**
+         * Общий сервер «из коробки» — те же значения, что у Windows-клиента.
+         * Publishable-ключ публичен по определению и защищён RLS, поэтому его можно держать в коде:
+         * так вход по QR и синхронизация работают даже в сборке без gradle-свойств.
+         */
+        const val DEFAULT_SUPABASE_URL = "https://fbhutxorvpllghxyzacl.supabase.co"
+        const val DEFAULT_SUPABASE_ANON_KEY = "sb_publishable_kWlu1Ji0A4srVL9uh9_F7Q_tTpxqiIS"
     }
 }
