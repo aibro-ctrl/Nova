@@ -25,9 +25,13 @@ class WearHealthListener : WearableListenerService() {
         if (sample.isEmpty) return
         val container = (application as? NovaApp)?.container ?: return
         scope.launch {
+            // Холодный старт из Wear приходит раньше, чем готово хранилище: ждём сессию и настройки.
+            runCatching { container.awaitReady() }
             // Источник «Телефон» выбран вручную — данные часов не берём совсем.
             if (container.settings.current().healthSource == ai.nova.app.settings.HealthSource.PHONE) return@launch
             container.storeWatchSample(sample)
+            // Свежие цифры с часов сразу видны в виджете на рабочем столе, без открытия приложения.
+            ai.nova.app.widget.NovaHealthWidget.refreshAll(this@WearHealthListener)
             // Часы прислали свежие цифры — если компьютер рядом, отправляем их сразу.
             container.healthAuto.requestSoon()
         }

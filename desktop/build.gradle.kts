@@ -230,8 +230,9 @@ compose.desktop {
                 "-Dsun.stderr.encoding=UTF-8",
             )
             // java.sql — SQLite, jdk.crypto.ec — HTTPS к AI, java.desktop — микрофон и трей, jdk.unsupported — JNA (Vosk, DPAPI),
-            // jdk.httpserver — приём здоровья с телефона по домашней сети (без него приём молча не поднимается).
-            modules("java.sql", "jdk.crypto.ec", "java.net.http", "java.desktop", "jdk.unsupported", "java.naming", "jdk.httpserver")
+            // jdk.httpserver — приём здоровья с телефона по домашней сети (без него приём молча не поднимается),
+            // java.management — загрузка процессора в плашке «нагрузка» на главном экране (без неё окно падало при запуске).
+            modules("java.sql", "jdk.crypto.ec", "java.net.http", "java.desktop", "jdk.unsupported", "java.naming", "jdk.httpserver", "java.management")
             // Модель речи кладётся сюда в CI (scripts/fetch-vosk-model.sh) и попадает в установщик.
             appResourcesRootDir.set(project.layout.projectDirectory.dir("resources"))
             macOS {

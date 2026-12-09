@@ -60,13 +60,13 @@ class NovaHealthWidget : AppWidgetProvider() {
             val goal = ActivityRings.STEPS_GOAL
             val steps = day.steps
             val percent = (steps * 100 / goal).coerceIn(0, 999)
-            val sleep = day.sleepHours?.let { hours(it) } ?: context.getString(R.string.widget_health_sleep_empty)
+            val sleep = day.sleepHours?.let { "Сон ${hours(it)}" } ?: context.getString(R.string.widget_health_sleep_empty)
             val pulse = day.pulse?.let { "Пульс $it" } ?: context.getString(R.string.widget_health_pulse_empty)
             return RemoteViews(context.packageName, R.layout.widget_health).apply {
                 setTextViewText(R.id.widget_health_steps, if (steps > 0) steps.toString() else "—")
                 setTextViewText(R.id.widget_health_percent, if (steps > 0) "$percent%" else "")
                 setProgressBar(R.id.widget_health_progress, goal, steps.coerceAtMost(goal), false)
-                setTextViewText(R.id.widget_health_sleep, "Сон $sleep")
+                setTextViewText(R.id.widget_health_sleep, sleep)
                 setTextViewText(R.id.widget_health_pulse, pulse)
                 setOnClickPendingIntent(R.id.widget_root, openIntent(context))
             }

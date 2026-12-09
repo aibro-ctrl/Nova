@@ -85,7 +85,9 @@ class GlobalHotkey(private val bindings: List<Binding>) {
                 return
             }
             report(registered)
-            threadId = lib.GetCurrentThreadId()
+            // GetCurrentThreadId живёт в kernel32, а не в user32: раньше поток сочетаний падал
+            // с UnsatisfiedLinkError, и глобальные клавиши не включались вовсе.
+            threadId = Kernel32Ex.INSTANCE.GetCurrentThreadId()
             try {
                 val msg = WinUser.MSG()
                 while (running) {
@@ -136,16 +138,24 @@ class GlobalHotkey(private val bindings: List<Binding>) {
         }
     }
 
-    /** Своя граница Win32: нужны только пять функций, и все — из user32. */
+    /** Своя граница Win32: регистрация и очередь сообщений — из user32. */
     private interface User32Ex : StdCallLibrary {
         fun RegisterHotKey(hWnd: Pointer?, id: Int, fsModifiers: Int, vk: Int): Boolean
         fun UnregisterHotKey(hWnd: Pointer?, id: Int): Boolean
         fun GetMessageW(msg: WinUser.MSG, hWnd: Pointer?, min: Int, max: Int): Int
         fun PostThreadMessageW(idThread: Int, msg: Int, wParam: Pointer?, lParam: Pointer?): Boolean
-        fun GetCurrentThreadId(): Int
 
         companion object {
             val INSTANCE: User32Ex = Native.load("user32", User32Ex::class.java)
+        }
+    }
+
+    /** GetCurrentThreadId — из kernel32: в user32 такой функции нет. */
+    private interface Kernel32Ex : StdCallLibrary {
+        fun GetCurrentThreadId(): Int
+
+        companion object {
+            val INSTANCE: Kernel32Ex = Native.load("kernel32", Kernel32Ex::class.java)
         }
     }
 
