@@ -297,7 +297,10 @@ class VoiceController(private val c: DesktopContainer) {
                 }
             }
         } finally {
-            stopWatcher?.cancel()
+            // ВАЖНО: одного cancel() мало. Поток слушателя блокируется в line.read() и держит
+            // captureLock до конца чтения; без stop() следующий listen стоял бы в очереди на
+            // микрофон вечно — снаружи это и выглядит как «слушаю, но не слышу».
+            stopWatcher?.let { it.cancel(); input.stop() }
         }
         if (_state.value is State.Speaking) _state.value = State.Idle
     }
