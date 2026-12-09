@@ -20,3 +20,7 @@ build/
 .gradle/
 local.properties
 README.md
+# Скачанные в CI/локально модель речи и голоса — большие файлы, в репозиторий не попадают.
+/desktop/resources/
+/app/vosk-assets/
+/app/vosk-cache/

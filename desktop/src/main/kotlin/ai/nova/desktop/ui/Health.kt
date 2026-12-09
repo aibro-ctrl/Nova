@@ -36,6 +36,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import ai.nova.core.assistant.RuFormat
+import ai.nova.core.health.ActivityRings
 import ai.nova.core.health.HabitEntry
 import ai.nova.core.health.HealthDay
 import ai.nova.core.health.HealthDays
@@ -78,6 +79,9 @@ fun HealthScreen(c: DesktopContainer, receiverCode: String?, lastReceived: Strin
     val dayStart = today.atStartOfDay(java.time.ZoneId.systemDefault()).toInstant()
     val todayEntries = entries.filter { it.at >= dayStart }
     val stepsToday = todayEntries.filter { it.kind == Vitals.STEPS }.sumOf { it.amount }.toInt()
+    // Кольца считаются из шагов теми же правилами, что и на телефоне: активность, калории и расстояние
+    // не нужно возить отдельно — они всегда сходятся с шагами.
+    val ringsToday = ActivityRings.of(stepsToday)
     val sleepLast = todayEntries.lastOrNull { it.kind == Vitals.SLEEP }?.amount
     val pulseLast = entries.lastOrNull { it.kind == Vitals.PULSE }?.amount
     val weightLast = entries.lastOrNull { it.kind == Vitals.WEIGHT }?.amount
@@ -86,7 +90,7 @@ fun HealthScreen(c: DesktopContainer, receiverCode: String?, lastReceived: Strin
     Page {
         LazyColumn(contentPadding = PaddingValues(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             item {
-                PageHeader("Здоровье", "Шаги, сон и пульс с телефона и часов") {
+                PageHeader("Здоровье", "Активность, сон и пульс с телефона и часов") {
                     GhostButton("Обновить", { tick++ })
                 }
             }
@@ -96,11 +100,33 @@ fun HealthScreen(c: DesktopContainer, receiverCode: String?, lastReceived: Strin
                         "Шаги сегодня",
                         if (stepsToday > 0) RuFormat.count(stepsToday, "шаг", "шага", "шагов") else "—",
                         Modifier.weight(1f),
-                        if (stepsToday > 0) "цель 10 000" to p.muted else null,
+                        if (stepsToday > 0) "цель ${ActivityRings.STEPS_GOAL}" to p.muted else null,
                     )
                     StatCard("Сон", sleepLast?.let { "${fmt(it)} ч" } ?: "—", Modifier.weight(1f), null)
                     StatCard("Пульс", pulseLast?.let { "${it.toInt()} уд/мин" } ?: "—", Modifier.weight(1f), null)
                     StatCard("Вес", weightLast?.let { "${fmt(it)} кг" } ?: "—", Modifier.weight(1f), null)
+                }
+            }
+            item {
+                Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    StatCard(
+                        "Активность",
+                        if (stepsToday > 0) "${ringsToday.activeMinutes} мин" else "—",
+                        Modifier.weight(1f),
+                        if (stepsToday > 0) "цель ${ActivityRings.ACTIVE_MINUTES_GOAL} мин" to p.muted else null,
+                    )
+                    StatCard(
+                        "Расстояние",
+                        if (stepsToday > 0) "${ActivityRings.kmLabel(ringsToday.distanceMeters)} км" else "—",
+                        Modifier.weight(1f),
+                        if (stepsToday > 0) "цель ${ActivityRings.DISTANCE_GOAL_KM} км" to p.muted else null,
+                    )
+                    StatCard(
+                        "Калории",
+                        if (stepsToday > 0) "${ringsToday.calories} ккал" else "—",
+                        Modifier.weight(1f),
+                        if (stepsToday > 0) "цель ${ActivityRings.CALORIES_GOAL} ккал" to p.muted else null,
+                    )
                 }
             }
             item {
@@ -110,7 +136,7 @@ fun HealthScreen(c: DesktopContainer, receiverCode: String?, lastReceived: Strin
                             SectionLabel("Сегодня")
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Box(Modifier.size(110.dp), contentAlignment = Alignment.Center) {
-                                    val goal = 10_000f
+                                    val goal = ActivityRings.STEPS_GOAL.toFloat()
                                     val progress = (stepsToday / goal).coerceIn(0f, 1f)
                                     Canvas(Modifier.size(110.dp)) {
                                         val stroke = 10.dp.toPx()
@@ -135,6 +161,9 @@ fun HealthScreen(c: DesktopContainer, receiverCode: String?, lastReceived: Strin
                                     }
                                 }
                                 Column(Modifier.weight(1f).padding(start = 18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    MetricLine("Активность", if (stepsToday > 0) "${ringsToday.activeMinutes} мин" else "—")
+                                    MetricLine("Расстояние", if (stepsToday > 0) "${ActivityRings.kmLabel(ringsToday.distanceMeters)} км" else "—")
+                                    MetricLine("Калории", if (stepsToday > 0) "${ringsToday.calories} ккал" else "—")
                                     MetricLine("Сон", sleepLast?.let { "${fmt(it)} ч" } ?: "—")
                                     MetricLine("Пульс", pulseLast?.let { "${it.toInt()} уд/мин" } ?: "—")
                                     MetricLine("Давление", bpLast?.replace("/", " на ") ?: "—")
@@ -212,6 +241,9 @@ fun HealthScreen(c: DesktopContainer, receiverCode: String?, lastReceived: Strin
                                 Text(
                                     listOfNotNull(
                                         if (day.steps > 0) RuFormat.count(day.steps, "шаг", "шага", "шагов") else null,
+                                        if (day.steps > 0) "${day.rings.activeMinutes} мин активности" else null,
+                                        if (day.steps > 0) "${ActivityRings.kmLabel(day.rings.distanceMeters)} км" else null,
+                                        if (day.steps > 0) "${day.rings.calories} ккал" else null,
                                         day.sleepHours?.let { "сон ${fmt(it)} ч" },
                                         day.pulse?.let { "пульс $it" },
                                     ).joinToString(" · ").ifEmpty { "нет записей за этот день" },

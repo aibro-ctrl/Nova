@@ -235,7 +235,8 @@ compose.desktop {
             // jdk.httpserver — приём здоровья с телефона по домашней сети (без него приём молча не поднимается),
             // java.management — загрузка процессора в плашке «нагрузка» на главном экране (без неё окно падало при запуске).
             modules("java.sql", "jdk.crypto.ec", "java.net.http", "java.desktop", "jdk.unsupported", "java.naming", "jdk.httpserver", "java.management")
-            // Модель речи кладётся сюда в CI (scripts/fetch-vosk-model.sh) и попадает в установщик.
+            // Модель речи и голос кладутся в resources/common в CI (scripts/prepare-desktop-resources.*)
+            // и попадают в установщик: Compose сам берёт от корня resources общую папку common.
             appResourcesRootDir.set(project.layout.projectDirectory.dir("resources"))
             macOS {
                 // Значок приложения в Dock и в образе установщика — тот же знак, что на телефоне.
