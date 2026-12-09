@@ -79,6 +79,13 @@ class NovaVoice(private val dataDir: File) {
         data class Failed(val message: String) : State
     }
 
+    /**
+     * Каталог скачанных голосов. Объявлен до [states]: инициализаторы выполняются по порядку,
+     * и если он окажется ниже, проверка готовности при старте увидит пустой путь и все голоса
+     * будут выглядеть «не скачанными», пока их не скачают заново.
+     */
+    private val downloadedRoot = File(dataDir, "voices")
+
     private val states = VOICES.associate { it.id to MutableStateFlow<State>(if (isReady(it.id)) State.Ready else State.Missing) }
     fun state(id: String): StateFlow<State> = states[id] ?: states.getValue(DEFAULT)
 
@@ -92,7 +99,6 @@ class NovaVoice(private val dataDir: File) {
     private val lock = Any()
 
     private fun bundledRoot(): File? = System.getProperty("compose.application.resources.dir")?.let { File(it, "nova-voice") }
-    private val downloadedRoot = File(dataDir, "voices")
 
     fun voice(id: String): Voice = VOICES.firstOrNull { it.id == id } ?: VOICES.first { it.id == DEFAULT }
 
