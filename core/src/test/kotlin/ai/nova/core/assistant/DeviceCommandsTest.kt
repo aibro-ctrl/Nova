@@ -176,6 +176,7 @@ class DeviceCommandsTest {
         // Telegram-бот: адресат по имени, чат и явный @username.
         assertEquals(DeviceCommand.Telegram("маше", "привет"), device("напиши в телеграм маше привет"))
         assertEquals(DeviceCommand.Telegram("маше", "привет"), device("отправь в телеграм маше привет"))
+        assertEquals(DeviceCommand.Telegram("маше", "привет"), device("отправь в телеграм сообщение маше привет"))
         assertEquals(DeviceCommand.Telegram("маше", "я задержусь"), device("напиши в телеграм маше что я задержусь"))
         assertEquals(DeviceCommand.Telegram("семья", "я задержусь"), device("отправь сообщение в телеграм в чат семья: я задержусь"))
         assertEquals(DeviceCommand.Telegram("семья", "я задержусь"), device("отправь в телеграм в чат семья я задержусь"))

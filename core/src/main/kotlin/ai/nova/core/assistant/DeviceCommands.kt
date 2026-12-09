@@ -387,7 +387,7 @@ object DevicePhrases {
             }
         }
         // «отправь в телеграм Маше привет»: дательный падеж выдаёт адресата, а не начало текста.
-        re("""^(?:отправь|скинь|пошли|передай)\s+(?:в\s+)?телеграм\w*\s+(\S+[еуюиам])\s+(.+)$""").find(t)?.let {
+        re("""^(?:отправь|скинь|пошли|передай)\s+(?:в\s+)?телеграм\w*\s+(?:сообщение\s+)?(\S+[еуюиам])\s+(.+)$""").find(t)?.let {
             val who = it.groupValues[1].trim()
             if (isRecipient(who)) return cmd(DeviceCommand.Telegram(who, it.groupValues[2].trim()))
         }
