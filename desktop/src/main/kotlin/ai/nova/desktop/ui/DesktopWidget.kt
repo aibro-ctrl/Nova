@@ -37,6 +37,7 @@ import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
@@ -46,6 +47,7 @@ import androidx.compose.ui.window.rememberWindowState
 import ai.nova.desktop.DesktopContainer
 import ai.nova.desktop.voice.VoiceController
 import java.awt.GraphicsEnvironment
+import kotlin.math.roundToInt
 
 /** Верхняя и нижняя границы размера значка: меньше не попасть мышью, больше — заслоняет работу. */
 private const val WIDGET_MIN = 120
@@ -75,18 +77,12 @@ fun DesktopWidget(c: DesktopContainer, dark: Boolean, accent: Accent, onOpen: ()
         position = settings.widgetX?.let { x -> settings.widgetY?.let { y -> WindowPosition(x.dp, y.dp) } }
             ?: WindowPosition((area.x + area.width - width - 24).dp, (area.y + area.height - height - 24).dp),
     )
-    // Значок перетащили или растянули — запоминаем место и размер, чтобы он вернулся таким же.
+    // Значок растянули — запоминаем размер, чтобы он вернулся таким же. Место сохраняем
+    // в содержимом окна по его реальным координатам (см. ниже).
     DisposableEffect(Unit) {
         onDispose {
-            val pos = state.position as? WindowPosition.Absolute
             val size = state.size.width.value.toInt().coerceIn(WIDGET_MIN, WIDGET_MAX)
-            c.settings.update {
-                it.copy(
-                    widgetX = pos?.x?.value?.toInt() ?: it.widgetX,
-                    widgetY = pos?.y?.value?.toInt() ?: it.widgetY,
-                    widgetSize = size,
-                )
-            }
+            c.settings.update { it.copy(widgetSize = size) }
         }
     }
     Window(
@@ -103,19 +99,41 @@ fun DesktopWidget(c: DesktopContainer, dark: Boolean, accent: Accent, onOpen: ()
         focusable = false,
         alwaysOnTop = true,
     ) {
-        NovaTheme(dark, accent) { WidgetBody(c, onOpen, state, width, settings.widgetBackdrop) }
+        // Место значка хранится в dp (как WindowPosition), а окно двигается в пикселях.
+        // Делим на масштаб экрана, иначе на мониторе с увеличением значок уезжал бы после перезапуска.
+        val density = LocalDensity.current.density
+        DisposableEffect(Unit) {
+            onDispose {
+                c.settings.update {
+                    it.copy(
+                        widgetX = (window.x / density).roundToInt(),
+                        widgetY = (window.y / density).roundToInt(),
+                    )
+                }
+            }
+        }
+        NovaTheme(dark, accent) { WidgetBody(c, onOpen, window, state, width, settings.widgetBackdrop) }
     }
 }
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalComposeUiApi::class)
 @Composable
-private fun WidgetBody(c: DesktopContainer, onOpen: () -> Unit, state: WindowState, width: Int, backdrop: Boolean) {
+private fun WidgetBody(
+    c: DesktopContainer,
+    onOpen: () -> Unit,
+    window: java.awt.Window,
+    state: WindowState,
+    width: Int,
+    backdrop: Boolean,
+) {
     val p = palette
+    val density = LocalDensity.current.density
     val orbSize = (width * 0.62f).toInt()
     val assistantName = c.settings.state.collectAsState().value.assistantName
     val voice by c.voice.state.collectAsState()
     val waiting by c.voice.waitingForName.collectAsState()
     var hovered by remember { mutableStateOf(false) }
+    var dragging by remember { mutableStateOf(false) }
     val mode = when (voice) {
         is VoiceController.State.Listening -> OrbMode.LISTENING
         is VoiceController.State.Thinking, is VoiceController.State.Preparing -> OrbMode.THINKING
@@ -135,12 +153,31 @@ private fun WidgetBody(c: DesktopContainer, onOpen: () -> Unit, state: WindowSta
     Column(
         Modifier.fillMaxSize()
             // Значок можно перетащить в любое место экрана: окно без рамки, двигаем сами.
+            // Тянем настоящее окно по экранному курсору, а не пересчитываем Compose-состояние
+            // на каждое движение мыши: иначе прозрачное окно перерисовывается и drag дёргается.
             .pointerInput(Unit) {
-                detectDragGestures { change, drag ->
+                var grab = java.awt.Point(0, 0)
+                detectDragGestures(
+                    onDragStart = {
+                        val cursor = java.awt.MouseInfo.getPointerInfo()?.location
+                        val at = window.location
+                        grab = if (cursor != null) java.awt.Point(cursor.x - at.x, cursor.y - at.y) else java.awt.Point(0, 0)
+                        dragging = true
+                    },
+                    onDragEnd = {
+                        dragging = false
+                        c.settings.update {
+                            it.copy(
+                                widgetX = (window.x / density).roundToInt(),
+                                widgetY = (window.y / density).roundToInt(),
+                            )
+                        }
+                    },
+                    onDragCancel = { dragging = false },
+                ) { change, _ ->
                     change.consume()
-                    (state.position as? WindowPosition.Absolute)?.let { pos ->
-                        state.position = WindowPosition(pos.x + drag.x.toDp(), pos.y + drag.y.toDp())
-                    }
+                    val cursor = java.awt.MouseInfo.getPointerInfo()?.location ?: return@detectDragGestures
+                    window.setLocation(cursor.x - grab.x, cursor.y - grab.y)
                 }
             }
             .onPointerEvent(PointerEventType.Enter) { hovered = true }

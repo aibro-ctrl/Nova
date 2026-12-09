@@ -115,7 +115,7 @@ class DesktopContainer(val dataDir: File = defaultDataDir()) {
 
     /** «Найди телефон»: команда уходит телефону через аккаунт, он звонит при следующей синхронизации. */
     val phoneCommands: PhoneCommands
-        get() = PhoneCommands({ PostgrestRemote(http, supabase) { force -> auth.accessToken(force) } }, { time.now() })
+        get() = PhoneCommands({ PostgrestRemote(http, supabaseConfig()) { force -> auth.accessToken(force) } }, { time.now() })
 
     /** Каталоги площадок: те же прямые запросы к Wildberries и Ozon, что и на телефоне. */
     private val shoppingSearch = ai.nova.core.shopping.ShoppingSearchService(http)
@@ -509,15 +509,66 @@ class DesktopContainer(val dataDir: File = defaultDataDir()) {
     // Адрес и ключ сервера вшиты в сборку: пользователю не нужно ничего вводить.
     // Аккаунт нужен только для синхронизации с телефоном — без него всё работает локально.
 
-    private val supabase = DesktopSupabase.config()
+    /**
+     * Сервер синхронизации с учётом «своей базы»: адрес из настроек, ключ — из защищённого хранилища.
+     * Пустые значения означают сервер Нова, зашитый в сборку, поэтому QR и синхронизация работают
+     * всегда, даже если человек ничего не настраивал.
+     */
+    fun supabaseConfig(): ai.nova.core.remote.SupabaseConfig {
+        val base = DesktopSupabase.config()
+        val customUrl = settings.value.supabaseUrl.trim()
+        val customKey = secrets.get(SUPABASE_KEY).orEmpty().trim()
+        return ai.nova.core.remote.SupabaseConfig(
+            customUrl.ifBlank { base.url },
+            customKey.ifBlank { base.anonKey },
+        )
+    }
+
+    /** Адрес базы, с которой сейчас работает приложение (для экрана настроек). */
+    fun serverUrl(): String = supabaseConfig().url
+
+    /** Настроена ли своя база вместо сервера Нова. */
+    fun hasCustomServer(): Boolean = settings.value.supabaseUrl.isNotBlank() || !secrets.get(SUPABASE_KEY).isNullOrBlank()
+
+    /** Задан ли ключ своей базы (сам ключ наружу не отдаём — только факт). */
+    fun hasServerKey(): Boolean = !secrets.get(SUPABASE_KEY).isNullOrBlank()
+
+    /**
+     * Сохранить свою базу. Пустые адрес и ключ возвращают сервер Нова.
+     * Возвращает текст ошибки или null, если всё применилось. После смены сервера
+     * сессия прежней базы больше не действительна — выходим из аккаунта.
+     */
+    suspend fun applyServer(url: String, key: String): String? {
+        val cleanUrl = url.trim().trimEnd('/')
+        val cleanKey = key.trim()
+        if (cleanUrl.isNotBlank() && !cleanUrl.startsWith("https://")) {
+            return "Адрес базы должен начинаться с https://"
+        }
+        if (cleanUrl.isBlank() && cleanKey.isNotBlank()) {
+            return "Укажите адрес базы вместе с ключом"
+        }
+        // Пустой ключ при заполненном адресе означает «оставить прежний ключ».
+        if (cleanUrl.isNotBlank() && cleanKey.isBlank() && !hasServerKey()) {
+            return "Укажите ключ базы (anon/publishable)"
+        }
+        settings.update { it.copy(supabaseUrl = cleanUrl) }
+        if (cleanKey.isNotBlank()) secrets.put(SUPABASE_KEY, cleanKey)
+        if (cleanUrl.isBlank()) secrets.put(SUPABASE_KEY, null)
+        pairing.cancel()
+        runCatching { auth.signOut() }
+        runCatching { dataKeys.forget() }
+        cached = null
+        auth.restore()
+        return null
+    }
 
     val auth = AuthManager(
-        clientProvider = { supabase.takeIf { it.isConfigured }?.let { SupabaseAuthClient(http, it) } },
+        clientProvider = { supabaseConfig().takeIf { it.isConfigured }?.let { SupabaseAuthClient(http, it) } },
         store = DesktopSessionStore(secrets),
         time = time,
     )
 
-    private val deviceLink: DeviceLinkClient? = supabase.takeIf { it.isConfigured }?.let { DeviceLinkClient(http, it) }
+    private fun deviceLink(): DeviceLinkClient? = supabaseConfig().takeIf { it.isConfigured }?.let { DeviceLinkClient(http, it) }
 
     /**
      * Ключ шифрования данных: в базе только шифротекст. На Windows ключ лежит в защищённом
@@ -532,7 +583,7 @@ class DesktopContainer(val dataDir: File = defaultDataDir()) {
                 secrets.put("data_key_$accountId", key?.let { java.util.Base64.getEncoder().encodeToString(it) })
             }
         },
-        keys = { ai.nova.core.crypto.AccountKeyStore(http, supabase) { force -> auth.accessToken(force) } },
+        keys = { ai.nova.core.crypto.AccountKeyStore(http, supabaseConfig()) { force -> auth.accessToken(force) } },
     )
 
     /** Развернуть ключ паролем аккаунта (новый компьютер или после «удалить из облака»). */
@@ -553,7 +604,7 @@ class DesktopContainer(val dataDir: File = defaultDataDir()) {
 
     /** Телефон и компьютеры, которые синхронизируются с аккаунтом. */
     val deviceRegistry: ai.nova.core.sync.RemoteDeviceRegistry
-        get() = ai.nova.core.sync.RemoteDeviceRegistry(PostgrestRemote(http, supabase) { force -> auth.accessToken(force) })
+        get() = ai.nova.core.sync.RemoteDeviceRegistry(PostgrestRemote(http, supabaseConfig()) { force -> auth.accessToken(force) })
 
     /** Постоянный id компьютера и понятное имя: так он виден в списке на телефоне. */
     fun deviceIdentity(): ai.nova.core.sync.DeviceIdentity? {
@@ -603,7 +654,7 @@ class DesktopContainer(val dataDir: File = defaultDataDir()) {
         remote = object : RemoteDataSource {
             // Сессия может обновиться между вызовами — клиент создаётся на каждый запрос.
             private fun remote() = ai.nova.core.crypto.EncryptedRemote(
-                PostgrestRemote(http, supabase) { force -> auth.accessToken(force) },
+                PostgrestRemote(http, supabaseConfig()) { force -> auth.accessToken(force) },
             ) { dataKeys.key() }
             override suspend fun upsert(table: String, rows: List<kotlinx.serialization.json.JsonObject>) = remote().upsert(table, rows)
             override suspend fun fetchChanges(table: String, since: java.time.Instant?, afterId: String?, limit: Int) =
@@ -647,7 +698,7 @@ class DesktopContainer(val dataDir: File = defaultDataDir()) {
 
     /** Связка с телефоном по QR: код на экране, подтверждение на телефоне. */
     val pairing = DevicePairingController(
-        client = { deviceLink },
+        client = { deviceLink() },
         auth = auth,
         scope = scope,
         onKey = { key -> auth.userId?.let { dataKeys.adopt(it, key) } },
@@ -683,7 +734,17 @@ class DesktopContainer(val dataDir: File = defaultDataDir()) {
 
         // Модель была включена в прошлый раз — поднимаем её в фоне, не задерживая окно.
         val s = settings.value
-        if (s.localModelOn) scope.launch { llm.start(LocalModels.byId(s.localModelId, customModels)) }
+        if (s.localModelOn) {
+            val model = LocalModels.byId(s.localModelId, customModels)
+            // Не качаем многогигабайтную модель молча при каждом запуске: если файлов ещё нет,
+            // запуск откладываем до явного «Скачать» в настройках. Раньше неудачная загрузка
+            // с HuggingFace шла фоном при каждом старте и мешала быстрым ответам.
+            if (llm.modelDownloaded(model) && llm.binaryInstalled()) {
+                scope.launch { llm.start(model) }
+            } else {
+                Logger.i("LocalLlm", "Локальная модель ${model.title} не скачана — жду загрузки в настройках")
+            }
+        }
 
         // Аккаунт и обмен с телефоном: восстанавливаем сессию и сразу подтягиваем изменения.
         scope.launch {
@@ -728,6 +789,9 @@ class DesktopContainer(val dataDir: File = defaultDataDir()) {
 
         /** Постоянный id этого компьютера в списке устройств аккаунта. */
         private const val DEVICE_ID = "sync_device_id"
+
+        /** Ключ своей базы Supabase в защищённом хранилище (DPAPI). */
+        private const val SUPABASE_KEY = "supabase_key"
 
         /** %APPDATA%\Nova на Windows, ~/.nova на остальных системах. */
         fun defaultDataDir(): File {

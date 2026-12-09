@@ -1327,7 +1327,9 @@ class AssistantEngine(
             val report = TurnReport(sourceOf(reply), clock.spans())
             lastTurn = report
             TurnMetrics.record(report)
-            Logger.d(TAG, "Фраза: ${report.text()}")
+            // INFO, а не DEBUG: журнал на компьютере хранит INFO и выше, и по этим строкам видно,
+            // какая стадия ответа заняла время, если человек жалуется на медлительность.
+            Logger.i(TAG, "Фраза: ${report.text()}")
             reply
         } finally {
             turnClock = null

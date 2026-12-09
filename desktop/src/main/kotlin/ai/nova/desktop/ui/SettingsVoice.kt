@@ -161,6 +161,7 @@ private fun VoiceRow(c: DesktopContainer, v: NovaVoice.Voice, selected: Boolean,
             Text(
                 when (val st = state) {
                     is NovaVoice.State.Downloading -> "Скачиваю… ${st.percent}%"
+                    NovaVoice.State.Installing -> "Устанавливаю словарь…"
                     is NovaVoice.State.Failed -> "Не скачался: ${st.message}"
                     NovaVoice.State.Ready -> v.subtitle
                     NovaVoice.State.Missing -> "${v.subtitle} · не скачан, ${v.bytes / 1_000_000} МБ"
@@ -172,6 +173,7 @@ private fun VoiceRow(c: DesktopContainer, v: NovaVoice.Voice, selected: Boolean,
             NovaVoice.State.Missing, is NovaVoice.State.Failed ->
                 GhostButton("Скачать", { scope.launch(Dispatchers.IO) { if (c.voice.nova.download(v.id)) onSelect() } }, icon = Icons.Rounded.Download)
             is NovaVoice.State.Downloading -> Unit
+            NovaVoice.State.Installing -> Unit
             NovaVoice.State.Ready -> if (selected) Tag("Выбран", p.accent)
         }
     }

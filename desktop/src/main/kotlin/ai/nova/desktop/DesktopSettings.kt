@@ -72,6 +72,12 @@ class DesktopSettings(private val file: File) {
         /** Мягкая подложка под сферой. По умолчанию её нет: на рабочем столе виден только орб. */
         val widgetBackdrop: Boolean = false,
 
+        /**
+         * Своя база Supabase: адрес сервера, если человек хочет работать со своим проектом.
+         * Пусто — используется сервер Нова из сборки ([DesktopSupabase]). Ключ хранится в SecretStore.
+         */
+        val supabaseUrl: String = "",
+
         /** Откуда берётся музыка: folder — своя папка, zvuk / yandex — сервис в браузере. */
         val musicSource: String = "folder",
         /** Папка с музыкой; пусто — системная «Музыка». Вложенные папки учитываются. */
@@ -93,8 +99,8 @@ class DesktopSettings(private val file: File) {
         val webMode: String = "auto",
         /** «nova» — встроенный русский голос (как на телефоне), «windows» — синтезатор Windows. */
         val voiceMode: String = "nova",
-        /** Встроенный голос: denis, irina, vera… */
-        val novaVoice: String = "denis",
+        /** Встроенный голос: alena, katya, irina… */
+        val novaVoice: String = "alena",
         /** Скорость встроенного голоса в процентах: 70…150. */
         val novaSpeed: Int = 100,
         /** Микрофон для распознавания (id из [ai.nova.desktop.voice.AudioDevices]); пусто — как в системе. */
@@ -197,6 +203,7 @@ class DesktopSettings(private val file: File) {
             if (v.healthCode.isNotBlank()) p["healthCode"] = v.healthCode
             v.widgetX?.let { p["widgetX"] = it.toString() }
             v.widgetY?.let { p["widgetY"] = it.toString() }
+            p["supabaseUrl"] = v.supabaseUrl
             p["musicSource"] = v.musicSource
             v.musicFolder.takeIf { it.isNotBlank() }?.let { p["musicFolder"] = it }
             v.birthday.takeIf { it.isNotBlank() }?.let { p["birthday"] = it }
@@ -271,6 +278,7 @@ class DesktopSettings(private val file: File) {
             healthCode = p.getProperty("healthCode").orEmpty().filter { it.isDigit() }.take(6).takeIf { it.length == 6 }.orEmpty(),
             widgetX = p.getProperty("widgetX")?.toIntOrNull(),
             widgetY = p.getProperty("widgetY")?.toIntOrNull(),
+            supabaseUrl = p.getProperty("supabaseUrl").orEmpty().trim(),
             musicSource = p.getProperty("musicSource") ?: d.musicSource,
             musicFolder = p.getProperty("musicFolder").orEmpty(),
             birthday = p.getProperty("birthday").orEmpty(),

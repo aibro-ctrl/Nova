@@ -160,6 +160,7 @@ internal fun AccountSection(c: DesktopContainer) {
                         )
                     }
                 }
+                ServerPanel(c)
             }
         }
         else -> {
@@ -194,7 +195,74 @@ internal fun AccountSection(c: DesktopContainer) {
                         style = MaterialTheme.typography.bodySmall.copy(color = palette.muted),
                     )
                 }
+                ServerPanel(c)
             }
+        }
+    }
+}
+
+/**
+ * «Своя база»: адрес и publishable-ключ проекта Supabase. Пустые поля возвращают сервер Нова.
+ * Ключ лежит в защищённом хранилище Windows (DPAPI), поэтому после сохранения поле остаётся пустым.
+ */
+@Composable
+private fun ServerPanel(c: DesktopContainer) {
+    val s by c.settings.state.collectAsState()
+    val scope = rememberCoroutineScope()
+    var url by remember(s.supabaseUrl) { mutableStateOf(s.supabaseUrl) }
+    var key by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var result by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
+    Panel {
+        SectionLabel("Своя база")
+        Text(
+            if (c.hasCustomServer()) "Сейчас используется своя база: ${c.serverUrl()}"
+            else "Нова работает с сервером Нова. Если у вас свой проект Supabase, укажите его адрес и publishable-ключ.",
+            style = MaterialTheme.typography.bodySmall.copy(color = palette.muted),
+        )
+        Field(
+            url, { url = it; result = null }, "Адрес Supabase",
+            "https://ваш-проект.supabase.co",
+            modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+        )
+        Field(
+            key, { key = it; result = null },
+            if (c.hasServerKey()) "Ключ базы (сохранён — оставьте пустым)" else "Ключ базы (anon/publishable)",
+            "publishable-ключ проекта",
+            secret = true,
+            modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 12.dp)) {
+            AccentButton(if (busy) "Сохраняю…" else "Сохранить базу", {
+                scope.launch {
+                    busy = true
+                    val err = c.applyServer(url, key)
+                    result = if (err == null) {
+                        key = ""
+                        true to "База сохранена. Войдите в аккаунт по QR заново — сессия прежнего сервера сброшена."
+                    } else {
+                        false to err
+                    }
+                    busy = false
+                }
+            }, enabled = !busy)
+            GhostButton("Сервер Нова", {
+                scope.launch {
+                    busy = true
+                    val err = c.applyServer("", "")
+                    if (err == null) { url = ""; key = "" }
+                    result = if (err == null) true to "Возвращено на сервер Нова." else false to err
+                    busy = false
+                }
+            }, enabled = !busy)
+        }
+        result?.let { (ok, text) ->
+            Text(
+                text,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (ok) palette.success else palette.danger,
+                modifier = Modifier.padding(top = 10.dp),
+            )
         }
     }
 }
