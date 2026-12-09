@@ -28,7 +28,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.DirectionsWalk
+import androidx.compose.material.icons.automirrored.rounded.DirectionsWalk
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Receipt
 import androidx.compose.material.icons.rounded.WavingHand
@@ -168,7 +168,7 @@ fun OnboardingFlow(c: AppContainer, onDone: () -> Unit) {
             )
             add(
                 Slide(
-                    Icons.Rounded.DirectionsWalk,
+                    Icons.AutoMirrored.Rounded.DirectionsWalk,
                     "Шаги с телефона",
                     "Разрешение «Физическая активность» позволяет читать счётчик шагов — тогда в «Мой день» попадут "
                         + "шаги за сегодня. Счётчик читается на телефоне, без сети и без отправки куда-либо.",

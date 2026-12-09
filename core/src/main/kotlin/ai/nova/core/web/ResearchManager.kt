@@ -3,7 +3,6 @@ package ai.nova.core.web
 import ai.nova.core.skills.TtlCache
 import ai.nova.core.util.Logger
 import io.ktor.client.HttpClient
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withTimeoutOrNull

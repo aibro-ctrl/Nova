@@ -926,7 +926,7 @@ object SkillPhrases {
             return SkillCommand.ProductWatchStop(WATCH_STOP.replace(t, " ").trim().ifBlank { null })
         }
         if (WATCH_LIST.containsMatchIn(t)) return SkillCommand.ProductWatchList
-        val trigger = WATCH_START.find(t) ?: return null
+        if (WATCH_START.find(t) == null) return null
         // «следи за ценой на …», «следи за появлением новых …» — служебные слова не часть названия товара.
         var rest = WATCH_START.replaceFirst(t, " ").trim()
         var guard = 0

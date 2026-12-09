@@ -22,7 +22,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ai.nova.app.AppContainer
 import ai.nova.app.voice.VoiceMemoRecorder
 import kotlinx.coroutines.delay
-import ai.nova.app.ui.components.bodySecondaryStyle
 
 /** Панель записи голосовой заметки внизу экрана: время, уровень звука, текст по мере расшифровки, «Готово». */
 @Composable

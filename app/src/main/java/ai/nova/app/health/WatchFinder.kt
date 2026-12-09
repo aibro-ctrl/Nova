@@ -5,7 +5,6 @@ import ai.nova.core.health.WearFind
 import ai.nova.core.util.Logger
 import com.google.android.gms.tasks.Task
 import com.google.android.gms.wearable.MessageClient
-import com.google.android.gms.wearable.Node
 import com.google.android.gms.wearable.NodeClient
 import com.google.android.gms.wearable.Wearable
 import kotlinx.coroutines.CompletableDeferred

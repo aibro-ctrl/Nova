@@ -1,6 +1,5 @@
 package ai.nova.core.skills
 
-import ai.nova.core.nlp.RuNumbers
 import ai.nova.core.nlp.RuTokenizer
 import kotlin.random.Random
 

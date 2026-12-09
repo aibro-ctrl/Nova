@@ -18,7 +18,6 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ai.nova.app.R
 import ai.nova.app.settings.AccentColor
@@ -45,11 +44,9 @@ val QuietDivider = NovaPalette.Rule
 
 /** Мягкие природные оттенки для слоёв, плашек и диаграмм. */
 val Mint = Color(0xFFDDEBE3)
-val Sage = Color(0xFFB8CDC0)
 
 /** Акцент — единственный цвет для главного действия. Остальное — нейтральные тона. */
 val Accent = QuietPrimary
-val AccentSoft = Color(0xFF6FC8BE)
 val Coral = Color(0xFFE0A096)
 
 /** Успех и ошибка: смысл всегда дублируется словом и значком, цвет — только подсказка. */
@@ -60,10 +57,6 @@ val SuccessSoft = Color(0xFF7FCFA4)
 @Composable
 fun successColor(): Color =
     if (MaterialTheme.colorScheme.background.luminance() > 0.5f) Success else SuccessSoft
-
-/** Цвет ошибки с причиной: используется вместе с текстом, а не вместо него. */
-@Composable
-fun errorColor(): Color = MaterialTheme.colorScheme.error
 
 /** Manrope: статичные веса из свободного шрифта (лицензия — assets/manrope-OFL.txt). */
 val Manrope = FontFamily(

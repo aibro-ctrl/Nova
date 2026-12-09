@@ -154,7 +154,16 @@ class RadioService : Service() {
         if (wifiLock?.isHeld == true) return
         wifiLock = runCatching {
             applicationContext.getSystemService(WifiManager::class.java)
-                ?.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "nova:radio")?.apply { setReferenceCounted(false); acquire() }
+                ?.let { manager ->
+                    // HIGH_PERF устарел в Android 10: там для радио есть LOW_LATENCY.
+                    val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                    } else {
+                        @Suppress("DEPRECATION")
+                        WifiManager.WIFI_MODE_FULL_HIGH_PERF
+                    }
+                    manager.createWifiLock(mode, "nova:radio")?.apply { setReferenceCounted(false); acquire() }
+                }
         }.getOrNull()
     }
 

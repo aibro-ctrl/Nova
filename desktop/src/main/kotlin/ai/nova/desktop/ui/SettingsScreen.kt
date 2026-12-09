@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -25,8 +24,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.VolumeUp
-import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.TableChart
@@ -46,10 +43,9 @@ import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.PlaylistPlay
+import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.RecordVoiceOver
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
@@ -57,11 +53,8 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -88,14 +81,6 @@ import ai.nova.desktop.MusicSource
 import ai.nova.desktop.GlobalHotkey
 import ai.nova.desktop.DesktopSettings
 import ai.nova.desktop.UpdateChecker
-import ai.nova.desktop.llm.LocalLlm
-import ai.nova.desktop.llm.HuggingFaceCatalog
-import ai.nova.desktop.llm.LocalModelBook
-import ai.nova.desktop.llm.LocalModels
-import ai.nova.desktop.voice.AudioDevice
-import ai.nova.desktop.voice.AudioDevices
-import ai.nova.desktop.voice.NovaVoice
-import ai.nova.desktop.voice.SpeechOutput
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -114,7 +99,7 @@ enum class SettingsSection(val title: String, val subtitle: String, val icon: Im
     AI("AI", "Облачный помощник для свободных вопросов", Icons.Rounded.AutoAwesome),
     REMINDERS("Напоминания и запуск", "Окно поверх программ, звук, автозапуск", Icons.Rounded.NotificationsActive),
     HOTKEYS("Горячие клавиши", "Вызов Нова из любой программы", Icons.Rounded.Keyboard),
-    ROUTINES("Сценарии", "Несколько команд одной фразой", Icons.Rounded.PlaylistPlay),
+    ROUTINES("Сценарии", "Несколько команд одной фразой", Icons.AutoMirrored.Rounded.PlaylistPlay),
     MUSIC("Музыка", "Своя папка, Звук или Яндекс Музыка", Icons.Rounded.LibraryMusic),
     GOOGLE("Google", "Таблица с записями, как на телефоне", Icons.Rounded.TableChart),
     APPEARANCE("Оформление", "Тема и цвет", Icons.Rounded.Palette),

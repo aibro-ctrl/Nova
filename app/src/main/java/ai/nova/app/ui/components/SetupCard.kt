@@ -19,7 +19,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.TouchApp
-import androidx.compose.material.icons.rounded.VolumeUp
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -48,7 +48,6 @@ import ai.nova.app.ui.screens.isDefaultAssistant
 import ai.nova.app.ui.screens.requestBatteryExemption
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import ai.nova.app.ui.components.captionStyle
 
 private class SetupStep(
     val id: String,
@@ -143,7 +142,7 @@ fun SetupCard(c: AppContainer, name: String, onVisible: (Boolean) -> Unit = {}) 
             else -> ""
         }
         SetupStep(
-            "voice", Icons.Rounded.VolumeUp, "Скачать голос $name (~67 МБ)$progress",
+            "voice", Icons.AutoMirrored.Rounded.VolumeUp, "Скачать голос $name (~67 МБ)$progress",
             "Синтезатор речи этого телефона не говорит по-русски как надо. Встроенный голос скачается один раз и будет работать без интернета.",
         ) {
             scope.launch {

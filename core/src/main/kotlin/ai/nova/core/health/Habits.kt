@@ -21,7 +21,6 @@ import ai.nova.core.util.TimeSource
 import ai.nova.core.util.UpdateStamp
 import kotlinx.serialization.json.JsonObject
 import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.withContext
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
@@ -499,7 +498,7 @@ class Habits(
         return when (d) {
             time.today() -> "сегодня"
             time.today().minusDays(1) -> "вчера"
-            else -> DateTimeFormatter.ofPattern("d MMMM", java.util.Locale("ru")).format(d)
+            else -> DateTimeFormatter.ofPattern("d MMMM", java.util.Locale.forLanguageTag("ru")).format(d)
         }
     }
 
@@ -508,7 +507,7 @@ class Habits(
         return TextAnalysis.stems(b).any { it in sa } || a.contains(b) || b.contains(a)
     }
 
-    private fun fmt(x: Double): String = if (x % 1.0 == 0.0) x.toLong().toString() else String.format(java.util.Locale("ru"), "%.1f", x)
+    private fun fmt(x: Double): String = if (x % 1.0 == 0.0) x.toLong().toString() else String.format(java.util.Locale.forLanguageTag("ru"), "%.1f", x)
 
     private fun glassesText(x: Double): String =
         if (x % 1.0 == 0.0) RuFormat.count(x.toInt(), "стакан", "стакана", "стаканов") else "${fmt(x)} стакана"
@@ -656,7 +655,7 @@ class Habits(
         val byDay = moods.groupBy { it.at.atZone(time.zone()).toLocalDate() }.toSortedMap()
         val avg = moods.map { it.amount }.average()
         val days = byDay.entries.joinToString(", ") { (d, list) ->
-            "${d.dayOfWeek.getDisplayName(java.time.format.TextStyle.SHORT, java.util.Locale("ru"))} ${fmt(list.map { it.amount }.average())}"
+            "${d.dayOfWeek.getDisplayName(java.time.format.TextStyle.SHORT, java.util.Locale.forLanguageTag("ru"))} ${fmt(list.map { it.amount }.average())}"
         }
         return "Среднее настроение за неделю — ${fmt(Math.round(avg * 10) / 10.0)} из 5. По дням: $days."
     }

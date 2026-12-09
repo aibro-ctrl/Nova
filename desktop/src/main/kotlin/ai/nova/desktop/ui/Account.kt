@@ -206,7 +206,7 @@ private fun seenText(at: Instant?): String {
     val format = if (zoned.toLocalDate() == java.time.LocalDate.now()) {
         DateTimeFormatter.ofPattern("HH:mm")
     } else {
-        DateTimeFormatter.ofPattern("d MMM, HH:mm", java.util.Locale("ru"))
+        DateTimeFormatter.ofPattern("d MMM, HH:mm", java.util.Locale.forLanguageTag("ru"))
     }
     return format.format(zoned)
 }

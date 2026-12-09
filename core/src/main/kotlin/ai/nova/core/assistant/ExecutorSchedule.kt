@@ -2,28 +2,11 @@
 
 package ai.nova.core.assistant
 
-import ai.nova.core.domain.ExpenseRepository
-import ai.nova.core.domain.MemoryRepository
-import ai.nova.core.domain.NoteRepository
-import ai.nova.core.domain.ReminderRepository
-import ai.nova.core.domain.TaskRepository
 import ai.nova.core.finance.ExpenseAnalytics
-import ai.nova.core.finance.PeriodPreset
-import ai.nova.core.data.jsonOf
-import ai.nova.core.data.instant
-import ai.nova.core.data.long
-import ai.nova.core.data.str
-import ai.nova.core.data.strList
-import ai.nova.core.model.NoteKind
-import ai.nova.core.model.Recurrence
 import ai.nova.core.model.userVisibleReminders
 import ai.nova.core.model.RecordType
 import ai.nova.core.model.TaskItem
-import ai.nova.core.nlp.ExpenseCategories
 import ai.nova.core.nlp.Money
-import ai.nova.core.nlp.TextAnalysis
-import ai.nova.core.search.SearchService
-import ai.nova.core.util.TimeSource
 
 internal suspend fun ActionExecutor.createTask(
     action: AssistantAction.CreateTask,

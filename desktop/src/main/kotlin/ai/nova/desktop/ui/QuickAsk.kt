@@ -19,7 +19,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Mic
-import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -213,7 +213,7 @@ private fun QuickAskBody(
                         note = if (SystemPaste.paste(answer, targetWindow)) "Вставила в активное окно" else "Скопировала — вставьте сами (Ctrl+V)"
                     }, icon = Icons.Rounded.ContentPaste)
                     Spacer(Modifier.weight(1f))
-                    GhostButton("Открыть Нова", onOpenApp, icon = Icons.Rounded.OpenInNew)
+                    GhostButton("Открыть Нова", onOpenApp, icon = Icons.AutoMirrored.Rounded.OpenInNew)
                 }
             } else {
                 Spacer(Modifier.height(10.dp))

@@ -5,11 +5,8 @@ import androidx.lifecycle.viewModelScope
 import ai.nova.app.AppContainer
 import ai.nova.core.ai.AIProviderFactory
 import ai.nova.core.ai.AIProviderType
-import ai.nova.core.ai.AIRequest
-import ai.nova.core.ai.ChatMessage
 import ai.nova.core.model.ConversationMessage
 import ai.nova.core.model.NoteKind
-import ai.nova.core.model.userVisibleReminders
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine

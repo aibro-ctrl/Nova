@@ -62,7 +62,7 @@ object CsvExport {
     /** Долги: [amount] > 0 — должны вам. */
     fun debts(list: List<Pair<String, Double>>): String = BOM + buildString {
         appendLine(row("Человек", "Кто должен", "Сумма, ₽"))
-        list.forEach { (who, v) -> appendLine(row(who, if (v > 0) "вам" else "вы", String.format(java.util.Locale("ru"), "%.2f", Math.abs(v)))) }
+        list.forEach { (who, v) -> appendLine(row(who, if (v > 0) "вам" else "вы", String.format(java.util.Locale.forLanguageTag("ru"), "%.2f", Math.abs(v)))) }
     }
 
     fun fileName(kind: String, from: LocalDate?, to: LocalDate?): String =

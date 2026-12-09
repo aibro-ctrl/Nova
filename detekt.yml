@@ -1,0 +1,14 @@
+build:
+  maxIssues: 0
+
+# Пока это единственный набор правил, который проверяется в CI: он не спорит о стиле,
+# а ловит реальный мусор — мёртвые импорты, приватные классы, функции и свойства.
+style:
+  UnusedImports:
+    active: true
+  UnusedPrivateClass:
+    active: true
+  UnusedPrivateMember:
+    active: true
+  UnusedPrivateProperty:
+    active: true

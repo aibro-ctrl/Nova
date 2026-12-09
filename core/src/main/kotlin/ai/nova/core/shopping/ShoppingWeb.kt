@@ -95,7 +95,6 @@ class ShoppingWebFallback(
             ?: url.hashCode().toString()
 
     companion object {
-        private const val TAG = "ShoppingWeb"
         private const val PER_MARKETPLACE = 12
         private const val MIN_HITS = 3
         /** Дороже миллиона в подписи к ссылке — это уже не тот товар, который человек искал. */

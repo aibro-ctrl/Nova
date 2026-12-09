@@ -44,6 +44,7 @@
     <string name="widget_health_label">Нова · Здоровье</string>
     <string name="widget_health_description">Шаги с целью, сон и пульс за сегодня</string>
     <string name="widget_health_title">Сегодня</string>
+    <string name="widget_health_steps_empty">—</string>
     <string name="widget_health_steps_unit">из 6000 шагов</string>
     <string name="widget_health_sleep_empty">Сон —</string>
     <string name="widget_health_pulse_empty">Пульс —</string>

@@ -20,12 +20,10 @@ import androidx.compose.material.icons.rounded.Straighten
 import androidx.compose.material.icons.rounded.Timelapse
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ai.nova.app.AppContainer
@@ -35,7 +33,6 @@ import ai.nova.app.ui.components.Hint
 import ai.nova.app.ui.components.NovaScreen
 import ai.nova.app.ui.components.SectionLabel
 import ai.nova.app.ui.components.ValueItem
-import ai.nova.app.ui.components.rememberResumeTick
 import ai.nova.core.nlp.Gender
 import ai.nova.core.personal.Birthday
 import ai.nova.core.personal.UserProfile
@@ -53,8 +50,6 @@ import java.time.LocalDate
 internal fun ProfilePage(c: AppContainer, onBack: () -> Unit) {
     val s by c.settings.settings.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
-    val context = LocalContext.current
-    val resumeTick = rememberResumeTick()
     var edit by remember { mutableStateOf<String?>(null) }
     val birthday = Birthday.fromIso(s.birthday)
     val profile = UserProfile(

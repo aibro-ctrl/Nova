@@ -1,18 +1,13 @@
 package ai.nova.core.assistant
 
-import ai.nova.core.finance.PeriodPreset
-import ai.nova.core.finance.ReportMode
 import ai.nova.core.model.NoteKind
 import ai.nova.core.model.RecordType
-import ai.nova.core.model.Recurrence
 import ai.nova.core.nlp.Calculator
-import ai.nova.core.nlp.ExpenseCategories
 import ai.nova.core.nlp.Money
 import ai.nova.core.nlp.RuDateTimeParser
 import ai.nova.core.nlp.RuTokenizer
 import ai.nova.core.nlp.SmallTalk
 import ai.nova.core.nlp.Rx
-import ai.nova.core.nlp.Tok
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -365,8 +360,8 @@ class LocalCommandParser(internal val dates: RuDateTimeParser = RuDateTimeParser
             return AssistantPlan("Сейчас ${RuFormat.time(z.toLocalTime())}.", emptyList())
         }
         if (Regex("""(какое сегодня число|какой сегодня день|какая сегодня дата|какое число|какой день недели|что сегодня за день)""").containsMatchIn(n)) {
-            val day = z.dayOfWeek.getDisplayName(TextStyle.FULL, Locale("ru"))
-            return AssistantPlan("Сегодня $day, ${DateTimeFormatter.ofPattern("d MMMM yyyy", Locale("ru")).format(z)}.", emptyList())
+            val day = z.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.forLanguageTag("ru"))
+            return AssistantPlan("Сегодня $day, ${DateTimeFormatter.ofPattern("d MMMM yyyy", Locale.forLanguageTag("ru")).format(z)}.", emptyList())
         }
         if (Regex("""^(расскажи|скажи)? ?(анекдот|шутку|что-нибудь смешное)|^пошути""").containsMatchIn(n)) {
             return AssistantPlan(JOKES[pick(now, JOKES.size)], emptyList())

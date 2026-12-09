@@ -47,7 +47,7 @@
             android:layout_height="wrap_content"
             android:fontFamily="@font/manrope_semibold"
             android:includeFontPadding="false"
-            android:text="—"
+            android:text="@string/widget_health_steps_empty"
             android:textColor="#FF22282A"
             android:textSize="30sp" />
 

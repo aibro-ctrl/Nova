@@ -13,10 +13,8 @@ import ai.nova.core.domain.ReminderRepository
 import ai.nova.core.domain.TaskRepository
 import ai.nova.core.model.MessageRole
 import ai.nova.core.model.NoteKind
-import ai.nova.core.model.userVisibleReminders
 import ai.nova.core.model.RecordType
 import ai.nova.core.nlp.TextAnalysis
-import ai.nova.core.nlp.WakeWordMatcher
 import ai.nova.core.search.SearchService
 import ai.nova.core.util.Logger
 import ai.nova.core.util.TimeSource

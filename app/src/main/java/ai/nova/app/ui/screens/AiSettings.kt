@@ -281,7 +281,7 @@ fun ProviderScreen(c: AppContainer, type: AIProviderType, onBack: () -> Unit) {
             val tick = ai.nova.app.ui.components.rememberResumeTick()
             val failure = remember(tick, result) { c.engine.lastAiFailure }
             failure?.let { f ->
-                val at = java.time.format.DateTimeFormatter.ofPattern("d MMM, HH:mm", java.util.Locale("ru")).format(f.at.atZone(java.time.ZoneId.systemDefault()))
+                val at = java.time.format.DateTimeFormatter.ofPattern("d MMM, HH:mm", java.util.Locale.forLanguageTag("ru")).format(f.at.atZone(java.time.ZoneId.systemDefault()))
                 Hint("Последний сбой AI ($at): ${f.message}\nИз-за него команда была выполнена на устройстве. Нажмите «Проверить подключение» — проверка делает такой же запрос, как при работе.")
             }
         }

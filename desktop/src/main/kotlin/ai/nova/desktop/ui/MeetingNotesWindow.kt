@@ -14,7 +14,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Article
+import androidx.compose.material.icons.automirrored.rounded.Article
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.Button
@@ -222,7 +222,7 @@ private fun SavedBody(title: String, summary: String?, words: Int, onOpenNotes: 
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Button(onClick = onOpenNotes) {
-                Icon(Icons.Rounded.Article, contentDescription = null)
+                Icon(Icons.AutoMirrored.Rounded.Article, contentDescription = null)
                 Text("  Открыть заметки")
             }
             GhostButton("Готово", onClose)

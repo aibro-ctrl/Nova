@@ -107,7 +107,7 @@ class Vitals(private val store: HabitStore, private val time: TimeSource) {
 
     private fun num(s: String): Double? = s.replace(',', '.').toDoubleOrNull()
 
-    private fun fmt(x: Double): String = if (x % 1.0 == 0.0) x.toLong().toString() else String.format(Locale("ru"), "%.1f", x)
+    private fun fmt(x: Double): String = if (x % 1.0 == 0.0) x.toLong().toString() else String.format(Locale.forLanguageTag("ru"), "%.1f", x)
 
     private fun meterName(s: String): String? = METERS.entries.firstOrNull { (k, _) -> rx("^(?:$k)$").matches(s.trim()) }?.value
 

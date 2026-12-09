@@ -21,7 +21,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import ai.nova.app.ui.theme.amberColor
 import kotlinx.coroutines.delay
 import java.util.Locale
 

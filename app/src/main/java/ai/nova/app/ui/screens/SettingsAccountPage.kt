@@ -1,88 +1,20 @@
 package ai.nova.app.ui.screens
 
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.Box
-import androidx.compose.ui.draw.clip
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.ui.graphics.luminance
-import ai.nova.app.settings.AccentColor
-import androidx.compose.material3.Surface
-import androidx.compose.foundation.verticalScroll
-import android.Manifest
-import android.app.role.RoleManager
-import android.content.Context
-import android.content.Intent
-import android.content.pm.PackageManager
 import android.net.Uri
-import android.os.Build
-import android.provider.Settings
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Call
-import androidx.compose.material.icons.rounded.Language
-import androidx.compose.material.icons.rounded.VolumeUp
-import androidx.compose.material.icons.rounded.Place
 import androidx.compose.material.icons.rounded.QrCode2
-import androidx.compose.material.icons.rounded.LocationCity
-import androidx.compose.material.icons.rounded.Badge
-import androidx.compose.material.icons.rounded.Lightbulb
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.BatteryChargingFull
-import androidx.compose.material.icons.rounded.Bolt
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Backup
-import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.Event
 import androidx.compose.material.icons.rounded.TableChart
-import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.KeyboardArrowUp
-import androidx.compose.material.icons.rounded.Layers
-import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.Contacts
-import androidx.compose.material.icons.rounded.Mic
-import androidx.compose.material.icons.rounded.Notifications
-import androidx.compose.material.icons.rounded.Palette
-import androidx.compose.material.icons.rounded.Payments
-import androidx.compose.material.icons.rounded.Shield
-import androidx.compose.material.icons.rounded.RadioButtonUnchecked
-import androidx.compose.material.icons.rounded.RecordVoiceOver
-import androidx.compose.material.icons.rounded.Alarm
-import androidx.compose.material.icons.rounded.Face
-import androidx.compose.material.icons.rounded.Fingerprint
-import androidx.compose.material.icons.rounded.VerifiedUser
-import androidx.compose.material.icons.rounded.TouchApp
-import androidx.compose.material.icons.rounded.SystemUpdate
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -92,21 +24,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ai.nova.app.AppContainer
-import ai.nova.app.BuildConfig
-import ai.nova.app.device.BackgroundLauncher
 import ai.nova.app.security.KeystoreSecretStore
-import ai.nova.app.settings.SttMode
-import ai.nova.app.settings.ThemeMode
 import ai.nova.app.ui.components.ConfirmDialog
 import ai.nova.app.ui.components.Group
 import ai.nova.app.ui.components.GroupDivider
@@ -115,20 +39,12 @@ import ai.nova.app.ui.components.NovaField
 import ai.nova.app.ui.components.NovaScreen
 import ai.nova.app.ui.components.MoreToggle
 import ai.nova.app.ui.components.Pill
-import ai.nova.app.ui.components.Pills
 import ai.nova.app.ui.components.PrimaryButton
 import ai.nova.app.ui.components.PromptDialog
 import ai.nova.app.ui.components.RowItem
 import ai.nova.app.ui.components.SecondaryButton
 import ai.nova.app.ui.components.SectionLabel
-import ai.nova.app.ui.components.SwitchItem
 import ai.nova.app.ui.components.ValueItem
-import ai.nova.app.ui.components.UpdateCard
-import ai.nova.app.update.UpdateState
-import ai.nova.app.ui.components.rememberResumeTick
-import ai.nova.app.voice.VoskModelManager
-import ai.nova.app.voice.WakeWordService
-import ai.nova.core.ai.AIProviderType
 import ai.nova.core.auth.AuthState
 import ai.nova.core.sync.SyncStatus
 import kotlinx.coroutines.launch
@@ -136,9 +52,6 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import ai.nova.app.ui.components.captionStyle
-import ai.nova.app.ui.components.bodySecondaryStyle
-import androidx.compose.material.icons.rounded.OpenInNew
 
 // ------------------------------------------------------------------ Аккаунт
 
@@ -149,7 +62,7 @@ internal fun syncTime(at: Instant?): String {
     val format = if (zoned.toLocalDate() == LocalDate.now()) {
         DateTimeFormatter.ofPattern("HH:mm")
     } else {
-        DateTimeFormatter.ofPattern("d MMM, HH:mm", java.util.Locale("ru"))
+        DateTimeFormatter.ofPattern("d MMM, HH:mm", java.util.Locale.forLanguageTag("ru"))
     }
     return format.format(zoned)
 }

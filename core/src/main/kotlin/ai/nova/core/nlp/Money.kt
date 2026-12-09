@@ -32,7 +32,7 @@ object Money {
     private val LONG_MIN = BigDecimal.valueOf(Long.MIN_VALUE)
 
     fun format(amountMinor: Long, currency: String): String {
-        val fmt = DecimalFormat("#,##0.##", DecimalFormatSymbols(Locale("ru", "RU")).apply { groupingSeparator = ' ' })
+        val fmt = DecimalFormat("#,##0.##", DecimalFormatSymbols(Locale.forLanguageTag("ru-RU")).apply { groupingSeparator = ' ' })
         val value = BigDecimal.valueOf(amountMinor).movePointLeft(2)
         return fmt.format(value) + " " + (symbols[currency] ?: currency)
     }

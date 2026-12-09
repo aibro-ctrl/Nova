@@ -136,7 +136,7 @@ class VoiceMemoRecorder(
             _state.value = State.Failed("Ничего не услышала — заметку не сохраняю.")
             return
         }
-        val title = "Голосовая заметка " + stamp.format(DateTimeFormatter.ofPattern("d MMMM, HH:mm", Locale("ru")))
+        val title = "Голосовая заметка " + stamp.format(DateTimeFormatter.ofPattern("d MMMM, HH:mm", Locale.forLanguageTag("ru")))
         val body = (transcript.ifEmpty { "(без расшифровки — офлайн-модель речи не установлена)" }) + "\n\n" + MARK_START + file.name + MARK_END
         withContext(Dispatchers.IO) { notes().create(NoteKind.NOTE, title, body) }
         _state.value = State.Saved(title)

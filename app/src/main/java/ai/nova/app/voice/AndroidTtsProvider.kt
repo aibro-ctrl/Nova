@@ -244,9 +244,11 @@ class AndroidTtsProvider(
     suspend fun russianVoices(): List<VoiceOption> {
         if (!ensureEngine()) return emptyList()
         var all = emptyList<android.speech.tts.Voice>()
-        for (attempt in 0 until 4) {
+        var attempt = 0
+        while (attempt < 4) {
             all = runCatching { tts.voices.orEmpty().toList() }.getOrDefault(emptyList()).filter { it.locale.language == "ru" }
             if (all.size > 1) break
+            attempt++
             kotlinx.coroutines.delay(700)
         }
         fun notInstalled(v: android.speech.tts.Voice) = v.features.orEmpty().contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED)
@@ -288,6 +290,6 @@ class AndroidTtsProvider(
     companion object {
         private const val TAG = "TTS"
         const val GOOGLE_TTS = "com.google.android.tts"
-        private val RU = Locale("ru", "RU")
+        private val RU = Locale.forLanguageTag("ru-RU")
     }
 }

@@ -739,7 +739,7 @@ object DevicePhrases {
         // День недели для даты: «какой день недели 8 марта».
         re("""какой\s+день\s+недели\s+(?:будет\s+|был\s+)?(.+)$""").find(digitize(t))?.let { m ->
             val target = targetDate(m.groupValues[1], today) ?: return null
-            val dow = target.dayOfWeek.getDisplayName(java.time.format.TextStyle.FULL, java.util.Locale("ru"))
+            val dow = target.dayOfWeek.getDisplayName(java.time.format.TextStyle.FULL, java.util.Locale.forLanguageTag("ru"))
             return "${RuFormat.date(target, today).replaceFirstChar { it.uppercase() }} — $dow."
         }
         // «Маршрут», «поехали», «найди маршрут» без места: лучше переспросить, чем ответить «не поняла».

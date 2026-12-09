@@ -38,9 +38,6 @@ import ai.nova.desktop.ui.DictationBar
 import ai.nova.desktop.ui.MeetingNotesWindow
 import ai.nova.desktop.ui.Section
 import ai.nova.desktop.ui.WhatsNewAutoShow
-import ai.nova.desktop.GlobalHotkey
-import ai.nova.desktop.HotkeyCombo
-import ai.nova.desktop.SystemPaste
 import ai.nova.desktop.voice.VoiceController
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow

@@ -63,7 +63,7 @@ class Review(
 
     private fun rub(minor: Long) = Money.format(minor, "RUB")
 
-    private fun fmt(x: Double): String = if (x % 1.0 == 0.0) x.toLong().toString() else String.format(Locale("ru"), "%.1f", x)
+    private fun fmt(x: Double): String = if (x % 1.0 == 0.0) x.toLong().toString() else String.format(Locale.forLanguageTag("ru"), "%.1f", x)
 
     private fun trend(now: Double, before: Double, more: String, less: String): String = when {
         before <= 0.0 -> ""
@@ -148,7 +148,7 @@ class Review(
         val title = when (date) {
             today -> "Сегодня"
             today.minusDays(1) -> "Вчера"
-            else -> "${date.dayOfMonth} ${genitive(date)}, ${date.dayOfWeek.getDisplayName(TextStyle.FULL, Locale("ru"))}"
+            else -> "${date.dayOfMonth} ${genitive(date)}, ${date.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.forLanguageTag("ru"))}"
         }
         val lines = ArrayList<String>()
         val dayNotes = notes.all().filter { inDay(it.createdAt) }

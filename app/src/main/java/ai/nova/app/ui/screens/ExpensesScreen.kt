@@ -1,7 +1,6 @@
 package ai.nova.app.ui.screens
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -33,13 +32,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ai.nova.app.AppContainer
-import ai.nova.app.settings.BankPushMode
-import ai.nova.app.notify.NovaNotificationListener
 import ai.nova.app.ui.components.ActionRow
 import ai.nova.app.ui.components.ConfirmDialog
 import ai.nova.app.ui.components.EditorSheet
@@ -51,12 +47,10 @@ import ai.nova.app.ui.components.NovaField
 import ai.nova.app.ui.components.NovaScreen
 import ai.nova.app.ui.components.Pills
 import ai.nova.app.ui.components.PrimaryButton
-import ai.nova.app.ui.components.Hint
 import ai.nova.app.ui.components.RowItem
 import ai.nova.app.ui.components.SecondaryButton
 import ai.nova.app.ui.components.SectionLabel
 import ai.nova.core.assistant.RuFormat
-import ai.nova.core.finance.BankPushParser
 import ai.nova.core.finance.ExpenseAnalytics
 import ai.nova.core.finance.PeriodPreset
 import ai.nova.core.model.Expense
@@ -86,7 +80,6 @@ fun ExpensesScreen(c: AppContainer, openActions: () -> Unit = {}) {
     val all by remember { c.store.expenses.observe() }.collectAsStateWithLifecycle(emptyList())
     val settings by c.settings.settings.collectAsStateWithLifecycle()
     val name = settings.assistantName
-    val context = LocalContext.current
     var presetIndex by rememberSaveable { mutableIntStateOf(2) }
     var adding by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<Expense?>(null) }

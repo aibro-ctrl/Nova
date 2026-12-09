@@ -2,25 +2,7 @@
 
 package ai.nova.core.assistant
 
-import ai.nova.core.finance.PeriodPreset
-import ai.nova.core.finance.ReportMode
-import ai.nova.core.model.NoteKind
-import ai.nova.core.model.RecordType
-import ai.nova.core.model.Recurrence
-import ai.nova.core.nlp.Calculator
-import ai.nova.core.nlp.ExpenseCategories
-import ai.nova.core.nlp.Money
-import ai.nova.core.nlp.RuDateTimeParser
 import ai.nova.core.nlp.RuTokenizer
-import ai.nova.core.nlp.SmallTalk
-import ai.nova.core.nlp.Rx
-import ai.nova.core.nlp.Tok
-import java.time.Instant
-import java.time.LocalDate
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.time.format.TextStyle
-import java.util.Locale
 
 fun LocalCommandParser.parseMemoryQuestion(original: String, n: String): AssistantAction? {
     // Профиль — из настроек, а не из памяти: там же имя, город, день рождения и возраст.
@@ -30,8 +12,7 @@ fun LocalCommandParser.parseMemoryQuestion(original: String, n: String): Assista
         return AssistantAction.ShowProfile
     }
     if (Regex("""что ты (обо мне |про меня )?(знаешь|помнишь)|что ты запомнила""").containsMatchIn(n)) return AssistantAction.QueryMemories(null)
-    val q = Regex("""^(как меня зовут|что я (люблю|не люблю|не ем|предпочитаю|обожаю)|где я (работаю|живу|учусь)|как(ой|ая|ое|ие) (у меня |мой |моя |мое |моё )?любим\w*.*|как зовут мо\w+.*|когда день рождения у .+|когда у .+ день рождения|на что у меня аллергия|какая у меня аллергия)$""").find(n)
-        ?: return null
+    if (Regex("""^(как меня зовут|что я (люблю|не люблю|не ем|предпочитаю|обожаю)|где я (работаю|живу|учусь)|как(ой|ая|ое|ие) (у меня |мой |моя |мое |моё )?любим\w*.*|как зовут мо\w+.*|когда день рождения у .+|когда у .+ день рождения|на что у меня аллергия|какая у меня аллергия)$""").find(n) == null) return null
     return AssistantAction.QueryMemories(original.trimEnd('?'))
 }
 

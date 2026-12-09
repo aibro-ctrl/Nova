@@ -2,25 +2,10 @@
 
 package ai.nova.core.assistant
 
-import ai.nova.core.finance.PeriodPreset
-import ai.nova.core.finance.ReportMode
-import ai.nova.core.model.NoteKind
-import ai.nova.core.model.RecordType
-import ai.nova.core.model.Recurrence
-import ai.nova.core.nlp.Calculator
-import ai.nova.core.nlp.ExpenseCategories
-import ai.nova.core.nlp.Money
-import ai.nova.core.nlp.RuDateTimeParser
 import ai.nova.core.nlp.RuTokenizer
-import ai.nova.core.nlp.SmallTalk
-import ai.nova.core.nlp.Rx
-import ai.nova.core.nlp.Tok
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.time.format.TextStyle
-import java.util.Locale
 
 fun LocalCommandParser.parseAgenda(original: String, n: String, today: LocalDate): AssistantAction? {
     val hit = Regex("""^(что у меня|что мне (надо|нужно) (сделать|успеть)|какие (у меня )?планы|мои планы|мой план|план на|планы на|расписание|что запланировано|что на сегодня|что на завтра|мой день$|чем я занята|чем я занят)""").containsMatchIn(n)

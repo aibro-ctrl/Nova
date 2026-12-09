@@ -2,6 +2,5 @@
 <resources>
     <color name="nova_background">#F8F8FA</color>
     <color name="nova_accent">#6366F1</color>
-    <color name="nova_icon_background">#0A0A0D</color>
     <color name="ic_launcher_background">#F9F2E9</color>
 </resources>

@@ -1,0 +1,48 @@
+name: Static analysis
+
+# Проверяем только то, что не спорит о вкусах: мёртвые импорты и приватный неиспользуемый код.
+# Полный detekt/ktlint пока не включаем — сначала нужно разобрать существующий долг.
+on:
+  push:
+    branches: ["**"]
+    paths-ignore: ["**.md", "docs/**"]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: static-analysis-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  detekt:
+    name: Dead code check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Cache detekt
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/nova-detekt
+          key: detekt-1.23.8
+
+      - name: Check unused imports and private code
+        run: ./scripts/detekt.sh
+
+      - name: Report
+        if: always()
+        uses: actions/upload-artifact@v4
+        continue-on-error: true
+        with:
+          name: detekt-report
+          path: build/reports/detekt.txt
+          retention-days: 7

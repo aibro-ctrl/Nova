@@ -43,7 +43,7 @@ data class ExpenseReport(
 
 /** Аналитика расходов: периоды, суммы, разбивка по категориям, крупнейшие траты. */
 object ExpenseAnalytics {
-    private val dayFmt = DateTimeFormatter.ofPattern("d MMMM", Locale("ru"))
+    private val dayFmt = DateTimeFormatter.ofPattern("d MMMM", Locale.forLanguageTag("ru"))
 
     fun range(preset: PeriodPreset, today: LocalDate): DateRange = when (preset) {
         PeriodPreset.TODAY -> DateRange(today, today, "сегодня")

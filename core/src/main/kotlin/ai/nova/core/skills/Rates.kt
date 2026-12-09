@@ -74,7 +74,7 @@ class RatesService(private val http: HttpClient) {
     }
 
     companion object {
-        private val ru = Locale("ru")
+        private val ru = Locale.forLanguageTag("ru")
         private val dayMonth = DateTimeFormatter.ofPattern("d MMMM", ru)
         val CRYPTO = setOf("BTC", "ETH", "USDT")
         val MAIN = listOf("USD", "EUR", "CNY")

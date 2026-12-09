@@ -7,7 +7,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
-import java.net.URL
+import java.net.URI
 import java.security.MessageDigest
 
 /**
@@ -43,7 +43,7 @@ object DesktopInstaller {
             target.parentFile?.mkdirs()
             val part = File(target.parentFile, "${target.name}.part")
             part.delete()
-            val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            val conn = (URI(url).toURL().openConnection() as HttpURLConnection).apply {
                 connectTimeout = 20_000
                 readTimeout = 60_000
                 instanceFollowRedirects = true

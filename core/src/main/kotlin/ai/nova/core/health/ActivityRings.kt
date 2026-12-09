@@ -31,7 +31,7 @@ object ActivityRings {
      * Расстояние в километрах одной строкой: «0,0», «2,2», «15,0».
      * Всегда километры: тогда единица рядом с цифрой не прыгает с «м» на «км».
      */
-    fun kmLabel(meters: Int): String = String.format(Locale("ru"), "%.1f", meters.coerceAtLeast(0) / 1000.0)
+    fun kmLabel(meters: Int): String = String.format(Locale.forLanguageTag("ru"), "%.1f", meters.coerceAtLeast(0) / 1000.0)
 
     /** Цель по расстоянию словами — «4,2»: подпись под цифрой на часах. */
     val DISTANCE_GOAL_KM: String = kmLabel(DISTANCE_GOAL)

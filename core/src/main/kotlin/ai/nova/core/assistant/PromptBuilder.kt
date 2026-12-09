@@ -15,7 +15,7 @@ data class Candidate(val handle: String, val type: RecordType, val id: String, v
  * Модель видит записи только через метки #N, поэтому не может сослаться на запись, которой ей не показывали.
  */
 object PromptBuilder {
-    private val ru = Locale("ru")
+    private val ru = Locale.forLanguageTag("ru")
     private val dateFmt = DateTimeFormatter.ofPattern("EEEE, d MMMM yyyy, HH:mm", ru)
 
     fun build(

@@ -14,9 +14,9 @@ import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.NoteAdd
+import androidx.compose.material.icons.automirrored.rounded.NoteAdd
 import androidx.compose.material.icons.rounded.Visibility
-import androidx.compose.material.icons.rounded.VolumeUp
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -75,7 +75,7 @@ fun AccessPage(c: AppContainer, onBack: () -> Unit) {
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { askA11y = false },
             shape = RoundedCornerShape(24.dp),
-            icon = { androidx.compose.material3.Icon(Icons.Rounded.VolumeUp, contentDescription = null) },
+            icon = { androidx.compose.material3.Icon(Icons.AutoMirrored.Rounded.VolumeUp, contentDescription = null) },
             title = { Text("Разрешить кнопки громкости?") },
             text = {
                 Text(
@@ -138,7 +138,7 @@ fun AccessPage(c: AppContainer, onBack: () -> Unit) {
                 }
                 if (s.lockScreenEnabled) {
                     GroupDivider(inset = 66.dp)
-                    SwitchItem("Записывать новое", "Заметки, расходы, задачи, напоминания, «запомни»", p.create, icon = Icons.Rounded.NoteAdd) { v ->
+                    SwitchItem("Записывать новое", "Заметки, расходы, задачи, напоминания, «запомни»", p.create, icon = Icons.AutoMirrored.Rounded.NoteAdd) { v ->
                         scope.launch { c.settings.setLockPolicy(p.copy(create = v)) }
                     }
                     GroupDivider(inset = 66.dp)
@@ -198,7 +198,7 @@ fun AccessPage(c: AppContainer, onBack: () -> Unit) {
                         s.keyTrigger != KeyTrigger.NONE -> "Жест выбран, но выключен в настройках телефона (Спецвозможности → ${s.assistantName}). Нажмите, чтобы включить"
                         else -> "Нужно включить ${s.assistantName} в спецвозможностях телефона. Экран Нова не читает"
                     },
-                    icon = Icons.Rounded.VolumeUp, chevron = !a11y,
+                    icon = Icons.AutoMirrored.Rounded.VolumeUp, chevron = !a11y,
                     onClick = if (a11y) null else ({ openAccessibility(context) }),
                 )
                 KeyTrigger.entries.forEach { t ->

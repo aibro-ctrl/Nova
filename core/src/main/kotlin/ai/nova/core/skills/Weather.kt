@@ -236,7 +236,7 @@ class WeatherService(private val http: HttpClient) {
     }
 
     companion object {
-        private val ru = Locale("ru")
+        private val ru = Locale.forLanguageTag("ru")
         /** «20 ноября» — месяц всегда в родительном падеже, независимо от данных локали в прошивке. */
         private val MONTHS_GEN = listOf("января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря")
         private fun dayMonth(date: LocalDate) = "${date.dayOfMonth} ${MONTHS_GEN[date.monthValue - 1]}"
@@ -615,7 +615,7 @@ class WeatherService(private val http: HttpClient) {
             var body = "от ${deg(d.min)} до ${deg(d.max)}, ${describe(d.code)}"
             d.rainChance?.takeIf { it >= 20 }?.let { body += ", вероятность осадков $it%" }
             wind(d.wind)?.let { body += ", $it" }
-            val advice = WeatherAdvice.forDay(d, if (q.date == null) f.feels else null)
+            val advice = WeatherAdvice.forDay(d, null)
             return "$head: $body." + if (advice.isEmpty()) "" else " $advice"
         }
     }
