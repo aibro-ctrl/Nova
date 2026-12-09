@@ -39,7 +39,6 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -492,7 +491,7 @@ class WearActivity : ComponentActivity() {
     private fun initTts() {
         tts = TextToSpeech(this) { status ->
             if (status == TextToSpeech.SUCCESS) {
-                tts?.language = Locale("ru", "RU")
+                tts?.language = Locale.forLanguageTag("ru-RU")
                 tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(utteranceId: String?) {
                         runOnUiThread { mode = OrbMode.SPEAKING }
@@ -796,7 +795,7 @@ private fun WatchHealthScreen(
         Metric("Темп", cadence.takeIf { it > 0 }?.let { "$it шаг/мин" } ?: "—", c.onSurface)
         Metric(
             "Сон",
-            sample?.sleepHours?.takeIf { it > 0.0 }?.let { String.format(Locale("ru"), "%.1f ч", it) } ?: "—",
+            sample?.sleepHours?.takeIf { it > 0.0 }?.let { String.format(Locale.forLanguageTag("ru"), "%.1f ч", it) } ?: "—",
             c.onSurface,
         )
         if (sleepNote.isNotBlank()) {

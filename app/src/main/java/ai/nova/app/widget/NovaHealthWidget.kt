@@ -13,7 +13,6 @@ import ai.nova.app.ui.MainActivity
 import ai.nova.core.health.ActivityRings
 import ai.nova.core.health.HealthDay
 import ai.nova.core.health.HealthDays
-import ai.nova.core.health.Vitals
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -59,28 +58,18 @@ class NovaHealthWidget : AppWidgetProvider() {
         private fun views(context: Context, day: HealthDay): RemoteViews {
             val goal = ActivityRings.STEPS_GOAL
             val steps = day.steps
-            val percent = (steps * 100 / goal).coerceIn(0, 999)
-            val sleep = day.sleepHours?.let { "Сон ${hours(it)}" } ?: context.getString(R.string.widget_health_sleep_empty)
-            val pulse = day.pulse?.let { "Пульс $it" } ?: context.getString(R.string.widget_health_pulse_empty)
+            val sleep = HealthWidgetText.sleep(day.sleepHours, context.getString(R.string.widget_health_sleep_empty))
+            val pulse = HealthWidgetText.pulse(day.pulse, context.getString(R.string.widget_health_pulse_empty))
             return RemoteViews(context.packageName, R.layout.widget_health).apply {
-                setTextViewText(R.id.widget_health_steps, if (steps > 0) steps.toString() else "—")
-                setTextViewText(R.id.widget_health_percent, if (steps > 0) "$percent%" else "")
+                setTextViewText(
+                    R.id.widget_health_steps,
+                    HealthWidgetText.steps(steps, context.getString(R.string.widget_health_steps_empty)),
+                )
+                setTextViewText(R.id.widget_health_percent, HealthWidgetText.percent(steps, goal))
                 setProgressBar(R.id.widget_health_progress, goal, steps.coerceAtMost(goal), false)
                 setTextViewText(R.id.widget_health_sleep, sleep)
                 setTextViewText(R.id.widget_health_pulse, pulse)
                 setOnClickPendingIntent(R.id.widget_root, openIntent(context))
-            }
-        }
-
-        /** «7 ч 20 мин» — так же, как на экране здоровья. */
-        private fun hours(value: Double): String {
-            val total = Math.round(value * 60).toInt()
-            val h = total / 60
-            val m = total % 60
-            return when {
-                h == 0 -> "$m мин"
-                m == 0 -> "$h ч"
-                else -> "$h ч $m мин"
             }
         }
 
