@@ -72,6 +72,7 @@ import ai.nova.core.ai.AIConfig
 import ai.nova.core.ai.AIProviderFactory
 import ai.nova.core.ai.AIProviderType
 import ai.nova.core.assistant.Persona
+import ai.nova.core.auth.AuthState
 import ai.nova.core.backup.BackupCodec
 import ai.nova.core.model.Routine
 import ai.nova.desktop.AppVersion
@@ -863,6 +864,22 @@ private fun AiSection(c: DesktopContainer, s: ai.nova.desktop.DesktopSettings.Va
                 Text("Свободный разговор и сложные команды. Без AI Нова понимает команды сама, без интернета.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 2.dp))
             }
             ToggleSwitch(s.aiEnabled) { v -> c.settings.update { it.copy(aiEnabled = v) } }
+        }
+        val signedIn = c.auth.state.collectAsState().value is AuthState.SignedIn
+        if (signedIn && c.supabaseConfig().isConfigured) {
+            Row(Modifier.padding(top = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Облако Нова", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        if (s.novaCloud) "Ответы через сервер за пару секунд, как на телефоне. Локальная модель отдыхает."
+                        else "Считает локальная модель: медленнее, зато без интернета и без отправки наружу.",
+                        style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 2.dp),
+                    )
+                }
+                ToggleSwitch(s.novaCloud) { v ->
+                    c.settings.update { it.copy(novaCloud = v, aiEnabled = if (v) true else it.aiEnabled) }
+                }
+            }
         }
         Divider(Modifier.padding(vertical = 16.dp))
         Text("Провайдер", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(bottom = 6.dp))

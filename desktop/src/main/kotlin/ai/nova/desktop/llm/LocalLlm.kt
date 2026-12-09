@@ -5,6 +5,7 @@ import ai.nova.core.ai.AIProvider
 import ai.nova.core.ai.AIProviderFactory
 import ai.nova.core.ai.AIProviderType
 import ai.nova.core.ai.AIRequest
+import ai.nova.core.ai.AIResponse
 import ai.nova.core.ai.ChatMessage
 import ai.nova.core.ai.LocalChat
 import ai.nova.core.util.Logger
@@ -185,12 +186,19 @@ class LocalLlm(private val root: File) {
         val file = modelFile(model)
         if (!file.isFile) throw IllegalStateException("Файл модели не найден: ${file.name}")
         val free = ServerSocket(0).use { it.localPort }
-        val threads = Runtime.getRuntime().availableProcessors().coerceIn(2, 8)
+        val cores = Runtime.getRuntime().availableProcessors()
+        val threads = cores.coerceIn(2, 8)
+        // Генерация быстрее на физических ядрах, а разбор длинного промпта — на всех потоках.
+        val batchThreads = cores.coerceIn(2, 16)
         val command = listOf(
             exe.absolutePath,
             "-m", file.absolutePath,
             "-c", "4096",
+            // Один слот: разобранный системный промпт остаётся в кэше и не считается заново
+            // на каждой реплике. Для личного помощника параллельные ответы не нужны.
+            "--parallel", "1",
             "-t", threads.toString(),
+            "-tb", batchThreads.toString(),
             "--host", "127.0.0.1",
             "--port", free.toString(),
         )
@@ -264,8 +272,42 @@ class LocalLlm(private val root: File) {
         cached?.takeIf { it.first == key }?.let { return it.second }
         val cfg = AIConfig(AIProviderType.CUSTOM, "http://127.0.0.1:${st.port}/v1", st.model.fileName, apiKey = "", embeddingsEnabled = false)
         val provider = runCatching { AIProviderFactory.create(http, cfg) }.getOrNull() ?: return null
-        cached = key to provider
-        return provider
+        val wrapped = TrimmedProvider(provider)
+        cached = key to wrapped
+        return wrapped
+    }
+
+    /**
+     * Тот же провайдер, но с обрезанным промптом: движок иногда идёт в модель напрямую
+     * (разбор команды, запасной ответ), и без этого в неё уходят все сообщения разговора.
+     * 3–4 тысячи токенов на процессоре — это те самые десятки секунд ожидания.
+     */
+    private class TrimmedProvider(private val base: AIProvider) : AIProvider {
+        override val type: AIProviderType get() = base.type
+        override val model: String get() = base.model
+        override val supportsTools: Boolean get() = base.supportsTools
+        override val supportsVision: Boolean get() = base.supportsVision
+        override suspend fun listModels(): List<ai.nova.core.ai.ModelInfo> = base.listModels()
+
+        override suspend fun complete(request: AIRequest): AIResponse {
+            val system = trimSystem(request.system)
+            val last = request.messages.lastOrNull()
+            var budget = HISTORY_CHARS - (last?.content?.length ?: 0).coerceAtMost(LAST_CHARS)
+            val earlier = request.messages.dropLast(1).takeLast(8).reversed()
+                .takeWhile { m -> budget -= m.content.length; budget > 0 }.reversed()
+            val messages = (earlier + listOfNotNull(last)).map { m ->
+                ChatMessage(m.role, clean(m.content, if (m === last) LAST_CHARS else EARLIER_CHARS))
+            }
+            return base.complete(request.copy(system = system, messages = messages))
+        }
+
+        /** Сохраняет начало (правила) и конец (форма ответа и характер) длинного промпта. */
+        private fun trimSystem(s: String): String {
+            if (s.length <= SYSTEM_CHARS) return clean(s, SYSTEM_CHARS)
+            val head = s.take(SYSTEM_CHARS * 2 / 3)
+            val tail = s.takeLast(SYSTEM_CHARS / 3)
+            return clean(head + "\n" + tail, SYSTEM_CHARS)
+        }
     }
 
     /**
@@ -277,13 +319,37 @@ class LocalLlm(private val root: File) {
 
         override suspend fun reply(system: String, history: List<ChatMessage>, maxTokens: Int, onChunk: ((String) -> Unit)?): String? {
             val p = provider() ?: return null
+            // Промпт режем так же, как на телефоне: иначе на длинном разговоре в модель уходят
+            // тысячи токенов, и один ответ на процессоре занимает десятки секунд.
+            val trimmedSystem = clean(system, SYSTEM_CHARS)
+            val room = if (trimmedSystem.length > 2000) SHORT_HISTORY_CHARS else HISTORY_CHARS
+            val last = history.lastOrNull()
+            var budget = room - (last?.content?.length ?: 0).coerceAtMost(LAST_CHARS)
+            val earlier = history.dropLast(1).takeLast(8).reversed()
+                .takeWhile { m -> budget -= m.content.length; budget > 0 }.reversed()
+            val messages = (earlier + listOfNotNull(last)).map { m ->
+                ChatMessage(m.role, clean(m.content, if (m === last) LAST_CHARS else EARLIER_CHARS))
+            }
             val text = p.complete(
-                AIRequest(system = system, messages = history, jsonMode = false, maxTokens = maxTokens.coerceIn(16, 900)),
+                AIRequest(system = trimmedSystem, messages = messages, jsonMode = false, maxTokens = maxTokens.coerceIn(16, 900)),
             ).text.trim()
             if (text.isEmpty()) return null
             onChunk?.invoke(text)
             return text
         }
+    }
+
+    private companion object {
+        const val SYSTEM_CHARS = 3200
+        const val HISTORY_CHARS = 2400
+        const val LAST_CHARS = 1200
+        const val EARLIER_CHARS = 2000
+        const val SHORT_HISTORY_CHARS = 300
+
+        /** Убирает суррогаты и режет строку: длина в символах, а не в токенах — как на телефоне. */
+        fun clean(s: String, max: Int): String =
+            buildString { s.forEach { ch -> if (!Character.isSurrogate(ch)) append(ch) } }
+                .replace("<|", "< |").replace("|>", "| >").take(max)
     }
 
     fun close() {

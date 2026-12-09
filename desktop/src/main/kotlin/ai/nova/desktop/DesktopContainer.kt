@@ -228,12 +228,45 @@ class DesktopContainer(val dataDir: File = defaultDataDir()) {
     }
 
     @Volatile private var cached: Pair<String, AIProvider>? = null
+    @Volatile private var cloudLogged = false
 
-    /** Провайдер по текущим настройкам; null — AI выключен или не настроен. */
-    private fun aiProvider(): AIProvider? {
-        // Локальная модель в приоритете: она работает без интернета, ключей и ничего не отправляет наружу.
-        llm.provider()?.let { return it }
+    /**
+     * «Облако Нова» доступно: человек вошёл в аккаунт, сервер синхронизации настроен,
+     * и облако не выключено в настройках. Работает так же, как на телефоне.
+     */
+    fun cloudActive(): Boolean =
+        settings.value.aiEnabled && settings.value.novaCloud &&
+            auth.state.value is AuthState.SignedIn && supabaseConfig().isConfigured
+
+    /**
+     * Провайдер по текущим настройкам; null — AI выключен или не настроен.
+     *
+     * Облако в приоритете, как на телефоне: ответ приходит за пару секунд вместо десятков
+     * секунд разбора большого промпта локальной моделью на процессоре. Локальная модель
+     * остаётся запасным вариантом, когда человек не вошёл в аккаунт.
+     */
+    private suspend fun aiProvider(): AIProvider? {
         val s = settings.value
+        val cloud = if (cloudActive()) auth.accessToken()?.let { token ->
+            AIConfig(
+                AIProviderType.NOVA_CLOUD,
+                supabaseConfig().url.trimEnd('/') + "/functions/v1/ai-proxy",
+                "auto",
+                token,
+                embeddingsEnabled = false,
+            )
+        } else null
+        if (cloud != null) {
+            if (!cloudLogged) {
+                cloudLogged = true
+                Logger.i("Desktop", "AI: ответы через Облако Нова")
+            }
+            // При сбое облака цепочка пробует настроенного человеком провайдера, а не молчит.
+            val user = aiConfig(s).takeIf { s.aiEnabled && it.isComplete }
+            return AIProviderFactory.createChain(http, listOfNotNull(cloud, user))
+        }
+        // Без аккаунта считает локальная модель: работает без интернета и ключей.
+        llm.provider()?.let { return it }
         if (!s.aiEnabled) return null
         val cfg = aiConfig(s)
         if (!cfg.isComplete) return null
@@ -242,7 +275,7 @@ class DesktopContainer(val dataDir: File = defaultDataDir()) {
         return AIProviderFactory.createChain(http, listOf(cfg)).also { cached = key to it }
     }
 
-    val aiReady: Boolean get() = llm.ready || (settings.value.aiEnabled && aiConfig().isComplete)
+    val aiReady: Boolean get() = cloudActive() || llm.ready || (settings.value.aiEnabled && aiConfig().isComplete)
 
     /**
      * Короткое резюме длинного текста (расшифровка встречи). Отдельный запрос, а не диалог:
@@ -287,6 +320,17 @@ class DesktopContainer(val dataDir: File = defaultDataDir()) {
 
     // --- Движок -------------------------------------------------------------------
 
+    /**
+     * Локальная модель для движка. Когда работает «Облако Нова», движок не должен отвечать
+     * локально первым: иначе большой промпт снова уходит на процессор и ответ ждётся десятки секунд.
+     */
+    private val engineLocalChat: ai.nova.core.ai.LocalChat by lazy {
+        object : ai.nova.core.ai.LocalChat by llm.chat {
+            override val available: Boolean get() = !cloudActive() && llm.chat.available
+            override val canAnswerNow: Boolean get() = !cloudActive() && llm.chat.canAnswerNow
+        }
+    }
+
     /** Ядро агента: многошаговые задачи и найденные сущности переживают перезапуск. */
     private val agentCore = ai.nova.core.agent.AgentCore(store.agent, time)
 
@@ -299,7 +343,7 @@ class DesktopContainer(val dataDir: File = defaultDataDir()) {
         skills = Skills(skillHost, http, time),
         habits = Habits(store.habits, time),
         onPersona = { p -> settings.update { it.copy(persona = p.wire) } },
-        localChat = llm.chat,
+        localChat = engineLocalChat,
         research = research,
         web = webResearch,
         expensesBetween = { a, b -> store.expenses.between(a, b) },

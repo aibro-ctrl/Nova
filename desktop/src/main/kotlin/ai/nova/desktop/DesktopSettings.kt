@@ -35,6 +35,8 @@ class DesktopSettings(private val file: File) {
         val darkTheme: Boolean? = null,
         // --- AI
         val aiEnabled: Boolean = false,
+        /** «Облако Нова»: быстрые ответы через сервер, как на телефоне. Выключено — считает локальная модель. */
+        val novaCloud: Boolean = true,
         val aiProvider: String = "openai",
         val aiModel: String = "",
         val aiEndpoint: String = "",
@@ -185,6 +187,7 @@ class DesktopSettings(private val file: File) {
             p["persona"] = v.persona
             v.darkTheme?.let { p["darkTheme"] = it.toString() }
             p["aiEnabled"] = v.aiEnabled.toString()
+            p["novaCloud"] = v.novaCloud.toString()
             p["aiProvider"] = v.aiProvider
             p["aiModel"] = v.aiModel
             p["aiEndpoint"] = v.aiEndpoint
@@ -260,6 +263,7 @@ class DesktopSettings(private val file: File) {
             persona = p.getProperty("persona") ?: d.persona,
             darkTheme = p.getProperty("darkTheme")?.toBooleanStrictOrNull(),
             aiEnabled = p.getProperty("aiEnabled")?.toBooleanStrictOrNull() ?: d.aiEnabled,
+            novaCloud = p.getProperty("novaCloud")?.toBooleanStrictOrNull() ?: d.novaCloud,
             aiProvider = p.getProperty("aiProvider") ?: d.aiProvider,
             aiModel = p.getProperty("aiModel").orEmpty(),
             aiEndpoint = p.getProperty("aiEndpoint").orEmpty(),
