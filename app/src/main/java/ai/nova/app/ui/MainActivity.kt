@@ -212,7 +212,7 @@ class MainActivity : ComponentActivity() {
             // Только из нашего уведомления: другое приложение не знает секрет и не может запустить установку.
             ACTION_UPDATE -> if (intent.getStringExtra(EXTRA_TOKEN) == intentToken(this)) lifecycleScope.launch {
                 val info = container.updates.check() ?: return@launch
-                if (!container.updates.canInstall()) startActivity(container.updates.installPermissionIntent())
+                if (!container.updates.canInstall() && !container.updates.canInstallSilently()) startActivity(container.updates.installPermissionIntent())
                 else container.updates.downloadAndInstall(info)
             }
             // «Настройки приложения» из системных настроек телефона.

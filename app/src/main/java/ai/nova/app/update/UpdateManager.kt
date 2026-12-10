@@ -59,7 +59,11 @@ sealed interface UpdateState {
  * Первое обновление Android попросит подтвердить (и разрешить установку из Нова). После этого на Android 12+
  * Нова становится «источником установки» и следующие версии ставятся сами.
  */
-class UpdateManager(private val context: Context) {
+class UpdateManager(
+    private val context: Context,
+    /** Shizuku, если запущен: ставит обновление полностью в фоне, без экрана подтверждения. */
+    private val systemAccess: ai.nova.app.device.SystemAccess? = null,
+) {
     private val _state = MutableStateFlow<UpdateState>(UpdateState.Idle)
     val state: StateFlow<UpdateState> = _state.asStateFlow()
     private val mutex = Mutex()
@@ -79,6 +83,9 @@ class UpdateManager(private val context: Context) {
 
     fun installPermissionIntent(): Intent =
         Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+
+    /** Shizuku запущен и разрешён: обновление можно поставить полностью в фоне, без окна установщика. */
+    fun canInstallSilently(): Boolean = systemAccess?.shizukuGranted() == true
 
     suspend fun check(): UpdateInfo? = mutex.withLock {
         _state.value = UpdateState.Checking
@@ -101,7 +108,8 @@ class UpdateManager(private val context: Context) {
         try {
             val apk = withContext(Dispatchers.IO) { download(info) }
             _state.value = UpdateState.Installing(info)
-            withContext(Dispatchers.IO) { install(apk) }
+            val silent = withContext(Dispatchers.IO) { install(apk) }
+            if (silent) _state.value = UpdateState.UpToDate
             true
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
@@ -335,7 +343,9 @@ class UpdateManager(private val context: Context) {
         }
     }
 
-    private fun install(apk: File) {
+    private fun install(apk: File): Boolean {
+        // Shizuku ставит APK с правами ADB: ни экрана, ни нажатий. Обычное приложение так не может.
+        if (systemAccess?.installApk(apk) == true) return true
         val installer = context.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
             setAppPackageName(context.packageName)
@@ -356,6 +366,7 @@ class UpdateManager(private val context: Context) {
             )
             session.commit(status.intentSender)
         }
+        return false
     }
 
     fun schedulePeriodic() {
@@ -418,6 +429,9 @@ class UpdateInstallReceiver : BroadcastReceiver() {
                     .setAutoCancel(true)
                     .build()
                 Notifications.notifySafely(context, UPDATE_NOTIFICATION_ID, n)
+            } else {
+                // Окно установщика открылось — спецвозможности Нова нажимают «Установить» сами.
+                ai.nova.app.device.NovaAccessibilityService.current?.autoConfirmPackageInstall()
             }
             return
         }
@@ -436,7 +450,7 @@ class UpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         c.awaitReady()
         if (!c.settings.current().autoUpdate) return Result.success()
         val info = c.updates.check() ?: return Result.success()
-        if (!c.updates.canInstall()) {
+        if (!c.updates.canInstall() && !c.updates.canInstallSilently()) {
             // Разрешения на установку ещё нет — просто сообщаем о новой версии.
             val open = PendingIntent.getActivity(
                 applicationContext, 8,

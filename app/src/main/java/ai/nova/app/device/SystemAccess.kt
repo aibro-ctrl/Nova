@@ -13,6 +13,7 @@ import ai.nova.app.assist.NovaRecognitionService
 import ai.nova.app.assist.NovaVoiceInteractionService
 import ai.nova.core.util.Logger
 import kotlinx.coroutines.Dispatchers
+import java.io.File
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import rikka.shizuku.Shizuku
@@ -151,11 +152,36 @@ class SystemAccess(private val context: Context) {
     /** Значение для `sh -c` в одинарных кавычках: `$` в имени вложенного класса чужой службы («Outer$Inner») не должен раскрываться. */
     private fun quote(value: String): String = "'" + value.replace("'", "'\\''") + "'"
 
-    /** Команда оболочки с правами ADB через Shizuku; null — ошибка. */
-    private fun shell(command: String): String? = runCatching {
+    /**
+     * Тихая установка APK через Shizuku: без экрана подтверждения и без нажатий.
+     * Нужны запущенный Shizuku и выданное Нова разрешение; иначе возвращаем false и остаётся обычный PackageInstaller.
+     */
+    fun installApk(apk: File): Boolean {
+        if (!shizukuGranted()) return false
+        return runCatching {
+            val process = shizukuProcess(
+                "cat > /data/local/tmp/nova-update.apk && " +
+                    "pm install -r --user 0 /data/local/tmp/nova-update.apk; " +
+                    "rm -f /data/local/tmp/nova-update.apk",
+            ) ?: return false
+            apk.inputStream().use { input -> process.outputStream.use { input.copyTo(it, 64 * 1024) } }
+            val out = process.inputStream.bufferedReader().readText() + process.errorStream.bufferedReader().readText()
+            val code = process.waitFor()
+            Logger.i(TAG, "Тихая установка через Shizuku: $code ${out.take(300)}")
+            code == 0 && out.contains("Success")
+        }.onFailure { Logger.w(TAG, "Тихая установка не удалась", it) }.getOrDefault(false)
+    }
+
+    /** Процесс оболочки с правами ADB через Shizuku; null — Shizuku не дал доступ. */
+    private fun shizukuProcess(command: String): Process? = runCatching {
         val method = Shizuku::class.java.getDeclaredMethod("newProcess", Array<String>::class.java, Array<String>::class.java, String::class.java)
         method.isAccessible = true
-        val process = method.invoke(null, arrayOf("sh", "-c", command), null, null) as Process
+        method.invoke(null, arrayOf("sh", "-c", command), null, null) as Process
+    }.onFailure { Logger.w(TAG, "Процесс Shizuku не создан", it) }.getOrNull()
+
+    /** Команда оболочки с правами ADB через Shizuku; null — ошибка. */
+    private fun shell(command: String): String? = runCatching {
+        val process = shizukuProcess(command) ?: return null
         val out = process.inputStream.bufferedReader().readText() + process.errorStream.bufferedReader().readText()
         val code = process.waitFor()
         Logger.i(TAG, "$command → $code ${out.take(200)}")

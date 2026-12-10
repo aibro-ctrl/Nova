@@ -416,7 +416,7 @@ class AppContainer(private val context: Context) {
     /** Команды телефону (таймер, будильник, приложения, звонки…); запасной таймер — напоминание Нова. */
     val launcher = ai.nova.app.device.BackgroundLauncher(context)
     val systemAccess = ai.nova.app.device.SystemAccess(context)
-    val updates = ai.nova.app.update.UpdateManager(context)
+    val updates = ai.nova.app.update.UpdateManager(context, systemAccess)
     val appLock = ai.nova.app.security.AppLock(context)
     val appAccess = ai.nova.app.device.AppAccess(context) { settings.settings.value }
     val permissions = ai.nova.app.device.PermissionBroker(context)

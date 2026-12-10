@@ -14,7 +14,6 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.VerifiedUser
-import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -32,18 +31,14 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ai.nova.app.AppContainer
 import ai.nova.app.ui.components.Group
 import ai.nova.app.ui.components.GroupDivider
+import ai.nova.app.ui.components.Hint
 import ai.nova.app.ui.components.NovaScreen
 import ai.nova.app.ui.components.RowItem
 import ai.nova.app.ui.components.SectionLabel
 import ai.nova.app.ui.components.SwitchItem
-import ai.nova.app.ui.components.ValueItem
 import ai.nova.app.ui.components.UpdateCard
-import ai.nova.app.update.UpdateState
 import ai.nova.app.ui.components.rememberResumeTick
 import kotlinx.coroutines.launch
-import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 
 // ------------------------------------------------------------------ О приложении
 
@@ -60,7 +55,6 @@ private sealed interface CheckState {
 @Composable
 internal fun AboutPage(c: AppContainer, onBack: () -> Unit) {
     val s by c.settings.settings.collectAsStateWithLifecycle()
-    val update by c.updates.state.collectAsStateWithLifecycle()
     val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     NovaScreen(title = "О приложении", onBack = onBack) {
@@ -76,8 +70,6 @@ internal fun AboutPage(c: AppContainer, onBack: () -> Unit) {
                     icon = Icons.Rounded.AutoAwesome,
                     onClick = { whatsNew = true },
                 )
-                GroupDivider()
-                ValueItem("Версия", c.updates.currentVersion)
                 GroupDivider()
                 // Исходники открыты: сборка с изменённым кодом может выглядеть как Нова. Настоящая — только с этим отпечатком.
                 val fingerprint = remember { ai.nova.app.security.AppSignature.fingerprint(appContext) }
@@ -147,6 +139,10 @@ internal fun AboutPage(c: AppContainer, onBack: () -> Unit) {
                 SwitchItem("Обновлять автоматически", "Проверять раз в 12 часов, скачивать и устанавливать новые версии", s.autoUpdate) { v ->
                     scope.launch { c.settings.setAutoUpdate(v) }
                 }
+                Hint(
+                    "С запущенным Shizuku обновление ставится полностью в фоне. Без него Android один раз спросит разрешение, " +
+                        "а окно установки Нова подтвердит сама, если включены спецвозможности.",
+                )
                 GroupDivider()
                 var mirror by remember { mutableStateOf(c.updates.mirror) }
                 var editMirror by remember { mutableStateOf(false) }
@@ -164,20 +160,6 @@ internal fun AboutPage(c: AppContainer, onBack: () -> Unit) {
                         onDismiss = { editMirror = false },
                     ) { v -> mirror = v; c.updates.mirror = v; editMirror = false }
                 }
-                GroupDivider()
-                RowItem(
-                    title = "Проверить обновления",
-                    subtitle = when (val u = update) {
-                        UpdateState.Checking -> "Проверяю…"
-                        UpdateState.UpToDate -> "Установлена последняя версия"
-                        is UpdateState.Error -> u.message
-                        else -> c.updates.lastCheckedAt.takeIf { it > 0 }?.let {
-                            "Проверено " + DateTimeFormatter.ofPattern("d MMM, HH:mm", java.util.Locale.forLanguageTag("ru")).withZone(ZoneId.systemDefault()).format(java.time.Instant.ofEpochMilli(it))
-                        }
-                    },
-                    icon = Icons.Rounded.SystemUpdate,
-                    onClick = { scope.launch { c.updates.check() } },
-                )
             }
             if (whatsNew) {
                 ai.nova.app.ui.components.WhatsNewSheet(ai.nova.app.ui.Changelog.releases) {

@@ -441,6 +441,45 @@ class NovaAccessibilityService : AccessibilityService() {
         return found
     }
 
+    /**
+     * Автоматически подтвердить установку/обновление APK в системном окне.
+     *
+     * Обычное приложение Android не может поставить обновление совсем без экрана. Но если спецвозможности
+     * Нова включены, она сама нажимает «Установить»/«Обновить» в установщике. При наличии Shizuku установка
+     * идёт ещё раньше — вообще без этого окна (см. SystemAccess.installApk).
+     */
+    fun autoConfirmPackageInstall(timeoutMs: Long = 25_000) {
+        val deadline = SystemClock.uptimeMillis() + timeoutMs
+        val poll = object : Runnable {
+            override fun run() {
+                val root = rootInActiveWindow
+                val pkg = root?.packageName?.toString().orEmpty()
+                if (root != null && pkg.contains("packageinstaller", ignoreCase = true)) {
+                    findInstallConfirmButton(root)?.let { clickNode(it) }
+                }
+                if (SystemClock.uptimeMillis() < deadline) handler.postDelayed(this, 400)
+            }
+        }
+        handler.postDelayed(poll, 700)
+    }
+
+    private fun findInstallConfirmButton(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        var found: AccessibilityNodeInfo? = null
+        fun walk(node: AccessibilityNodeInfo?, depth: Int) {
+            if (node == null || depth > 40 || found != null) return
+            if (node.isVisibleToUser) {
+                val label = (node.text ?: node.contentDescription)?.toString()?.trim()?.lowercase().orEmpty()
+                if (label in INSTALL_CONFIRM_LABELS) {
+                    found = node
+                    return
+                }
+            }
+            for (i in 0 until node.childCount) walk(node.getChild(i), depth + 1)
+        }
+        walk(root, 0)
+        return found
+    }
+
     /** Нажать узел: сначала обычным действием, если он не кликабельный — по координатам центра. */
     private fun clickNode(node: AccessibilityNodeInfo): Boolean {
         var current: AccessibilityNodeInfo? = node
@@ -485,6 +524,12 @@ class NovaAccessibilityService : AccessibilityService() {
         private const val TELEGRAM_PKG = "org.telegram.messenger"
         private const val TELEGRAM_TIMEOUT_MS = 25_000L
         private const val TELEGRAM_POLL_MS = 300L
+
+        /** Кнопки установщика Android: только подтверждение, «Отмена» сюда не входит. */
+        private val INSTALL_CONFIRM_LABELS = setOf(
+            "установить", "обновить", "install", "update",
+            "всё равно установить", "все равно установить", "install anyway", "обновить все равно",
+        )
 
         @Volatile private var instance: NovaAccessibilityService? = null
 
