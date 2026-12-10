@@ -42,6 +42,8 @@ sealed interface SkillCommand {
     /** «Поставь лайк на песню X» — лайк ставится в приложении, Нова только открывает песню. */
     data class MusicLike(val query: String?) : SkillCommand
     data object FindPhone : SkillCommand
+    /** «Какая модель сейчас используется» — вопрос о настройках, а не о научном понятии. */
+    data object ModelInfo : SkillCommand
     /** «Где я?» — адрес по геолокации до улицы и дома. */
     data object WhereAmI : SkillCommand
     data object TimersLeft : SkillCommand
@@ -102,6 +104,7 @@ object SkillPhrases {
     fun parse(text: String, today: LocalDate, assistantName: String = "Нова", money: Boolean = true): SkillCommand? {
         val t = norm(text)
         if (t.isEmpty()) return null
+        if (modelQuestion(t)) return SkillCommand.ModelInfo
         profile(t, text)?.let { return it }
         places(t, text)?.let { return it }
         productWatch(t, text)?.let { return it }
@@ -592,6 +595,9 @@ object SkillPhrases {
     /** Названия музыкальных приложений в конце фразы: «включи песню Кино в Яндекс Музыке». */
     private const val MUSIC_APP = """(?:яндекс\s*музык\S*|яндекс\s*мьюзик\S*|yandex\s*music|яндекс|спотифа\S*|spotify|звук\S*|вк\s*музык\S*|вконтакте|ютуб\s*музык\S*|youtube\s*music)"""
 
+    /** Только музыкальные сервисы (без голых «яндекс» и «вконтакте») — для «открой …». */
+    private const val MUSIC_SERVICE = """(?:яндекс\s*музык\S*|яндекс\s*мьюзик\S*|yandex\s*music|спотифа\S*|spotify|звук\S*|вк\s*музык\S*|ютуб\s*музык\S*|youtube\s*music)"""
+
     private val PLAY_VERB = rx("""^(?:включи|поставь|запусти|вруби|врубай|сыграй|проиграй|найди|поищи|хочу\s+(?:послушать|услышать)|давай)(?:\s+|$)""")
     private val TRACK_WORD = rx("""^(?:мне\s+)?(?:песню|песенку|трек|композицию|музыку|музычку|музон|что-нибудь)(?:\s+|$)""")
 
@@ -608,7 +614,20 @@ object SkillPhrases {
         }
     }
 
+    /** «Какая модель используется», «на какой модели работаешь» — про настройки, не про слово «модель». */
+    private fun modelQuestion(t: String): Boolean =
+        rx("""^(?:а\s+)?(?:какая|какой|какую|на\s+какой)\s+(?:сейчас\s+)?(?:у\s+тебя\s+)?модел\w*\s+(?:сейчас\s+)?(?:используется|используешь|используете|работает|работаешь|стоит|подключен\w*|задействован\w*)""")
+            .containsMatchIn(t) ||
+            rx("""^(?:на\s+какой|какой)\s+модел\w*\s+ты\s+(?:работаешь|сидишь|отвечаешь)""").containsMatchIn(t)
+
     fun music(t: String): SkillCommand? {
+        // «открой звук», «открой Яндекс Музыку» — это сервис, а не системные настройки звука
+        // Windows: раньше «открой звук» уводило в параметры. Берём только сами музыкальные
+        // сервисы, чтобы «открой вконтакте» осталось обычным открытием приложения.
+        // «запусти …» не трогаем: это открытие приложения (его ждёт корпус команд телефона).
+        rx("""^открой\s+(?:мне\s+)?(?:приложение\s+)?($MUSIC_SERVICE)$""").find(t)?.let { m ->
+            musicApp(m.groupValues[1])?.let { return SkillCommand.MusicPlay(null, it) }
+        }
         // «найди текст песни Кино», «аккорды к песне Кино — Группа крови»
         rx("""^(?:найди|поищи|покажи|дай|подскажи|открой|где)?\s*(?:мне\s+)?(?:аккорды|аккорд)\s*(?:к\s+|для\s+)?(?:песне|песни|треку|трека)?\s*(.+)$""").find(t)?.let { m ->
             trackQuery(m.groupValues[1])?.let { return SkillCommand.MusicText(it, chords = true) }

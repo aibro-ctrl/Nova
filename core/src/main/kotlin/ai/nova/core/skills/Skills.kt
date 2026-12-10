@@ -414,7 +414,7 @@ class Skills(
         is SkillCommand.Greet -> SkillAccess.PRIVATE
         // Подробности новости — это открытые новости, не личные данные: читаем и на блокировке.
         is SkillCommand.NewsDetails -> SkillAccess.PUBLIC
-        SkillCommand.AskName, SkillCommand.AskAge -> SkillAccess.VIEW
+        SkillCommand.AskName, SkillCommand.AskAge, SkillCommand.ModelInfo -> SkillAccess.VIEW
         is SkillCommand.SetName, is SkillCommand.SetCity, is SkillCommand.PlaceRemind,
         is SkillCommand.SetBirthday, is SkillCommand.SetAge -> SkillAccess.CREATE
         is SkillCommand.RadioPlay, SkillCommand.RadioStop, SkillCommand.RadioNext, is SkillCommand.MusicPlay,
@@ -502,6 +502,10 @@ class Skills(
                 },
             )
         }
+        // «Какая модель сейчас используется» — ответ о настройках, а не словарная статья о слове «модель».
+        SkillCommand.ModelInfo -> SkillOutcome.Say(
+            host.modelInfo() ?: "Сейчас я отвечаю на устройстве без модели. Подключите Облако Нова или локальную модель в настройках AI.",
+        )
         is SkillCommand.SetCity -> {
             val resolved = orNull { weatherService?.findPlace(cmd.city)?.name } ?: cmd.city
             host.setCity(resolved)

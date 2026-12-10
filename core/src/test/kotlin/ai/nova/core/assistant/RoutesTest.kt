@@ -110,6 +110,18 @@ class RoutesTest {
     @Test fun mapsAppFromSpeech() {
         assertEquals(MapsApp.TWOGIS, navigate("построй маршрут до дома в 2ГИС")?.app)
         assertEquals("дом", navigate("построй маршрут до дома в 2ГИС")?.destination)
+        // Голосом «2 гис» звучит как «два гис»: раньше «в два» читалось как время и уходило в напоминания.
+        assertEquals(MapsApp.TWOGIS, navigate("найди ближайший шаурму в два гис")?.app)
+        assertEquals(MapsApp.TWOGIS, navigate("покажи блишайшую шаурму в две гис")?.app)
+    }
+
+    @Test fun nearbyFoodIsAMapNotANoteOrReminder() {
+        // «найди ближайшую шаурму» открывала карту, а с уточнением «в два гис» — ставила напоминание на 02:00.
+        assertEquals("шаурма", destination("найди ближайшую шаурму"))
+        assertEquals("шаурма", destination("покажи блишайшую шаурму в 2 гис"))
+        assertEquals("шаурма", destination("найди ближайший шаурму в два гис"))
+        val plan = parse("покажи блишайшую шаурму в 2 гис")
+        assertEquals(true, plan?.actions?.singleOrNull() is AssistantAction.Device, plan?.reply)
     }
 
     @Test fun routeWithoutPlaceAsksWhere() {

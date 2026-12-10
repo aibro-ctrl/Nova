@@ -161,6 +161,35 @@ class DesktopContainer(val dataDir: File = defaultDataDir()) {
             settings.update { it.copy(ageYears = years ?: 0, birthday = if (years != null) "" else it.birthday) }
 
         /**
+         * Музыка на компьютере: телефонных приложений здесь нет, поэтому названное приложение
+         * открываем его сайтом, а без названия — источником из настроек (папка, Звук, Яндекс Музыка).
+         */
+        override suspend fun playDeviceMusic(query: String, app: ai.nova.core.skills.MusicApp?): Pair<String, Boolean> =
+            if (app != null) music.playIn(app, query) else music.play(query)
+
+        /** «Какая модель используется»: на компьютере источников три — облако, локальная и ключ человека. */
+        override fun modelInfo(): String {
+            val s = settings.value
+            if (cloudActive()) {
+                val model = s.aiModel.ifBlank { "auto" }
+                return "Сейчас отвечает Облако Нова — облачная модель «$model» на сервере Нова. " +
+                    "Локальная модель остаётся запасной, если облако недоступно."
+            }
+            if (s.localModelOn) {
+                val model = LocalModels.byId(s.localModelId, customModels)
+                if (llm.modelDownloaded(model)) {
+                    return "Сейчас отвечает локальная модель ${model.title} на этом компьютере — без интернета и ключей."
+                }
+            }
+            val cfg = aiConfig(s)
+            if (s.aiEnabled && cfg.isComplete) {
+                val model = cfg.model
+                return "Сейчас отвечает ${cfg.type.title}, модель $model."
+            }
+            return "Модель сейчас не подключена: включите Облако Нова или локальную модель в настройках AI."
+        }
+
+        /**
          * Страницу поиска компьютер сам не открывает: человек просил список товаров, а не новое окно
          * браузера с чужой страницей. Ссылка остаётся нажимаемой в ответе — открывает её он сам.
          */

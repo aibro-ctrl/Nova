@@ -1,5 +1,6 @@
 package ai.nova.desktop
 
+import ai.nova.core.skills.MusicApp
 import java.io.File
 
 /**
@@ -43,14 +44,37 @@ class MusicPlayer(
      * «Включи песню X» — по источнику из настроек.
      * Возвращает фразу для ответа и [ok] — получилось ли.
      */
-    fun play(query: String): Pair<String, Boolean> {
-        val source = MusicSource.of(settings().musicSource)
+    fun play(query: String, source: MusicSource = MusicSource.of(settings().musicSource)): Pair<String, Boolean> {
         val q = query.trim()
         return when (source) {
             MusicSource.ZVUK -> web("https://zvuk.com/search?query=" + enc(q), "Звук", q, "https://zvuk.com/collection")
             MusicSource.YANDEX -> web("https://music.yandex.ru/search?text=" + enc(q), "Яндекс Музыке", q, "https://music.yandex.ru")
             MusicSource.FOLDER -> local(q)
         }
+    }
+
+    /**
+     * «Включи … в Яндекс Музыке / Звуке»: на компьютере приложения заменяет сайт сервиса
+     * в браузере. Остальные сервисы тоже открываем сайтом — так человек слышит то, что просил,
+     * а не источник из настроек.
+     */
+    fun playIn(app: MusicApp, query: String): Pair<String, Boolean> {
+        val q = query.trim()
+        val url = if (q.isEmpty()) appHome(app) else app.webUrl(enc(q))
+        val phrase = if (q.isEmpty()) {
+            "Открываю ${app.title} в браузере."
+        } else {
+            "Ищу «$q» — ${app.title} откроется в браузере."
+        }
+        return if (browse(url)) phrase to true else "Не получилось открыть браузер." to false
+    }
+
+    private fun appHome(app: MusicApp): String = when (app) {
+        MusicApp.ZVUK -> "https://zvuk.com/collection"
+        MusicApp.YANDEX -> "https://music.yandex.ru"
+        MusicApp.SPOTIFY -> "https://open.spotify.com"
+        MusicApp.VK -> "https://vk.com/audio"
+        MusicApp.YOUTUBE -> "https://music.youtube.com"
     }
 
     /** «Включи мою музыку» — открыть сам источник, ничего не ища. */

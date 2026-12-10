@@ -4,6 +4,7 @@ import ai.nova.core.assistant.DeviceCommand
 import ai.nova.core.assistant.DeviceController
 import ai.nova.core.assistant.DeviceResult
 import ai.nova.core.assistant.GlobalAction
+import ai.nova.core.assistant.MapsApp
 import ai.nova.core.assistant.MediaAction
 import ai.nova.core.assistant.NoopReminderScheduler
 import ai.nova.core.assistant.RelaxKind
@@ -14,6 +15,7 @@ import ai.nova.core.assistant.VolumeChange
 import ai.nova.core.data.LocalStore
 import ai.nova.core.model.Recurrence
 import ai.nova.core.nlp.RuTokenizer
+import ai.nova.core.skills.MusicApp
 import ai.nova.core.util.Logger
 import ai.nova.core.util.TimeSource
 import com.sun.jna.Library
@@ -82,13 +84,23 @@ class DesktopDevice(
 
     private fun enc(s: String) = URLEncoder.encode(s, Charsets.UTF_8)
 
+    /**
+     * Карты на компьютере — 2ГИС: у него полный справочник и поиск по слову. Яндекс Карты
+     * больше не открываем даже если их назвали: в Нове на ПК осталась только Яндекс Музыка.
+     * Google Карты — если человек явно попросил именно их.
+     */
+    private fun mapsUrl(command: DeviceCommand.Navigate): String = when (command.app) {
+        MapsApp.GOOGLE -> "https://www.google.com/maps/search/?api=1&query=" + enc(command.destination)
+        else -> "https://2gis.ru/search/" + enc(command.destination)
+    }
+
     override suspend fun perform(command: DeviceCommand): DeviceResult = when (command) {
         is DeviceCommand.OpenUrl -> {
             val url = command.url.let { if (it.startsWith("http://") || it.startsWith("https://")) it else "https://$it" }
             if (browse(url)) DeviceResult("Открываю ${command.url}.") else DeviceResult("Не получилось открыть браузер.", ok = false)
         }
         is DeviceCommand.WebSearch ->
-            if (browse("https://yandex.ru/search/?text=" + enc(command.query))) DeviceResult("Ищу «${command.query}».") else DeviceResult("Не получилось открыть браузер.", ok = false)
+            if (browse("https://www.google.com/search?q=" + enc(command.query))) DeviceResult("Ищу «${command.query}».") else DeviceResult("Не получилось открыть браузер.", ok = false)
         is DeviceCommand.Telegram -> {
             val sent = telegram.send(command.who, command.text)
             if (sent.ok) {
@@ -97,8 +109,10 @@ class DesktopDevice(
                 DeviceResult(sent.error ?: "Не получилось отправить в Telegram.", ok = false)
             }
         }
-        is DeviceCommand.Navigate ->
-            if (browse("https://yandex.ru/maps/?text=" + enc(command.destination))) DeviceResult("Открываю карту: ${command.destination}.") else DeviceResult("Не получилось открыть карту.", ok = false)
+        is DeviceCommand.Navigate -> {
+            val service = if (command.app == MapsApp.GOOGLE) "Google Картах" else "2ГИС"
+            if (browse(mapsUrl(command))) DeviceResult("Ищу «${command.destination}» в $service.") else DeviceResult("Не получилось открыть карту.", ok = false)
+        }
         is DeviceCommand.Play -> {
             // Музыка уходит в выбранный источник (папка, Звук, Яндекс Музыка), видео — на YouTube.
             val player = music
@@ -164,6 +178,13 @@ class DesktopDevice(
     private fun openApp(raw: String): DeviceResult {
         val name = RuTokenizer.normalize(raw).trim()
         if (name.isEmpty()) return DeviceResult("Какую программу открыть?", ok = false)
+        // Музыкальные сервисы на ПК — это сайты в браузере. Без этой ветки «запусти Яндекс Музыку»
+        // открывало локальную папку «Музыка», а «запусти Звук» — параметры звука Windows.
+        musicService(name)?.let { app ->
+            val player = music ?: return DeviceResult("Музыка на компьютере не настроена.", ok = false)
+            val (phrase, ok) = player.playIn(app, "")
+            return DeviceResult(phrase, ok = ok)
+        }
         BUILT_IN.entries.firstOrNull { (keys, _) -> keys.any { name.contains(it) } }?.let { (_, target) ->
             val ok = when {
                 target.startsWith("dir:") -> open(folder(target.removePrefix("dir:")))
@@ -179,6 +200,16 @@ class DesktopDevice(
             wanted.any { title.contains(it) }
         }?.let { lnk -> if (open(lnk)) return DeviceResult("Открываю ${lnk.nameWithoutExtension}.") }
         return DeviceResult("Не нашла программу «${raw.trim()}» в меню «Пуск». Назовите её так, как она там подписана.", ok = false)
+    }
+
+    /** Названный музыкальный сервис; null — это обычная программа или папка. */
+    private fun musicService(name: String): MusicApp? = when {
+        name.contains("яндекс музыка") || name.contains("яндекс музык") || name.contains("yandex music") -> MusicApp.YANDEX
+        name.contains("звук") -> MusicApp.ZVUK
+        name.contains("спотифай") || name.contains("spotify") -> MusicApp.SPOTIFY
+        name.contains("вк музыка") || name.contains("вк музык") || name.contains("vk музыка") -> MusicApp.VK
+        name.contains("ютуб музыка") || name.contains("ютуб музык") || name.contains("youtube music") -> MusicApp.YOUTUBE
+        else -> null
     }
 
     private fun folder(key: String): File = when (key) {
@@ -356,12 +387,15 @@ class DesktopDevice(
             listOf("картинки", "изображения", "фотографии", "фото") to "dir:pictures",
             listOf("музыка", "музыку") to "dir:music",
             listOf("видео") to "dir:videos",
-            listOf("браузер", "интернет") to "https://ya.ru",
+            listOf("браузер", "интернет") to "https://www.google.com",
             listOf("почту", "почта") to "mailto:",
             listOf("камеру", "камера") to "microsoft.windows.camera:",
             listOf("часы", "секундомер") to "ms-clock:",
             listOf("магазин", "microsoft store") to "ms-windows-store:",
-            listOf("карты", "карту") to "https://yandex.ru/maps/",
+            // Карты на ПК — только 2ГИС (и Google, если попросили явно). Яндекс Карты не открываем.
+            listOf("2гис", "2 гис", "два гис", "дубльгис", "2gis", "яндекс карт", "yandex maps") to "https://2gis.ru",
+            listOf("гугл карт", "google карт", "google maps") to "https://www.google.com/maps",
+            listOf("карты", "карту") to "https://2gis.ru",
         )
 
         /** Русские названия программ → как они подписаны в меню «Пуск». */

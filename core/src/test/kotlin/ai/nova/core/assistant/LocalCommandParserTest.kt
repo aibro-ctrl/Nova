@@ -131,4 +131,12 @@ class LocalCommandParserTest {
         assertEquals(1, LocalCommandParser.ordinal("вторую", 3))
         assertEquals(2, LocalCommandParser.ordinal("последнюю", 3))
     }
+
+    @Test fun greetingByName() {
+        // Раньше «скажи привет Егор» уходило модели и отвечало просто «Егор!».
+        val plan = assertNotNull(p.parse("скажи привет егор", now, zone))
+        assertTrue(plan.reply.contains("Привет", ignoreCase = true), plan.reply)
+        assertTrue(plan.reply.contains("Егор", ignoreCase = true), plan.reply)
+        assertTrue(plan.actions.isEmpty())
+    }
 }

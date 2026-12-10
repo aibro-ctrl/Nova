@@ -55,6 +55,40 @@ class ProvidersTest {
         assertFalse(bodies[1].contains("\"max_tokens\""), bodies[1])
     }
 
+    @Test fun localServerKeepsRequestedTokenLimit() = runTest {
+        // Локальному серверу облачные 1024 не нужны: prompt + max_tokens должны влезть в контекст.
+        val bodies = ArrayList<String>()
+        val http = HttpClient(MockEngine { r ->
+            bodies += (r.body as TextContent).text
+            respond("""{"choices":[{"message":{"content":"ok"}}]}""", HttpStatusCode.OK, json)
+        })
+        OpenAiCompatibleProvider(http, AIConfig(AIProviderType.CUSTOM, "http://127.0.0.1:8080/v1", "llama", ""))
+            .complete(AIRequest("s", listOf(ChatMessage(ChatMessage.Role.USER, "привет")), maxTokens = 200))
+        assertTrue(bodies.single().contains("\"max_tokens\":200"), bodies.single())
+        assertFalse(bodies.single().contains("\"max_tokens\":1024"), bodies.single())
+    }
+
+    @Test fun consecutiveRolesAreMergedForStrictServers() = runTest {
+        // llama-server требует строгого чередования user/assistant: иначе 400 и «модель не ответила».
+        var body = ""
+        val http = HttpClient(MockEngine { r ->
+            body = (r.body as TextContent).text
+            respond("""{"choices":[{"message":{"content":"ok"}}]}""", HttpStatusCode.OK, json)
+        })
+        val messages = listOf(
+            ChatMessage(ChatMessage.Role.USER, "раз"),
+            ChatMessage(ChatMessage.Role.USER, "два"),
+            ChatMessage(ChatMessage.Role.ASSISTANT, "три"),
+            ChatMessage(ChatMessage.Role.ASSISTANT, "четыре"),
+            ChatMessage(ChatMessage.Role.USER, "пять"),
+        )
+        OpenAiCompatibleProvider(http, AIConfig(AIProviderType.CUSTOM, "http://127.0.0.1:8080/v1", "llama", ""))
+            .complete(AIRequest("s", messages))
+        assertEquals(2, Regex("\"role\":\"user\"").findAll(body).count(), body)
+        assertEquals(1, Regex("\"role\":\"assistant\"").findAll(body).count(), body)
+        assertTrue(body.contains("раз\\n\\nдва") && body.contains("три\\n\\nчетыре"), body)
+    }
+
     /** Каталог провайдеров: у каждого есть модель по умолчанию, она же в подсказках, без повторов и мусора. */
     @Test fun providerCatalogueIsConsistent() {
         AIProviderType.entries

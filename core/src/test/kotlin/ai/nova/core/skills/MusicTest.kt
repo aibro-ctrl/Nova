@@ -151,4 +151,20 @@ class MusicTest {
         // «поставь таймер» — не лайк.
         assertNull(SkillPhrases.parse("поставь таймер на 5 минут", LocalDate.of(2026, 9, 25), "Нова") as? SkillCommand.MusicLike)
     }
+
+    @Test
+    fun `открой звук открывает сервис, а не настройки`() {
+        val sound = assertIs<SkillCommand.MusicPlay>(SkillPhrases.parse("открой звук", today))
+        assertNull(sound.query)
+        assertEquals(MusicApp.ZVUK, sound.app)
+        assertEquals(MusicApp.YANDEX, assertIs<SkillCommand.MusicPlay>(SkillPhrases.parse("открой яндекс музыку", today)).app)
+    }
+
+    @Test
+    fun `вопрос о модели - это настройки, а не словарная статья`() {
+        assertIs<SkillCommand.ModelInfo>(SkillPhrases.parse("какая модель сейчас используется", today))
+        assertIs<SkillCommand.ModelInfo>(SkillPhrases.parse("на какой модели ты работаешь", today))
+        // Обычный вопрос о моделях одежды остаётся вопросом.
+        assertNull(SkillPhrases.parse("какая модель джинсов лучше", today) as? SkillCommand.ModelInfo)
+    }
 }

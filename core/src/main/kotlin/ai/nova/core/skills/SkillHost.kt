@@ -79,11 +79,21 @@ interface SkillHost {
      * [query] пустой — просто открыть приложение.
      */
     suspend fun playInMusicApp(query: String, app: MusicApp): Boolean = false
+    /**
+     * Музыка на устройстве, где нет телефонных приложений (компьютер): своя папка или сервис
+     * в браузере. [app] — названное человеком приложение, null — источник из настроек.
+     * Пустой [query] — просто открыть источник. null — платформа так не умеет, и работает
+     * телефонная логика ниже.
+     */
+    suspend fun playDeviceMusic(query: String, app: MusicApp?): Pair<String, Boolean>? = null
     /** Музыка Нова на паузе — продолжаем её, а не открываем приложение. */
     fun resumeMusic(): Boolean = false
     /** Музыкальное приложение, выбранное в прошлый раз («включи музыку» в каком приложении). */
     fun musicApp(): MusicApp? = null
     fun rememberMusicApp(app: MusicApp) {}
+
+    /** Какая модель сейчас отвечает (облако, локальная, ключ человека) — платформа знает точнее. */
+    fun modelInfo(): String? = null
 
     /** Громкий сигнал «я здесь». */
     suspend fun ringPhone(): Boolean = false

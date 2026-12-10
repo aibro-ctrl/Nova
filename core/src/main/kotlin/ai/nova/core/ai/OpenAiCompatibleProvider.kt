@@ -71,15 +71,37 @@ class OpenAiCompatibleProvider(
         return config.type in setOf(AIProviderType.OPENAI, AIProviderType.OPENROUTER) && reasoning
     }
 
+    /**
+     * Приводит историю к тому виду, который принимают все серверы: без пустых реплик,
+     * без двух подряд user/assistant и без ответа ассистента в начале. Иначе llama-server
+     * отвечает 400 «Conversation roles must alternate user/assistant/user/assistant».
+     */
+    private fun normalized(messages: List<ChatMessage>): List<ChatMessage> {
+        val out = ArrayList<ChatMessage>(messages.size)
+        for (m in messages) {
+            val content = m.content.trim()
+            if (content.isEmpty()) continue
+            val last = out.lastOrNull()
+            if (last != null && last.role == m.role) {
+                out[out.lastIndex] = ChatMessage(m.role, last.content + "\n\n" + content)
+            } else {
+                out.add(ChatMessage(m.role, content))
+            }
+        }
+        while (out.firstOrNull()?.role == ChatMessage.Role.ASSISTANT) out.removeAt(0)
+        return out
+    }
+
     @OptIn(ExperimentalEncodingApi::class)
     private suspend fun send(request: AIRequest, useJsonFormat: Boolean, extras: Boolean): AIResponse {
+        val messages = normalized(request.messages)
         val body = buildJsonObject {
             put("model", config.model)
             put("messages", buildJsonArray {
                 add(buildJsonObject { put("role", "system"); put("content", request.system) })
                 val image = request.imageJpeg
-                request.messages.forEachIndexed { i, m ->
-                    val withImage = image != null && m.role == ChatMessage.Role.USER && i == request.messages.lastIndex
+                messages.forEachIndexed { i, m ->
+                    val withImage = image != null && m.role == ChatMessage.Role.USER && i == messages.lastIndex
                     add(buildJsonObject {
                         put("role", if (m.role == ChatMessage.Role.USER) "user" else "assistant")
                         if (withImage) {
@@ -103,7 +125,13 @@ class OpenAiCompatibleProvider(
                 put("tool_choice", "auto")
             } else if (useJsonFormat) put("response_format", buildJsonObject { put("type", "json_object") })
             if (extras) {
-                val limit = request.maxTokens.coerceAtLeast(MIN_TOKENS)
+                // Локальному серверу не нужен облачный запас: prompt + max_tokens должны влезть в его
+                // контекст (8К), иначе llama-server отвечает «request exceeds context size» и модель молчит.
+                val limit = if (config.type == AIProviderType.CUSTOM) {
+                    request.maxTokens.coerceIn(16, 1536)
+                } else {
+                    request.maxTokens.coerceAtLeast(MIN_TOKENS)
+                }
                 if (supportsReasoningEffort()) {
                     put("reasoning_effort", "low")
                     // Рассуждающие модели OpenAI принимают только max_completion_tokens, обычный max_tokens они отвергают.

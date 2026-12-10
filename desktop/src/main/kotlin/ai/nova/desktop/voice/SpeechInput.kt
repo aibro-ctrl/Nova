@@ -150,14 +150,23 @@ class SpeechInput(private val dataDir: File) {
                 var silentMs = 0
                 var spoke = false
                 var totalMs = 0
+                var lastPartial = ""
                 while (!stopRequested) {
                     val n = line.read(buf, 0, buf.size)
                     if (n <= 0) continue
                     totalMs += 100
                     val level = rms(buf, n)
-                    if (level > SPEECH_LEVEL) { spoke = true; silentMs = 0 } else silentMs += 100
-                    if (rec.acceptWaveForm(buf, n)) json(rec.result, "text").takeIf { it.isNotEmpty() }?.let { text.append(it).append(' ') }
-                    onPartial((text.toString() + json(rec.partialResult, "partial")).trim(), (level / 5000f).coerceIn(0f, 1f))
+                    val finished = rec.acceptWaveForm(buf, n)
+                    val piece = if (finished) json(rec.result, "text") else ""
+                    val partial = json(rec.partialResult, "partial")
+                    if (piece.isNotEmpty()) text.append(piece).append(' ')
+                    // Микрофон часто тихий: слова уже распознаны, а порог громкости не пройден.
+                    // Раньше такая фраза ждала полные 30 секунд, хотя текст был готов через секунду.
+                    // Речью считаем и заметный звук, и новый разобранный текст.
+                    val speaking = speechDetected(level, piece, partial, lastPartial)
+                    if (speaking) { spoke = true; silentMs = 0 } else silentMs += 100
+                    lastPartial = partial
+                    onPartial((text.toString() + partial).trim(), (level / 5000f).coerceIn(0f, 1f))
                     if (spoke && silentMs >= END_SILENCE_MS) break
                     if (!spoke && totalMs >= NO_SPEECH_MS) break
                     if (totalMs >= MAX_MS) break
@@ -312,13 +321,20 @@ class SpeechInput(private val dataDir: File) {
         private const val RATE = 16000
         private val FORMAT = AudioFormat(RATE.toFloat(), 16, 1, true, false)
         private const val SPEECH_LEVEL = 700f
+
+        /**
+         * Считается ли кусок речи началом фразы. Тихий микрофон даёт [level] ниже порога, но Vosk
+         * уже разбирает слова ([partial]/[piece]) — такую фразу нельзя ждать все [NO_SPEECH_MS].
+         */
+        internal fun speechDetected(level: Float, piece: String, partial: String, lastPartial: String): Boolean =
+            level > SPEECH_LEVEL || piece.isNotEmpty() || (partial.isNotEmpty() && partial != lastPartial)
         /** Ниже этого уровня — тишина: такой звук не отдаём распознавателю, чтобы не жечь процессор. */
         private const val WAKE_QUIET_LEVEL = 250f
         /** Сколько ещё кормить распознаватель после последнего громкого куска (хвост слова). */
         private const val WAKE_HANGOVER_MS = 800
         private const val END_SILENCE_MS = 1200
         /** Сколько ждём первых слов: человек нажал сочетание и может собраться с мыслями. */
-        private const val NO_SPEECH_MS = 30_000
+        private const val NO_SPEECH_MS = 10_000
         private const val MAX_MS = 30_000
     }
 }

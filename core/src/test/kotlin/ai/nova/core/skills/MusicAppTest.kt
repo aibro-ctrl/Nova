@@ -142,4 +142,45 @@ class MusicAppTest {
         val reply = env(host).engine.handle("включи музыку").text
         assertTrue(reply.contains("нет музыкального приложения"), reply)
     }
+
+    @Test fun `компьютер играет музыку через playDeviceMusic`() = runTest {
+        // На ПК телефонных приложений нет: хост сам открывает папку или сервис в браузере.
+        val host = object : SkillHost {
+            val calls = ArrayList<Pair<String, MusicApp?>>()
+            override suspend fun playDeviceMusic(query: String, app: MusicApp?): Pair<String, Boolean> {
+                calls += query to app
+                return "Ищу «$query» в Звуке — включится в браузере." to true
+            }
+        }
+        val e = TestEnv(skillsFactory = { t -> Skills(host, http(), t) })
+            .apply { settings = AssistantSettings(useAI = false) }
+        val reply = e.engine.handle("включи песню кино — группа крови").text
+        assertTrue(reply.contains("Звуке"), reply)
+        assertEquals(listOf<Pair<String, MusicApp?>>("кино — группа крови" to null), host.calls)
+    }
+
+    @Test fun `открой звук на компьютере открывает именно сервис`() = runTest {
+        val host = object : SkillHost {
+            val calls = ArrayList<Pair<String, MusicApp?>>()
+            override suspend fun playDeviceMusic(query: String, app: MusicApp?): Pair<String, Boolean> {
+                calls += query to app
+                return "Открываю Звук — ваши плейлисты в браузере." to true
+            }
+        }
+        val e = TestEnv(skillsFactory = { t -> Skills(host, http(), t) })
+            .apply { settings = AssistantSettings(useAI = false) }
+        val reply = e.engine.handle("открой звук").text
+        assertTrue(reply.contains("Звук"), reply)
+        assertEquals(listOf<Pair<String, MusicApp?>>("" to MusicApp.ZVUK), host.calls)
+    }
+
+    @Test fun `какая модель используется - отвечает хост, а не википедия`() = runTest {
+        val host = object : SkillHost {
+            override fun modelInfo(): String = "Сейчас отвечает локальная модель Gemma 3 1B на этом компьютере."
+        }
+        val e = TestEnv(skillsFactory = { t -> Skills(host, http(), t) })
+            .apply { settings = AssistantSettings(useAI = false) }
+        val reply = e.engine.handle("какая модель сейчас используется").text
+        assertTrue(reply.contains("Gemma 3 1B"), reply)
+    }
 }

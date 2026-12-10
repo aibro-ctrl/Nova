@@ -176,6 +176,12 @@ internal suspend fun Skills.musicLike(cmd: SkillCommand.MusicLike): SkillOutcome
      */
 internal suspend fun Skills.musicPlay(cmd: SkillCommand.MusicPlay): SkillOutcome {
         val query = cmd.query?.takeIf { it.isNotBlank() }
+        // На компьютере телефонных музыкальных приложений нет: хост сам играет из папки или
+        // открывает Звук / Яндекс Музыку в браузере. Телефон на этот хук отвечает null.
+        host.playDeviceMusic(query.orEmpty(), cmd.app)?.let { (phrase, ok) ->
+            query?.let { lastMusicQuery = it; lastMusicAt = time.now() }
+            return SkillOutcome.Say(phrase, media = ok)
+        }
         // Названную песню включает приложение с лицензией: встроенный плеер умеет только короткий фрагмент.
         val app = cmd.app ?: if (query != null) playbackApp() else null
         if (app != null) {

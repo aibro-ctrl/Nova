@@ -56,7 +56,7 @@ enum class MapsApp(val id: String, val title: String, val pkg: String, val web: 
             val t = " " + text.lowercase().replace('ё', 'е').replace(Regex("""[^a-zа-я0-9\s]"""), " ") + " "
             fun has(vararg words: String) = words.any { w -> t.contains(" $w") }
             return when {
-                has("2гис", "2 гис", "двагис", "дубльгис", "2gis") -> TWOGIS
+                has("2гис", "2 гис", "двагис", "два гис", "две гис", "два-гис", "дубльгис", "2gis") -> TWOGIS
                 has("яндекс", "яндексе", "яндексом", "yandex", "яндекс-картах") -> YANDEX
                 has("гугл", "гугле", "google", "гугл-картах", "гуглкартах") -> GOOGLE
                 else -> null
