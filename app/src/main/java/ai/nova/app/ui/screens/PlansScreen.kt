@@ -64,7 +64,6 @@ import ai.nova.core.assistant.RuFormat
 import ai.nova.core.personal.GoalBook
 import ai.nova.core.model.Reminder
 import ai.nova.core.model.TaskItem
-import ai.nova.core.nlp.Money
 import ai.nova.core.nlp.RuDateTimeParser
 import kotlinx.coroutines.launch
 import ai.nova.app.ui.components.bodySecondaryStyle

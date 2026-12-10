@@ -267,7 +267,6 @@ private fun novaScheme(
     val dreamy = style == NovaThemeStyle.DREAMY
     val midnight = style == NovaThemeStyle.MIDNIGHT
     val cloud = style == NovaThemeStyle.CLOUD
-    val aurora = style == NovaThemeStyle.AURORA
     val orange = style == NovaThemeStyle.ORANGE
     val mono = style == NovaThemeStyle.MONO
     val background = when {

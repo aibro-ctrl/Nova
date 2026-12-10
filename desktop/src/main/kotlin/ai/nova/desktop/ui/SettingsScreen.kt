@@ -652,8 +652,6 @@ private fun AppearanceSection(c: DesktopContainer, s: DesktopSettings.Values) {
     }
 }
 
-private fun Color.luminanceValue(): Float = 0.2126f * red + 0.7152f * green + 0.0722f * blue
-
 // ---------------------------------------------------------------- Резервная копия
 
 @Composable

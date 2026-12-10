@@ -11,6 +11,7 @@ import com.k2fsa.sherpa.onnx.OfflineTtsModelConfig
 import com.k2fsa.sherpa.onnx.OfflineTtsVitsModelConfig
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
+import org.junit.Assume
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.vosk.Recognizer
@@ -92,6 +93,9 @@ class VoiceBenchTest {
         val app = context.applicationContext as NovaApp
         val c = app.container
         c.awaitReady()
+        // Бенчмарк не входит в обычный прогон: на эмуляторе CI модель Vosk не скачивается.
+        // Если её нет и она не встроена в APK — пропускаем, а не роняем «Live check».
+        Assume.assumeTrue("Бенчмарку нужна модель Vosk", c.voskModels.isObtainable())
         check(c.voskModels.ensureReady(allowDownload = true)) { "нет модели Vosk" }
         val vosk = c.voskEngine.model()!!
         val data = dataDir(variant)

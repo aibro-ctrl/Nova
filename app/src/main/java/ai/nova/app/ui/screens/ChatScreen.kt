@@ -79,7 +79,6 @@ import ai.nova.app.ui.components.SpeakingWave
 import ai.nova.app.ui.components.ThinkingPulse
 import ai.nova.app.ui.components.bodySecondaryStyle
 import ai.nova.app.ui.components.captionStyle
-import ai.nova.app.ui.components.groupColor
 import ai.nova.app.ui.components.pressScale
 import android.Manifest
 import android.content.pm.PackageManager
@@ -90,7 +89,6 @@ import ai.nova.app.ui.theme.NovaSize
 import ai.nova.app.ui.theme.LocalNovaDecor
 import ai.nova.app.ui.theme.NovaRadius
 import ai.nova.app.ui.theme.NovaSpace
-import ai.nova.app.ui.theme.amberColor
 import ai.nova.app.ui.theme.successColor
 import ai.nova.core.assistant.RuFormat
 import ai.nova.core.model.MessageRole

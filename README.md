@@ -440,6 +440,9 @@ NOVA_VERSION_NAME=X.XX.X ./gradlew :app:assembleRelease
 # Тесты ядра без Android SDK
 ./gradlew -Pnova.skipAndroid=true :core:test
 
+# Перед коммитом и релизом — быстрая проверка: мёртвый код, тесты, lint
+./scripts/preflight.sh
+
 # Компьютер: MSI (Windows), DMG (macOS), deb/rpm (Linux) — только для своей системы
 ./gradlew -Pnova.skipAndroid=true :desktop:packageMsi
 ./gradlew -Pnova.skipAndroid=true :desktop:packageDmg

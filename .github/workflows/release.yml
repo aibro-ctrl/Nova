@@ -50,6 +50,11 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
+      # Та же проверка, что в job «Dead code check»: не даём выпустить релиз
+      # с неиспользуемыми импортами или приватным мёртвым кодом.
+      - name: Dead code check
+        run: ./scripts/detekt.sh
+
       - name: Resolve version
         id: v
         run: |

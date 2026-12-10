@@ -36,7 +36,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -83,7 +82,6 @@ fun UpdateHomeCard(c: AppContainer, modifier: Modifier = Modifier) {
     }
 
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val primary = MaterialTheme.colorScheme.primary
     val tertiary = MaterialTheme.colorScheme.tertiary
     val foreground = MaterialTheme.colorScheme.onPrimary
@@ -193,7 +191,6 @@ fun UpdateHomeCard(c: AppContainer, modifier: Modifier = Modifier) {
 fun UpdateSettingsItem(c: AppContainer) {
     val state by c.updates.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val busy = state is UpdateState.Checking || state is UpdateState.Downloading || state is UpdateState.Installing
     val available = state as? UpdateState.Available
 
