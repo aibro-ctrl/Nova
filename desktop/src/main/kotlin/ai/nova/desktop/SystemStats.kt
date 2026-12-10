@@ -21,8 +21,6 @@ import kotlin.math.roundToInt
 object SystemStats {
     data class Usage(val cpuPercent: Int, val memoryMb: Long)
 
-    private const val NANOS_PER_SECOND = 1_000_000_000.0
-
     @Volatile private var lastCpuNanos = 0L
     @Volatile private var lastWallNanos = 0L
 

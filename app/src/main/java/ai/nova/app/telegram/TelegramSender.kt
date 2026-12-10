@@ -1,6 +1,5 @@
 package ai.nova.app.telegram
 
-import android.content.Context
 import ai.nova.app.device.NovaAccessibilityService
 import ai.nova.app.notify.NovaNotificationListener
 import kotlinx.coroutines.Dispatchers
@@ -15,7 +14,7 @@ import kotlin.coroutines.suspendCoroutine
  * Если уведомления нет — открываем официальный Telegram, ищем чат по названию и отправляем текст
  * через спецвозможности. Сообщение уходит с того же аккаунта, что и обычные сообщения человека.
  */
-class TelegramSender(private val context: Context) {
+class TelegramSender {
     data class Result(val ok: Boolean, val chat: String? = null, val error: String? = null)
 
     suspend fun send(who: String, text: String): Result = withContext(Dispatchers.Main) {

@@ -62,7 +62,7 @@ class AppContainer(private val context: Context) {
     val secrets = KeystoreSecretStore(context)
     val settings = SettingsRepository(context, appScope)
     /** Отправка в Telegram от имени владельца: через «Ответить» уведомления или само приложение Telegram. */
-    val telegram by lazy { ai.nova.app.telegram.TelegramSender(context) }
+    val telegram by lazy { ai.nova.app.telegram.TelegramSender() }
     /** Что Нова сделала: журнал действий, только на этом телефоне. */
     val journal = ai.nova.app.diagnostics.ActionJournal(context)
 
