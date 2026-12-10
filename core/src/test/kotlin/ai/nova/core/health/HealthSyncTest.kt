@@ -17,6 +17,7 @@ import java.time.ZoneId
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import ai.nova.core.db.Habit_log as HabitRow
 import ai.nova.core.db.Note as NoteRow
 
 /**
@@ -157,6 +158,34 @@ class HealthSyncTest {
         val steps = phone.habits.since(from, Vitals.STEPS)
         assertEquals(1, steps.size)
         assertEquals(4_100.0, steps.single().amount)
+    }
+
+    /** Облачная запись шагов за день не должна прибавляться к новой локальной после выхода и входа в аккаунт. */
+    @Test fun oldCloudStepsDoNotDoubleAfterLoggingBackIn() = runTest {
+        val server = FakeSupabase()
+        val oldPhone = device()
+        val day = time.today()
+        val from = day.atStartOfDay(time.zone()).toInstant()
+        // Старая сборка синхронизировала дневную запись со случайным id — как это и было до исправления.
+        oldPhone.db.habitLogQueries.upsert(
+            HabitRow(Ids.newId(), Vitals.STEPS, "счётчик телефона", 3_000.0, from.toEpochMilli(), time.now().toEpochMilli(), 0, 1, null),
+        )
+        SyncEngine(oldPhone, server.remoteFor("user-a"), userId = { "user-a" }).sync()
+
+        // Человек вышел из аккаунта, походил без него и снова вошёл: локальная цифра новее облачной.
+        time.advanceMillis(60_000)
+        val phone = device()
+        phone.habits.putDay(Vitals.STEPS, "счётчик телефона", 5_000.0, from, time.now())
+        SyncEngine(phone, server.remoteFor("user-a"), userId = { "user-a" }).sync()
+
+        val active = phone.habits.since(from, Vitals.STEPS)
+        assertEquals(1, active.size, "за день осталась одна запись шагов")
+        assertEquals(5_000.0, active.single().amount)
+        assertEquals(5_000, HealthDays.byDate(active, time.zone()).getValue(day).steps, "шаги не складываются")
+
+        // Надгробие старой строки уехало на сервер: повторная синхронизация не возвращает дубль.
+        SyncEngine(phone, server.remoteFor("user-a"), userId = { "user-a" }).sync()
+        assertEquals(1, phone.habits.since(from, Vitals.STEPS).size)
     }
 
     /** Тихая отправка по сети: компьютер не должен получать одну и ту же сводку каждый раз. */

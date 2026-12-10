@@ -35,7 +35,7 @@ class LocalStore(
     val routines = SqlRoutineRepository(db, stamp, changes, dispatcher)
     val secrets = SecretNoteStore(db, dispatcher) { time.now() }
     /** Вода, лекарства, привычки, шаги и сон: собираются на телефоне, синхронизируются между устройствами. */
-    val habits = ai.nova.core.health.HabitStore(db, stamp, changes, dispatcher)
+    val habits = ai.nova.core.health.HabitStore(db, stamp, changes, dispatcher) { time.zone() }
     /** Состояние агента: многошаговые задачи, шаги и контекст. */
     val agent = ai.nova.core.agent.AgentStore(db, dispatcher)
     /** Сохранённые рецепты и идущая готовка. */

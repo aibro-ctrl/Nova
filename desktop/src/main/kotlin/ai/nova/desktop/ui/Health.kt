@@ -78,7 +78,7 @@ fun HealthScreen(c: DesktopContainer, receiverCode: String?, lastReceived: Strin
     val today = LocalDate.now()
     val dayStart = today.atStartOfDay(java.time.ZoneId.systemDefault()).toInstant()
     val todayEntries = entries.filter { it.at >= dayStart }
-    val stepsToday = todayEntries.filter { it.kind == Vitals.STEPS }.sumOf { it.amount }.toInt()
+    val stepsToday = HealthDays.byDate(todayEntries, java.time.ZoneId.systemDefault())[today]?.steps ?: 0
     // Кольца считаются из шагов теми же правилами, что и на телефоне: активность, калории и расстояние
     // не нужно возить отдельно — они всегда сходятся с шагами.
     val ringsToday = ActivityRings.of(stepsToday)

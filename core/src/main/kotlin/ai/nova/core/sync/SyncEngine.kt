@@ -87,6 +87,7 @@ class SyncEngine(
                     val p = pull(table)
                     pulled += p.first
                     conflicts += p.second
+                    table.afterPull()
                     pushed += push(table)
                 } catch (e: CancellationException) {
                     throw e

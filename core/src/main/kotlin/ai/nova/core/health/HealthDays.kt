@@ -43,19 +43,21 @@ enum class HealthPeriod(val label: String, val days: Int) {
 /**
  * Сведение журнала здоровья по дням.
  *
- * Шаги за день складываются: телефон, часы и Health Connect могут записать день каждый по-своему.
- * Сон и пульс за день берутся последними — это не сумма, а показание на конец дня.
+ * Шаги, сон и пульс за день — снимки: более поздняя запись заменяет прежнюю. Складывать их нельзя,
+ * иначе запись из облака и новая локальная за тот же день дают двойную цифру.
  */
 object HealthDays {
     /** Дни с данными по датам; дни без записей в результат не попадают. */
     fun byDate(entries: List<HabitEntry>, zone: ZoneId): Map<LocalDate, HealthDay> {
-        val steps = HashMap<LocalDate, Double>()
+        val steps = HashMap<LocalDate, Pair<Instant, Double>>()
         val sleep = HashMap<LocalDate, Pair<Instant, Double>>()
         val pulse = HashMap<LocalDate, Pair<Instant, Double>>()
         entries.forEach { e ->
             val day = LocalDate.ofInstant(e.at, zone)
             when (e.kind) {
-                Vitals.STEPS -> steps[day] = (steps[day] ?: 0.0) + e.amount
+                // Шаги за день — снимок, а не событие: более поздняя запись заменяет прежнюю.
+                // Складывать облачную и локальную записи нельзя — получались двойные шаги.
+                Vitals.STEPS -> if (e.at >= (steps[day]?.first ?: Instant.MIN)) steps[day] = e.at to e.amount
                 Vitals.SLEEP -> if (e.at >= (sleep[day]?.first ?: Instant.MIN)) sleep[day] = e.at to e.amount
                 Vitals.PULSE -> if (e.at >= (pulse[day]?.first ?: Instant.MIN)) pulse[day] = e.at to e.amount
             }
@@ -64,7 +66,7 @@ object HealthDays {
         return dates.associateWith { day ->
             HealthDay(
                 date = day,
-                steps = Math.round(steps[day] ?: 0.0).toInt().coerceAtLeast(0),
+                steps = Math.round(steps[day]?.second ?: 0.0).toInt().coerceAtLeast(0),
                 sleepHours = sleep[day]?.second,
                 pulse = pulse[day]?.second?.toInt(),
             )

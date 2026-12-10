@@ -14,7 +14,7 @@ class HealthDaysTest {
     private fun entry(kind: String, amount: Double, date: LocalDate, hour: Int = 12, id: String = "$kind-$date-$hour") =
         HabitEntry(id, kind, "", amount, date.atTime(hour, 0).atZone(zone).toInstant())
 
-    @Test fun stepsOfOneDayAreSummed() {
+    @Test fun latestStepsOfOneDayWinInsteadOfAdding() {
         val days = HealthDays.byDate(
             listOf(
                 entry(Vitals.STEPS, 3_000.0, today),
@@ -22,7 +22,7 @@ class HealthDaysTest {
             ),
             zone,
         )
-        assertEquals(4_250, days.getValue(today).steps)
+        assertEquals(1_250, days.getValue(today).steps)
     }
 
     @Test fun sleepAndPulseTakeTheLatestRecordOfTheDay() {

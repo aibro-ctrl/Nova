@@ -315,9 +315,7 @@ class Vitals(private val store: HabitStore, private val time: TimeSource) {
      */
     private suspend fun putDay(kind: String, amount: Double, date: LocalDate) {
         val start = fromFor(date)
-        val end = date.plusDays(1).atStartOfDay(time.zone()).toInstant()
-        store.since(start, kind).filter { it.at < end }.forEach { store.delete(it.id) }
-        if (amount > 0) store.log(kind, "", amount, atFor(date, hour = if (kind == SLEEP) 9 else 20))
+        store.putDay(kind, "", amount, start, atFor(date, hour = if (kind == SLEEP) 9 else 20))
     }
 
     /** «сегодня»/«вчера»/«3 декабря» — как назвать день в ответе. */

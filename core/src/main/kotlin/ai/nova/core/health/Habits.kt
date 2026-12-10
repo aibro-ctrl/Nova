@@ -21,9 +21,11 @@ import ai.nova.core.util.TimeSource
 import ai.nova.core.util.UpdateStamp
 import kotlinx.serialization.json.JsonObject
 import kotlinx.coroutines.CoroutineDispatcher
+import java.security.MessageDigest
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import ai.nova.core.db.Habit_log as HabitRow
 
@@ -44,6 +46,8 @@ class HabitStore(
     stamp: UpdateStamp,
     bus: LocalChangeBus,
     dispatcher: CoroutineDispatcher,
+    /** Часовой пояс для определения «дня» при сведении дневных показателей. */
+    private val zone: () -> ZoneId = { ZoneId.systemDefault() },
 ) : SqlTableBase(db, stamp, bus, dispatcher) {
 
     /**
@@ -90,10 +94,28 @@ class HabitStore(
      * заменяются, чтобы ручной ввод и датчик не суммировались. Ноль не записываем — пустой день не мусорит.
      */
     suspend fun putDay(kind: String, name: String, amount: Double, from: Instant, at: Instant): HabitEntry? = io {
-        q.selectKindSince(kind, from.toEpochMilli()).executeAsList().forEach { row ->
-            q.upsert(row.copy(deleted = 1, dirty = 1, updated_at = nowMs()))
-        }
-        if (amount <= 0.0) null else insert(kind, name, amount, at).also { changed() }
+        val day = LocalDate.ofInstant(from, zone())
+        val end = day.plusDays(1).atStartOfDay(zone()).toInstant().toEpochMilli()
+        // Один показатель дня — одна строка. Старые записи (в том числе случайные id из облака)
+        // помечаем удалёнными, чтобы при синхронизации они не прибавились к новой цифре.
+        q.selectKindSince(kind, from.toEpochMilli()).executeAsList()
+            .filter { it.at < end }
+            .forEach { row -> q.upsert(row.copy(deleted = 1, dirty = 1, updated_at = nowMs())) }
+        if (amount <= 0.0) null else insertDaily(kind, name, amount, day, at).also { changed() }
+    }
+
+    /** Стабильный id дневного показателя: один и тот же на всех устройствах и после выхода из аккаунта. */
+    private fun dailyId(kind: String, day: LocalDate): String {
+        val raw = "$kind|${day.toEpochDay()}"
+        val digest = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray())
+            .joinToString("") { "%02x".format(it) }.take(24)
+        return "day-$kind-$digest"
+    }
+
+    private fun insertDaily(kind: String, name: String, amount: Double, day: LocalDate, at: Instant): HabitEntry {
+        val row = HabitRow(dailyId(kind, day), kind, name, amount, at.toEpochMilli(), nowMs(), 0, 1, null)
+        q.upsert(row)
+        return row.toDomain()
     }
 
     /** Восстановление записи из резервной копии или от другого устройства (тот же id заменяется). */
@@ -120,6 +142,41 @@ class HabitStore(
     override suspend fun allRows(): List<SyncRow> = io { q.selectEvery().executeAsList().map { it.toSyncRow() } }
     override suspend fun markSynced(id: String, updatedAt: Long) { io { q.markSynced(updatedAt, id) } }
     override suspend fun clear() { io { q.deleteAll() } }
+
+    /** После скачивания сводим дневные показатели: одна цифра на день, а не сумма облачной и локальной. */
+    override suspend fun afterPull() {
+        dedupeDaily()
+    }
+
+    /**
+     * Схлопывает старые дубли дневных показателей: шаги, сон, пульс и вес за один день должны
+     * занимать одну строку. Облако могло помнить запись до выхода из аккаунта, а после входа
+     * рядом появлялась новая — без этого они складывались.
+     *
+     * Оставляем самую свежую запись; остальные помечаем удалёнными и отправим надгробиями,
+     * чтобы дубли не вернулись со следующей синхронизацией.
+     */
+    suspend fun dedupeDaily(): Int = io {
+        var removed = 0
+        db.transaction {
+            val rows = q.selectEvery().executeAsList()
+                .filter { it.deleted == 0L && it.kind in DAILY_SNAPSHOTS }
+            rows.groupBy { it.kind to LocalDate.ofInstant(Instant.ofEpochMilli(it.at), zone()).toEpochDay() }
+                .values
+                .filter { group -> group.size > 1 }
+                .forEach { group ->
+                    val keep = group.maxWith(
+                        compareBy<HabitRow> { it.updated_at }.thenBy { it.at }.thenBy { it.amount },
+                    )
+                    group.filter { it.id != keep.id }.forEach { row ->
+                        q.upsert(row.copy(deleted = 1, dirty = 1, updated_at = nowMs()))
+                        removed++
+                    }
+                }
+        }
+        if (removed > 0) changed()
+        removed
+    }
 
     override suspend fun write(payload: JsonObject, dirty: Boolean, syncedUpdatedAt: Long?, expectedLocalUpdatedAt: Long?, guard: Boolean) {
         val id = payload.str("id") ?: return
@@ -182,6 +239,11 @@ class HabitStore(
                 "deleted" to (deleted == 1L),
             ),
         )
+    }
+
+    private companion object {
+        /** Показатели, которые являются снимком дня: за день должна быть одна цифра, а не несколько строк. */
+        val DAILY_SNAPSHOTS = setOf(Vitals.STEPS, Vitals.SLEEP, Vitals.PULSE, Vitals.WEIGHT)
     }
 }
 
@@ -617,7 +679,7 @@ class Habits(
         val mood = today.lastOrNull { it.kind == MOOD }
         val water = today.filter { it.kind == WATER }.sumOf { it.amount }
         val habits = today.filter { it.kind == HABIT }.map { it.name }.distinct()
-        val steps = today.filter { it.kind == Vitals.STEPS }.sumOf { it.amount }.toInt()
+        val steps = HealthDays.byDate(today, time.zone())[time.today()]?.steps ?: 0
         val sleep = today.filter { it.kind == Vitals.SLEEP }.lastOrNull()?.amount
         val weight = today.filter { it.kind == Vitals.WEIGHT }.lastOrNull()?.amount
         val pressure = today.filter { it.kind == Vitals.BP }.lastOrNull()?.name?.substringBefore(',')

@@ -107,7 +107,7 @@ fun HealthScreen(c: AppContainer, name: String, openSettings: () -> Unit) {
         days = c.store.habits.since(from)
         val dayStart = c.time.today().atStartOfDay(c.time.zone()).toInstant()
         val today = days.filter { it.at >= dayStart }
-        stepsToday = today.filter { it.kind == Vitals.STEPS }.sumOf { it.amount }.toInt()
+        stepsToday = HealthDays.byDate(today, c.time.zone())[c.time.today()]?.steps ?: 0
         sleepLast = today.lastOrNull { it.kind == Vitals.SLEEP }?.amount
         pulseLast = days.lastOrNull { it.kind == Vitals.PULSE }?.amount
         weightLast = days.lastOrNull { it.kind == Vitals.WEIGHT }?.amount

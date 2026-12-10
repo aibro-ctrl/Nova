@@ -6,6 +6,7 @@ import ai.nova.app.settings.HealthSource
 import ai.nova.app.widget.NovaHealthWidget
 import ai.nova.core.data.LocalStore
 import ai.nova.core.health.ActivityRings
+import ai.nova.core.health.HealthDays
 import ai.nova.core.health.Vitals
 import ai.nova.core.health.WearHealth
 import ai.nova.core.util.Logger
@@ -125,10 +126,10 @@ class HealthController(
      */
     private suspend fun todaySteps(fromWatchOnly: Boolean = false): Int = runCatching {
         val dayStart = time.today().atStartOfDay(time.zone()).toInstant()
-        store.habits.since(dayStart)
+        val entries = store.habits.since(dayStart)
             .filter { it.kind == Vitals.STEPS }
             .filter { !fromWatchOnly || it.name == WearHealth.SOURCE }
-            .sumOf { it.amount }.toInt()
+        HealthDays.byDate(entries, time.zone())[time.today()]?.steps ?: 0
     }.getOrDefault(0)
 
     companion object {
