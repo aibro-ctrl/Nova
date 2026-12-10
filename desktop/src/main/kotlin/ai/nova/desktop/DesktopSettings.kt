@@ -111,7 +111,9 @@ class DesktopSettings(private val file: File) {
         val speaker: String = "",
         // --- Оформление
         /** Цвет Нова: nova, indigo, green… (как на телефоне). */
-        val accent: String = "teal",
+        val accent: String = "cosmic",
+        /** Рисунок выбранной темы как на телефоне; выключите, чтобы поставить своё фото. */
+        val themeBackground: Boolean = true,
         // --- Напоминания
         /** Окно напоминания поверх всех программ (не зависит от уведомлений Windows). */
         val reminderPopup: Boolean = true,
@@ -157,11 +159,15 @@ class DesktopSettings(private val file: File) {
 
     private fun markProfileChanged(before: Values, after: Values): Values {
         if (after == before) return after
-        // Имя владельца и город тоже часть общего профиля: их правка здесь доезжает до телефона.
-        val same = after.assistantName == before.assistantName && after.aiProvider == before.aiProvider &&
-            after.aiModel == before.aiModel && after.aiEndpoint == before.aiEndpoint &&
-            after.userName == before.userName && after.city == before.city
-        if (same) return after
+        // В облако едут только общий профиль и общие настройки. Размер окна, микрофон,
+        // горячие клавиши и положение значка остаются на этом компьютере.
+        val sameProfile = after.assistantName == before.assistantName &&
+            after.userName == before.userName && after.city == before.city &&
+            after.birthday == before.birthday && after.ageYears == before.ageYears &&
+            after.gender == before.gender && after.shoeSize == before.shoeSize &&
+            after.topSize == before.topSize && after.bottomSize == before.bottomSize
+        val sameSettings = DesktopSyncedSettings.toJson(after) == DesktopSyncedSettings.toJson(before)
+        if (sameProfile && sameSettings) return after
         return after.copy(profileUpdatedAt = System.currentTimeMillis(), profileDirty = true)
     }
 
@@ -231,6 +237,7 @@ class DesktopSettings(private val file: File) {
             p["microphone"] = v.microphone
             p["speaker"] = v.speaker
             p["accent"] = v.accent
+            p["themeBackground"] = v.themeBackground.toString()
             p["reminderPopup"] = v.reminderPopup.toString()
             p["reminderSound"] = v.reminderSound.toString()
             p["windowWidth"] = v.windowWidth.toString()
@@ -307,6 +314,7 @@ class DesktopSettings(private val file: File) {
             microphone = p.getProperty("microphone").orEmpty(),
             speaker = p.getProperty("speaker").orEmpty(),
             accent = p.getProperty("accent")?.ifBlank { null } ?: d.accent,
+            themeBackground = p.getProperty("themeBackground")?.toBooleanStrictOrNull() ?: d.themeBackground,
             reminderPopup = p.getProperty("reminderPopup")?.toBooleanStrictOrNull() ?: d.reminderPopup,
             reminderSound = p.getProperty("reminderSound")?.toBooleanStrictOrNull() ?: d.reminderSound,
             windowWidth = p.getProperty("windowWidth")?.toIntOrNull()?.coerceIn(960, 8000) ?: d.windowWidth,

@@ -33,7 +33,10 @@ sealed interface SyncStatus {
     data class Done(val report: SyncReport) : SyncStatus
 }
 
-/** Синхронизация профиля (имя ассистента и настройки AI без ключа) — общая для Android и будущего Windows-клиента. */
+/**
+ * Синхронизация общего профиля и несекретных настроек — общая для Android и Windows.
+ * Ключи API, доступы и параметры конкретного устройства сюда не попадают.
+ */
 interface ProfileSync {
     suspend fun local(): JsonObject?
     suspend fun localUpdatedAt(): Instant?
@@ -67,6 +70,20 @@ class SyncEngine(
     private val _status = MutableStateFlow<SyncStatus>(SyncStatus.Idle)
     val status: StateFlow<SyncStatus> = _status.asStateFlow()
 
+    /**
+     * Явный вход в аккаунт: профиль и общие настройки должны восстановиться даже если на этом
+     * устройстве остались локальные значения с прошлой сессии. Обычная синхронизация в таком
+     * случае считала бы локальные данные более новыми и никогда не забирала облачные.
+     */
+    suspend fun restoreProfile(): Boolean = mutex.withLock {
+        val p = profile ?: return@withLock false
+        if (userId() == null) return@withLock false
+        val remoteProfile = remote.fetchSingle(PROFILE_TABLE) ?: return@withLock false
+        p.applyRemote(remoteProfile)
+        Logger.i(TAG, "Профиль восстановлен из аккаунта")
+        true
+    }
+
     suspend fun sync(): SyncReport = mutex.withLock {
         _status.value = SyncStatus.Running
         // Строки здоровья, осевшие в заметках от старых сборок, убираем до обмена: иначе они
@@ -81,6 +98,21 @@ class SyncEngine(
         var pulled = 0
         var pushed = 0
         var conflicts = 0
+
+        // Профиль синхронизируем до таблиц: сбой одной из них не должен оставлять имя, город
+        // и настройки без обмена. Ошибку профиля запомним и покажем в итоге, но таблицы не бросим.
+        var profileFailure: Exception? = null
+        try {
+            syncProfile()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: RemoteException.Offline) {
+            throw e
+        } catch (e: Exception) {
+            Logger.w(TAG, "Профиль не синхронизирован", e)
+            profileFailure = e
+        }
+
         val report = try {
             for (table in local.syncTables.filter { tableEnabled(it.syncKey) }) {
                 try {
@@ -99,7 +131,7 @@ class SyncEngine(
                     table.remoteMissing()
                 }
             }
-            syncProfile()
+            profileFailure?.let { throw it }
             SyncReport(pulled, pushed, conflicts, finishedAt = clock())
         } catch (e: CancellationException) {
             throw e
@@ -181,14 +213,15 @@ class SyncEngine(
         val localUpdated = p.localUpdatedAt()
         if (remoteProfile != null && remoteUpdated != null && (localUpdated == null || (remoteUpdated.isAfter(localUpdated) && !p.isDirty()))) {
             p.applyRemote(remoteProfile)
-            p.markSynced(remoteUpdated)
             return
         }
         if (p.isDirty()) {
             val body = p.local() ?: return
+            // local() мог обновить метку профиля: настройки меняются без отдельного touchProfile.
+            val pushedAt = p.localUpdatedAt() ?: localUpdated
             val payload = JsonObject(body + ("id" to JsonPrimitive(uid)))
             // Снимаем dirty, только если уехали все поля: иначе после применения миграции профиль дошлётся сам.
-            if (pushProfile(payload) && localUpdated != null) p.markSynced(localUpdated)
+            if (pushProfile(payload) && pushedAt != null) p.markSynced(pushedAt)
         }
     }
 
@@ -215,6 +248,9 @@ class SyncEngine(
             } catch (e: Exception) {
                 val missing = missingColumn(e) ?: throw e
                 if (current[missing] == null) throw e
+                // Колонку шифротекста нельзя просто выбросить: остальные поля к этому моменту
+                // уже очищены, и без enc на сервер ушёл бы пустой профиль.
+                if (missing == "enc") throw e
                 Logger.w(TAG, "Колонки $missing нет в $PROFILE_TABLE — пропускаю её до применения миграции")
                 complete = false
                 current = JsonObject(current.filterKeys { it != missing })
@@ -237,7 +273,8 @@ class SyncEngine(
         const val PROFILE_TABLE = "profiles"
         /** Перекрытие окна скачивания: транзакции могут фиксироваться не в порядке своих меток времени. */
         const val OVERLAP_SECONDS = 120L
-        private const val PROFILE_PUSH_ATTEMPTS = 8
+        /** С запасом на все необязательные поля: старый сервер может не знать ни одного из них. */
+        private const val PROFILE_PUSH_ATTEMPTS = 12
         /** `{"code":"PGRST204","message":"Could not find the 'age_years' column of 'profiles' in the schema cache"}` */
         private val MISSING_COLUMN_PGRST = Regex("""Could not find the ['"`](\w+)['"`] column""")
         /** Ответ самого Postgres: `column "age_years" of relation "profiles" does not exist`. */

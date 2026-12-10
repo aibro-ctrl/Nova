@@ -4,6 +4,9 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -13,15 +16,19 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Savings
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.TaskAlt
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -39,6 +46,8 @@ import ai.nova.app.ui.components.ActionRow
 import ai.nova.app.ui.components.ConfirmDialog
 import ai.nova.app.ui.components.EditorSheet
 import ai.nova.app.ui.components.EmptyState
+import ai.nova.app.ui.components.NovaMood
+import ai.nova.app.ui.components.NovaRobot
 import ai.nova.app.ui.components.Group
 import ai.nova.app.ui.components.GroupDivider
 import ai.nova.app.ui.components.NovaFab
@@ -52,11 +61,14 @@ import ai.nova.app.ui.components.SectionLabel
 import ai.nova.app.ui.components.Segmented
 import ai.nova.app.ui.components.rememberResumeTick
 import ai.nova.core.assistant.RuFormat
+import ai.nova.core.personal.GoalBook
 import ai.nova.core.model.Reminder
 import ai.nova.core.model.TaskItem
+import ai.nova.core.nlp.Money
 import ai.nova.core.nlp.RuDateTimeParser
 import kotlinx.coroutines.launch
 import ai.nova.app.ui.components.bodySecondaryStyle
+import ai.nova.app.ui.theme.LocalNovaDecor
 import ai.nova.app.ui.theme.NovaSpace
 
 /** План → календарь телефона: одно нажатие вместо ручного ввода события. */
@@ -73,6 +85,12 @@ fun PlansScreen(c: AppContainer, segment: Int, onSegment: (Int) -> Unit) {
     val tasks by remember { c.store.tasks.observe() }.collectAsStateWithLifecycle(emptyList())
     val reminders by remember { c.store.reminders.observe() }.collectAsStateWithLifecycle(emptyList())
     val shopping by remember { c.store.shopping.observe() }.collectAsStateWithLifecycle(emptyList())
+    val memories by remember { c.store.memories.observe() }.collectAsStateWithLifecycle(emptyList())
+    val goalBook = remember(c) { GoalBook(c.store.memories) }
+    var goals by remember { mutableStateOf<List<GoalBook.Goal>>(emptyList()) }
+    var depositGoal by remember { mutableStateOf<GoalBook.Goal?>(null) }
+    var deleteGoal by remember { mutableStateOf<GoalBook.Goal?>(null) }
+    LaunchedEffect(memories) { goals = goalBook.all() }
     val name = c.settings.settings.collectAsStateWithLifecycle().value.assistantName
     var filter by rememberSaveable { mutableIntStateOf(0) }
     var adding by remember { mutableStateOf(false) }
@@ -94,9 +112,9 @@ fun PlansScreen(c: AppContainer, segment: Int, onSegment: (Int) -> Unit) {
     NovaScreen(
         title = "Планы",
         subtitle = "${RuFormat.count(active, "задача", "задачи", "задач")} · ${RuFormat.count(scheduled, "напоминание", "напоминания", "напоминаний")}",
-        fab = { NovaFab(Icons.Rounded.Add, when (segment) { 0 -> "Добавить задачу"; 1 -> "Добавить напоминание"; else -> "Добавить в список" }) { adding = true } },
+        fab = { NovaFab(Icons.Rounded.Add, when (segment) { 0 -> "Добавить задачу"; 1 -> "Добавить напоминание"; 2 -> "Добавить в список"; else -> "Добавить цель" }) { adding = true } },
     ) {
-        item(key = "segments") { Segmented(listOf("Задачи", "Напоминания", "Покупки"), segment, onSegment, Modifier.padding(bottom = NovaSpace.m)) }
+        item(key = "segments") { Segmented(listOf("Задачи", "Напоминания", "Покупки", "Цели"), segment, onSegment, Modifier.padding(bottom = NovaSpace.m)) }
         if (segment == 0) {
             item(key = "filters") { Pills(listOf("Активные", "Просроченные", "Готово"), filter, { filter = it }) }
             val shown = when (filter) {
@@ -140,6 +158,25 @@ fun PlansScreen(c: AppContainer, segment: Int, onSegment: (Int) -> Unit) {
             }
         } else if (segment == 2) {
             listsPane(c, shopping, name, scope)
+        } else if (segment == 3) {
+            if (goals.isEmpty()) {
+                item(key = "goals-empty") { EmptyState(Icons.Rounded.Savings, "Целей пока нет", "Скажите: «$name, коплю на отпуск 120 тысяч»") }
+            } else {
+                item(key = "goals-summary") {
+                    GoalsSummary(goals, name)
+                }
+                item(key = "goals") {
+                    Column(Modifier.padding(horizontal = NovaSpace.screen).padding(top = NovaSpace.m), verticalArrangement = Arrangement.spacedBy(NovaSpace.m)) {
+                        goals.forEach { goal ->
+                            GoalCard(
+                                goal = goal,
+                                onDeposit = { depositGoal = goal },
+                                onDelete = { deleteGoal = goal },
+                            )
+                        }
+                    }
+                }
+            }
         } else {
             if (!exact && Build.VERSION.SDK_INT >= 31) item(key = "exact") {
                 Surface(
@@ -207,8 +244,29 @@ fun PlansScreen(c: AppContainer, segment: Int, onSegment: (Int) -> Unit) {
         when (segment) {
             0 -> TaskEditor(c, null, onDismiss = { adding = false })
             1 -> ReminderCreator(c, onDismiss = { adding = false })
-            else -> ShoppingAdder(c, onDismiss = { adding = false })
+            2 -> ShoppingAdder(c, onDismiss = { adding = false })
+            else -> GoalCreator(onDismiss = { adding = false }) { name, target ->
+                scope.launch { goalBook.create(name, target); goals = goalBook.all() }
+                adding = false
+            }
         }
+    }
+    depositGoal?.let { goal ->
+        GoalMoneyDialog(
+            title = "Отложить на «${goal.name}»",
+            field = "Сумма",
+            onSave = { amount ->
+                scope.launch { goalBook.add(goal, amount); goals = goalBook.all() }
+                depositGoal = null
+            },
+            onDismiss = { depositGoal = null },
+        )
+    }
+    deleteGoal?.let { goal ->
+        ConfirmDialog("Удалить цель?", "«${goal.name}» исчезнет из накоплений.", "Удалить", onConfirm = {
+            scope.launch { goalBook.remove(goal); goals = goalBook.all() }
+            deleteGoal = null
+        }, onDismiss = { deleteGoal = null })
     }
     editTask?.let { t -> TaskEditor(c, t, onDismiss = { editTask = null }) }
     editReminder?.let { r ->
@@ -330,5 +388,89 @@ private fun ReminderCreator(c: AppContainer, onDismiss: () -> Unit) {
             }
             onDismiss()
         }, enabled = text.isNotBlank() && valid, modifier = Modifier.fillMaxWidth())
+    }
+}
+
+
+/** Сводка накоплений: сколько уже отложено и сколько ещё нужно. */
+@Composable
+private fun GoalsSummary(goals: List<GoalBook.Goal>, name: String) {
+    val decor = LocalNovaDecor.current
+    val saved = goals.sumOf { it.saved }
+    val target = goals.sumOf { it.target }
+    Surface(
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(ai.nova.app.ui.theme.NovaRadius.card),
+        color = decor.glass,
+        border = androidx.compose.foundation.BorderStroke(1.dp, decor.glassBorder),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = NovaSpace.screen, vertical = NovaSpace.s),
+    ) {
+        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            NovaRobot(size = 64.dp, mood = NovaMood.HAPPY)
+            Column(Modifier.weight(1f).padding(start = 14.dp)) {
+                Text("Накопления", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(GoalBook.money(saved), style = MaterialTheme.typography.headlineSmall)
+                Text("из ${GoalBook.money(target)} · ${if (target > 0) (saved * 100 / target).toInt().coerceIn(0, 100) else 0}%", style = bodySecondaryStyle())
+                LinearProgressIndicator(
+                    progress = { if (target > 0) (saved / target).toFloat().coerceIn(0f, 1f) else 0f },
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                )
+            }
+        }
+    }
+}
+
+/** Карточка финансовой цели с прогрессом и действиями. */
+@Composable
+private fun GoalCard(goal: GoalBook.Goal, onDeposit: () -> Unit, onDelete: () -> Unit) {
+    val decor = LocalNovaDecor.current
+    Surface(
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(ai.nova.app.ui.theme.NovaRadius.card),
+        color = decor.glass,
+        border = androidx.compose.foundation.BorderStroke(1.dp, decor.glassBorder),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(36.dp).background(MaterialTheme.colorScheme.primaryContainer, androidx.compose.foundation.shape.CircleShape), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Rounded.Savings, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                }
+                Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                    Text(goal.name, style = MaterialTheme.typography.titleSmall, maxLines = 1)
+                    Text("${GoalBook.money(goal.saved)} из ${GoalBook.money(goal.target)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                IconButton(onClick = onDelete) { Icon(Icons.Rounded.Delete, contentDescription = "Удалить цель", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp)) }
+            }
+            LinearProgressIndicator(
+                progress = { goal.percent / 100f },
+                modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+            )
+            Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("${goal.percent}%", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f))
+                Text("Осталось ${GoalBook.money(goal.left)}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            SecondaryButton("Отложить", onDeposit, modifier = Modifier.fillMaxWidth().padding(top = 10.dp))
+        }
+    }
+}
+
+@Composable
+private fun GoalCreator(onDismiss: () -> Unit, onSave: (String, Double) -> Unit) {
+    var name by remember { mutableStateOf("") }
+    var target by remember { mutableStateOf("") }
+    val value = target.replace(',', '.').replace(" ", "").toDoubleOrNull()
+    EditorSheet("Новая цель", onDismiss) {
+        NovaField(name, { name = it }, "На что копим", placeholder = "Например: отпуск")
+        NovaField(target, { target = it }, "Сколько нужно, ₽", placeholder = "120000", keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal)
+        PrimaryButton("Создать цель", { onSave(name.trim(), value ?: 0.0) }, modifier = Modifier.fillMaxWidth(), enabled = name.isNotBlank() && value != null && value > 0)
+    }
+}
+
+@Composable
+private fun GoalMoneyDialog(title: String, field: String, onSave: (Double) -> Unit, onDismiss: () -> Unit) {
+    var value by remember { mutableStateOf("") }
+    val amount = value.replace(',', '.').replace(" ", "").toDoubleOrNull()
+    EditorSheet(title, onDismiss) {
+        NovaField(value, { value = it }, field, keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal)
+        PrimaryButton("Отложить", { onSave(amount ?: 0.0) }, modifier = Modifier.fillMaxWidth(), enabled = amount != null && amount > 0)
     }
 }

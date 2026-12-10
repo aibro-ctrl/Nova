@@ -29,6 +29,7 @@ import androidx.compose.ui.window.rememberTrayState
 import androidx.compose.ui.window.rememberWindowState
 import ai.nova.core.util.Logger
 import ai.nova.desktop.ui.Accent
+import ai.nova.desktop.ui.canonicalDark
 import ai.nova.desktop.ui.ReminderPopups
 import ai.nova.desktop.ui.NovaTheme
 import ai.nova.desktop.ui.MainWindow
@@ -253,7 +254,7 @@ fun main(args: Array<String>) {
             LaunchedEffect(Unit) { showRequests.drop(1).collect { window.toFront(); window.requestFocus() } }
             val systemDark = isSystemInDarkTheme()
             LaunchedEffect(systemDark) { systemDarkNow = systemDark }
-            NovaTheme(settings.darkTheme ?: systemDark, Accent.of(settings.accent)) {
+            NovaTheme(settings.darkTheme ?: Accent.of(settings.accent).canonicalDark(), Accent.of(settings.accent)) {
                 MainWindow(c, systemDark, section) { section = it }
                 // «Что нового» после обновления — один раз, поверх любого раздела.
                 WhatsNewAutoShow(c)
@@ -262,7 +263,7 @@ fun main(args: Array<String>) {
         // Быстрое окно: спросить и сразу вставить ответ в открытое письмо или документ.
         QuickAsk(
             c = c,
-            dark = settings.darkTheme ?: systemDarkNow,
+            dark = settings.darkTheme ?: Accent.of(settings.accent).canonicalDark(),
             accent = Accent.of(settings.accent),
             open = quickOpen,
             seed = quickSeed,
@@ -271,21 +272,21 @@ fun main(args: Array<String>) {
             onOpenApp = { quickOpen = false; visible = true; windowState.isMinimized = false },
         )
         // Плавающий значок на рабочем столе: поговорить, не открывая программу.
-        DesktopWidget(c, dark = settings.darkTheme ?: systemDarkNow, accent = Accent.of(settings.accent)) {
+        DesktopWidget(c, dark = settings.darkTheme ?: Accent.of(settings.accent).canonicalDark(), accent = Accent.of(settings.accent)) {
             visible = true; windowState.isMinimized = false; section = Section.HOME
         }
         // Диктовка в чужое окно: полоска поверх всех окон, фокус остаётся в письме или документе.
-        DictationBar(c, dark = settings.darkTheme ?: systemDarkNow, accent = Accent.of(settings.accent))
+        DictationBar(c, dark = settings.darkTheme ?: Accent.of(settings.accent).canonicalDark(), accent = Accent.of(settings.accent))
         // Заметки встречи: запись, расшифровка и сохранение в заметки.
         MeetingNotesWindow(
             c = c,
-            dark = settings.darkTheme ?: systemDarkNow,
+            dark = settings.darkTheme ?: Accent.of(settings.accent).canonicalDark(),
             accent = Accent.of(settings.accent),
             open = notesOpen || c.meeting.active,
             onClose = { notesOpen = false },
             onOpenNotes = { notesOpen = false; visible = true; windowState.isMinimized = false; section = Section.RECORDS },
         )
-        ReminderPopups(c, dark = settings.darkTheme ?: systemDarkNow, accent = Accent.of(settings.accent)) {
+        ReminderPopups(c, dark = settings.darkTheme ?: Accent.of(settings.accent).canonicalDark(), accent = Accent.of(settings.accent)) {
             visible = true; windowState.isMinimized = false; section = Section.PLANS
         }
     }

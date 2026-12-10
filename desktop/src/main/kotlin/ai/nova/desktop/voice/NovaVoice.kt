@@ -1,6 +1,7 @@
 package ai.nova.desktop.voice
 
 import ai.nova.core.data.NovaJson
+import ai.nova.core.nlp.Gender
 import ai.nova.core.util.Logger
 import com.k2fsa.sherpa.onnx.OfflineTts
 import com.k2fsa.sherpa.onnx.OfflineTtsConfig
@@ -128,6 +129,18 @@ class NovaVoice(private val dataDir: File) {
 
     /** Выбранный голос, а если его нет — любой готовый (обычно вшитый). */
     fun effective(id: String): String = if (isReady(id)) id else VOICES.firstOrNull { isReady(it.id) }?.id ?: id
+
+    /** Голоса нужного рода — как в мобильной версии: имя «Джарвис» даёт мужской голос, «Нова» — женский. */
+    fun forGender(gender: Gender): List<Voice> {
+        val male = gender == Gender.MASCULINE
+        return VOICES.filter { if (male) it.subtitle.startsWith("Мужской") else it.subtitle.startsWith("Женский") }
+    }
+
+    /** Лучший готовый голос этого рода; если ни один не скачан — первый из каталога. */
+    fun defaultFor(gender: Gender): Voice {
+        val list = forGender(gender)
+        return list.firstOrNull { isReady(it.id) } ?: list.firstOrNull() ?: voice(DEFAULT)
+    }
 
     fun anyReady(): Boolean = VOICES.any { isReady(it.id) }
 

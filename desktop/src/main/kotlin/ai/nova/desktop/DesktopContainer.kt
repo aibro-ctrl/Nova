@@ -791,7 +791,10 @@ class DesktopContainer(val dataDir: File = defaultDataDir()) {
         onLinked = {
             // Явная связка: компьютер снова в списке аккаунта, даже если его отвязывали.
             deviceIdentity()?.let { me -> runCatching { deviceRegistry.register(me) } }
-            syncNow()
+            scope.launch {
+                runCatching { syncEngine.restoreProfile() }
+                syncNow()
+            }
         },
     )
 
@@ -843,6 +846,7 @@ class DesktopContainer(val dataDir: File = defaultDataDir()) {
             auth.restore()
             if (auth.state.value is AuthState.SignedIn) {
                 auth.userId?.let { dataKeys.restore(it) }
+                runCatching { syncEngine.restoreProfile() }
                 syncNow()
             }
         }

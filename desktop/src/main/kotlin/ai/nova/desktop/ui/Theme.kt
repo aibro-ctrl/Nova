@@ -147,41 +147,116 @@ val LightPalette = NovaPalette(
     danger = Color(0xFFB4544A),
 )
 
-/** Цвет Нова — те же варианты и порядок, что в «Оформлении» на телефоне. */
-enum class Accent(val id: String, val title: String, val light: Long, val dark: Long, val glow: Long) {
-    INDIGO("indigo", "Индиго", 0xFF6366F1, 0xFF8B8DFF, 0xFF2DD4BF),
-    GREEN("green", "Зелёный", 0xFF16A34A, 0xFF4ADE80, 0xFFA3E635),
-    SKY("sky", "Голубой", 0xFF0284C7, 0xFF7DD3FC, 0xFF22D3EE),
-    WHITE("white", "Белый", 0xFF52525B, 0xFFF4F4F5, 0xFFBAE6FD),
-    PURPLE("purple", "Фиолетовый", 0xFF9333EA, 0xFFC084FC, 0xFFF0ABFC),
-    RED("red", "Красный", 0xFFDC2626, 0xFFF87171, 0xFFFB923C),
-    PINK("pink", "Розовый", 0xFFDB2777, 0xFFF9A8D4, 0xFFC4B5FD),
-    YELLOW("yellow", "Жёлтый", 0xFFCA8A04, 0xFFFDE047, 0xFFFB923C),
-    ORANGE("orange", "Оранжевый", 0xFFEA580C, 0xFFFDBA74, 0xFFFACC15),
-    TEAL("teal", "Бирюзовый", 0xFF0F766E, 0xFF5EEAD4, 0xFF2DD4BF);
+/** Семь характеров Нова — ровно те же темы и порядок, что в «Оформлении» на телефоне. */
+enum class Accent(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val light: Long,
+    val dark: Long,
+    val glow: Long,
+    val bgLight: Long,
+    val bgDark: Long,
+    val surfaceLight: Long,
+    val surfaceDark: Long,
+    val textLight: Long,
+    val textDark: Long,
+    val mutedLight: Long,
+    val mutedDark: Long,
+) {
+    COSMIC(
+        "cosmic", "Crimson Nova", "Алый космос, вишнёвое свечение, стекло",
+        0xFFC21F3E, 0xFFE83B5A, 0xFFFF7A59, 0xFFFFF5F5, 0xFF1C0A10,
+        0xFFFFFFFF, 0xFF2A1018, 0xFF2A0B14, 0xFFFFF4F5, 0xFF7A4A55, 0xFFD9A6B2,
+    ),
+    DREAMY(
+        "dreamy", "Dreamy Nova", "Тёплый персик, лаванда и облака",
+        0xFFE08B75, 0xFFF0A98F, 0xFFC6B9FF, 0xFFFFF9F3, 0xFF2A1E1D,
+        0xFFFFFFFF, 0xFF3A2A26, 0xFF3A2521, 0xFFFFF4EE, 0xFF7A5A52, 0xFFE0C4BA,
+    ),
+    MIDNIGHT(
+        "midnight", "Midnight AI", "Тёмная аналитика, циан и изумруд",
+        0xFF0F8F74, 0xFF56E0B0, 0xFF54DFFF, 0xFFF2F5FF, 0xFF090B18,
+        0xFFFFFFFF, 0xFF151A2D, 0xFF151A2D, 0xFFF4F5FF, 0xFF5D6584, 0xFFA3A9C8,
+    ),
+    CLOUD(
+        "cloud", "Cloud Nova", "Воздушный минимализм, мята и тёплый акцент",
+        0xFF4F8DFF, 0xFF8CA7FF, 0xFF72CFC5, 0xFFF4F7FC, 0xFF0E1424,
+        0xFFFFFFFF, 0xFF151D31, 0xFF202944, 0xFFF4F7FF, 0xFF6A7690, 0xFFA9B4CE,
+    ),
+    AURORA(
+        "aurora", "Aurora", "Северное сияние: изумруд, бирюза и золото",
+        0xFF0F8F74, 0xFF42D6B0, 0xFFF2C14E, 0xFFEFFBF8, 0xFF101D28,
+        0xFFFFFFFF, 0xFF16303B, 0xFF0F2B2A, 0xFFE9FFFA, 0xFF5B7C76, 0xFFA0C9C2,
+    ),
+    ORANGE(
+        "orange", "Orange Nova", "Тёплый янтарь, солнце и мягкое стекло",
+        0xFFE07810, 0xFFFFA94D, 0xFFFFC15E, 0xFFFFF8F0, 0xFF241608,
+        0xFFFFFFFF, 0xFF32200F, 0xFF3A2410, 0xFFFFF3E6, 0xFF7A6350, 0xFFD9B99A,
+    ),
+    MONO(
+        "mono", "Mono", "Чёрно-белая графика и чистый контраст",
+        0xFF111111, 0xFFF2F2F2, 0xFFA9A9A9, 0xFFF7F7F7, 0xFF0B0B0B,
+        0xFFFFFFFF, 0xFF171717, 0xFF111111, 0xFFF7F7F7, 0xFF6A6A6A, 0xFFADADAD,
+    );
 
     companion object {
-        fun of(id: String?): Accent = when (id) {
-            // Старые установки: у «Нова» был собственный фиолетовый — теперь это тот же бирюзовый.
-            null, "", "nova" -> TEAL
-            else -> entries.firstOrNull { it.id == id } ?: TEAL
+        // Старые установки хранили цвет (teal, indigo, red…): переводим их в ближайший характер.
+        fun of(id: String?): Accent = entries.firstOrNull { it.id == id } ?: when (id) {
+            "indigo" -> MIDNIGHT
+            "teal", "green" -> AURORA
+            "sky" -> CLOUD
+            "white" -> MONO
+            "purple", "pink" -> DREAMY
+            "yellow", "orange" -> ORANGE
+            else -> COSMIC
         }
     }
 }
 
-/** Палитра темы с выбранным цветом: акцент, пузырь своих сообщений и цвет текста на нём. */
+/** Тёмный ли характер у темы по умолчанию — как «Авто по теме» на телефоне. */
+fun Accent.canonicalDark(): Boolean = when (this) {
+    Accent.COSMIC, Accent.MIDNIGHT, Accent.AURORA, Accent.MONO -> true
+    Accent.DREAMY, Accent.CLOUD, Accent.ORANGE -> false
+}
+
+/** Фоновый рисунок под характер темы — тот же, что на телефоне. */
+fun Accent.motif(): ai.nova.ui.shared.OrganicMotif = when (this) {
+    Accent.COSMIC -> ai.nova.ui.shared.OrganicMotif.CRIMSON
+    Accent.DREAMY -> ai.nova.ui.shared.OrganicMotif.DREAMY
+    Accent.MIDNIGHT -> ai.nova.ui.shared.OrganicMotif.MIDNIGHT
+    Accent.CLOUD -> ai.nova.ui.shared.OrganicMotif.CLOUD
+    Accent.AURORA -> ai.nova.ui.shared.OrganicMotif.AURORA
+    Accent.ORANGE -> ai.nova.ui.shared.OrganicMotif.ORANGE
+    Accent.MONO -> ai.nova.ui.shared.OrganicMotif.MONO
+}
+
+/** Полная палитра выбранного характера: фон, поверхности, текст и акцент — как на телефоне. */
 fun novaPalette(dark: Boolean, accent: Accent): NovaPalette {
     val base = if (dark) DarkPalette else LightPalette
-    // Бирюза — тема по умолчанию: на телефоне она берёт оттенки из основной палитры, а не из списка.
-    if (accent == Accent.TEAL) return base
-    val a = Color(if (dark) accent.dark else accent.light)
-    val onAccent = if (a.luminance() > 0.45f) Color(0xFF24211C) else Color.White
+    val background = Color(if (dark) accent.bgDark else accent.bgLight)
+    val surface = Color(if (dark) accent.surfaceDark else accent.surfaceLight)
+    val primary = Color(if (dark) accent.dark else accent.light)
+    val secondary = Color(accent.glow)
+    val text = Color(if (dark) accent.textDark else accent.textLight)
+    val muted = Color(if (dark) accent.mutedDark else accent.mutedLight)
+    val onAccent = if (primary.luminance() > 0.45f) Color(0xFF24211C) else Color.White
     return base.copy(
-        accent = a,
-        accent2 = lerp(a, base.surface, if (dark) 0.45f else 0.55f),
+        dark = dark,
+        background = background,
+        sidebar = lerp(background, surface, 0.55f),
+        surface = surface,
+        surfaceHigh = lerp(surface, primary, if (dark) 0.09f else 0.045f),
+        surfaceHover = lerp(surface, primary, if (dark) 0.15f else 0.075f),
+        outline = lerp(text, background, 0.28f),
+        text = text,
+        muted = muted,
+        faint = lerp(muted, background, 0.35f),
+        accent = primary,
+        accent2 = secondary,
         onAccent = onAccent,
-        userBubble = a,
         onUserBubble = onAccent,
+        userBubble = primary,
     )
 }
 
@@ -221,7 +296,7 @@ private val NovaShapes = Shapes(
 )
 
 @Composable
-fun NovaTheme(dark: Boolean, accent: Accent = Accent.TEAL, content: @Composable () -> Unit) {
+fun NovaTheme(dark: Boolean, accent: Accent = Accent.COSMIC, content: @Composable () -> Unit) {
     val p = remember(dark, accent) { novaPalette(dark, accent) }
     val scheme = remember(p) {
         val base = if (p.dark) darkColorScheme(

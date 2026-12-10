@@ -156,6 +156,11 @@ class AssistantEngine(
     internal val time: TimeSource,
     internal val settings: () -> AssistantSettings,
     internal val aiProvider: suspend () -> AIProvider?,
+    /**
+     * Провайдер для явного перевода: его просят даже при выключенном общем тумблере AI,
+     * если ключ/облако уже настроены. По умолчанию совпадает с [aiProvider].
+     */
+    internal val translationAiProvider: suspend () -> AIProvider? = aiProvider,
     internal val localParser: LocalCommandParser = LocalCommandParser(),
     internal val routines: suspend () -> List<ai.nova.core.model.Routine> = { emptyList() },
     internal val shoppingItems: suspend () -> List<ai.nova.core.model.ShoppingItem> = { emptyList() },
@@ -1758,29 +1763,46 @@ class AssistantEngine(
     /** Перевод: с AI — любой текст, без AI — небольшой словарь частых фраз. */
     internal suspend fun translate(t: SpecialCommands.Translation, cfg: AssistantSettings): AssistantReply {
         val offline = SpecialCommands.OFFLINE[t.language]?.get(ai.nova.core.nlp.RuTokenizer.normalize(t.phrase).trim(' ', ',', '.', '!', '?'))
-        if (cfg.useAI) {
-            val provider = runCatching { aiProvider() }.getOrNull()
-            if (provider != null) {
-                try {
-                    val out = provider.complete(
-                        AIRequest(
-                            system = "Ты переводчик. Переведи текст пользователя на ${t.languageRu} язык. Ответь только переводом — без кавычек, пояснений и транслитерации.",
-                            messages = listOf(ChatMessage(ChatMessage.Role.USER, t.phrase.take(2000))),
-                            jsonMode = false,
-                            maxTokens = 600,
-                        ),
-                    ).text.trim().trim('"', '«', '»')
-                    lastAiFailure = null
-                    if (out.isNotEmpty()) return AssistantReply(out, usedAI = true, speakLanguage = t.language)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: AIException) {
-                    lastAiFailure = AiFailure(e.message ?: e::class.simpleName.orEmpty(), time.now())
-                }
+        // Перевод — явная просьба человека, поэтому для него используем подключённую AI-модель,
+        // даже если общий тумблер AI выключен. Без модели остаётся небольшой офлайн-словарь.
+        val system = "Ты переводчик. Переведи текст пользователя на ${t.languageRu} язык. Ответь только переводом — без кавычек, пояснений и транслитерации."
+        val provider = runCatching { translationAiProvider() }.getOrNull()
+        if (provider != null) {
+            try {
+                val out = provider.complete(
+                    AIRequest(
+                        system = system,
+                        messages = listOf(ChatMessage(ChatMessage.Role.USER, t.phrase.take(2000))),
+                        jsonMode = false,
+                        maxTokens = 600,
+                    ),
+                ).text.trim().trim('"', '«', '»')
+                lastAiFailure = null
+                if (out.isNotEmpty()) return AssistantReply(out, usedAI = true, speakLanguage = t.language)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: AIException) {
+                lastAiFailure = AiFailure(e.message ?: e::class.simpleName.orEmpty(), time.now())
+            }
+        }
+        // Без облака переводит встроенная модель на телефоне: английский ↔ русский и другие пары.
+        // Она работает без интернета и ключей — так перевод остаётся полезным в самолёте и в метро.
+        localModel()?.let { lc ->
+            try {
+                val out = lc.reply(
+                    system,
+                    listOf(ChatMessage(ChatMessage.Role.USER, t.phrase.take(2000))),
+                    maxTokens = 600,
+                )?.trim()?.trim('"', '«', '»')
+                if (!out.isNullOrEmpty()) return AssistantReply(out, speakLanguage = t.language, offline = true)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Logger.w(TAG, "Встроенная модель не перевела", e)
             }
         }
         if (offline != null) return AssistantReply(offline, speakLanguage = t.language, offline = cfg.useAI)
-        return AssistantReply("Чтобы переводить любые фразы, подключите облачный AI в настройках. Без интернета я знаю только самые частые: «привет», «спасибо», «как дела»…")
+        return AssistantReply("Чтобы переводить любые фразы, скачайте офлайн-модель в настройках AI или подключите облачный AI. Без модели я знаю только самые частые: «привет», «спасибо», «как дела»…")
     }
 
     companion object {

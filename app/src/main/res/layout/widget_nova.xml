@@ -1,101 +1,90 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Виджет «Плашка»: та же кремовая карточка, что у «Здоровья». Орб, имя и подсказка. -->
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<!-- Виджет «Плашка»: орб, имя и подсказка. Фон и цвета приходят из выбранной темы. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/widget_root"
     android:layout_width="match_parent"
-    android:layout_height="match_parent"
-    android:background="@drawable/widget_background_card"
-    android:baselineAligned="false"
-    android:gravity="center_vertical"
-    android:orientation="horizontal"
-    android:paddingStart="16dp"
-    android:paddingTop="10dp"
-    android:paddingEnd="16dp"
-    android:paddingBottom="10dp">
+    android:layout_height="match_parent">
 
-    <FrameLayout
-        android:id="@+id/widget_orb"
-        android:layout_width="42dp"
-        android:layout_height="42dp">
-
-        <ViewFlipper
-            android:id="@+id/widget_orb_anim"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:autoStart="true"
-            android:flipInterval="900"
-            android:inAnimation="@android:anim/fade_in"
-            android:outAnimation="@android:anim/fade_out">
-
-            <ImageView
-                android:layout_width="match_parent"
-                android:layout_height="match_parent"
-                android:contentDescription="@null"
-                android:scaleType="fitCenter"
-                android:src="@drawable/widget_orb_pulse_0" />
-
-            <ImageView
-                android:layout_width="match_parent"
-                android:layout_height="match_parent"
-                android:contentDescription="@null"
-                android:scaleType="fitCenter"
-                android:src="@drawable/widget_orb_pulse_1" />
-
-            <ImageView
-                android:layout_width="match_parent"
-                android:layout_height="match_parent"
-                android:contentDescription="@null"
-                android:scaleType="fitCenter"
-                android:src="@drawable/widget_orb_pulse_2" />
-        </ViewFlipper>
-
-        <ImageView
-            android:id="@+id/widget_wave"
-            android:layout_width="25dp"
-            android:layout_height="25dp"
-            android:layout_gravity="center"
-            android:contentDescription="@string/widget_label"
-            android:src="@drawable/widget_wave_0" />
-    </FrameLayout>
+    <ImageView
+        android:id="@+id/widget_bg"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:contentDescription="@null"
+        android:scaleType="fitXY" />
 
     <LinearLayout
-        android:layout_width="0dp"
-        android:layout_height="wrap_content"
-        android:layout_marginStart="12dp"
-        android:layout_weight="1"
-        android:orientation="vertical">
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:baselineAligned="false"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="16dp"
+        android:paddingTop="10dp"
+        android:paddingEnd="16dp"
+        android:paddingBottom="10dp">
+
+        <FrameLayout
+            android:id="@+id/widget_orb"
+            android:layout_width="42dp"
+            android:layout_height="42dp">
+
+            <ImageView
+                android:id="@+id/widget_orb_image"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:contentDescription="@null"
+                android:scaleType="fitCenter" />
+
+            <ImageView
+                android:id="@+id/widget_wave"
+                android:layout_width="25dp"
+                android:layout_height="25dp"
+                android:layout_gravity="center"
+                android:contentDescription="@string/widget_label"
+                android:src="@drawable/widget_wave_0" />
+        </FrameLayout>
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="12dp"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/widget_title"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:fontFamily="@font/manrope_semibold"
+                android:includeFontPadding="false"
+                android:maxLines="1"
+                android:text="@string/widget_label"
+                android:textColor="@color/widget_ink"
+                android:textSize="15sp" />
+
+            <TextView
+                android:id="@+id/widget_hint"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:ellipsize="end"
+                android:fontFamily="@font/manrope_medium"
+                android:includeFontPadding="false"
+                android:maxLines="1"
+                android:text="@string/widget_hint"
+                android:textColor="@color/widget_muted"
+                android:textSize="12sp" />
+        </LinearLayout>
 
         <TextView
-            android:layout_width="match_parent"
+            android:id="@+id/widget_chevron"
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:ellipsize="end"
-            android:fontFamily="@font/manrope_semibold"
-            android:includeFontPadding="false"
-            android:maxLines="1"
-            android:text="@string/widget_label"
-            android:textColor="@color/widget_ink"
-            android:textSize="15sp" />
-
-        <TextView
-            android:id="@+id/widget_hint"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="2dp"
-            android:ellipsize="end"
             android:fontFamily="@font/manrope_medium"
             android:includeFontPadding="false"
-            android:maxLines="1"
-            android:text="@string/widget_hint"
-            android:textColor="@color/widget_muted"
-            android:textSize="12sp" />
+            android:text="@string/widget_chevron"
+            android:textColor="@color/widget_accent"
+            android:textSize="22sp" />
     </LinearLayout>
-
-    <TextView
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:fontFamily="@font/manrope_medium"
-        android:includeFontPadding="false"
-        android:text="@string/widget_chevron"
-        android:textColor="@color/widget_accent"
-        android:textSize="22sp" />
-</LinearLayout>
+</FrameLayout>

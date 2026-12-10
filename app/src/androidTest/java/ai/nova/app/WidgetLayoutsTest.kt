@@ -6,7 +6,6 @@ import android.content.Context
 import android.view.LayoutInflater
 import android.widget.FrameLayout
 import android.widget.RemoteViews
-import android.widget.ViewFlipper
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertEquals
@@ -34,10 +33,9 @@ class WidgetLayoutsTest {
 
     @Test
     fun remoteViewsBuildsForEveryStyle() {
-        for ((style, layout) in layouts) {
-            val views = RemoteViews(context.packageName, layout)
-            views.setImageViewResource(R.id.widget_wave, WidgetRender.FRAMES[0])
-            // Применение к чужому родителю — единственный способ проверить, что все id разложены верно.
+        for ((style, _) in layouts) {
+            // Именно эта сборка проверяет, что все id разложены верно для каждого макета.
+            val views = WidgetRender.views(context, style)
             assertNotNull("$style", views.apply(context, FrameLayout(context)))
         }
     }
@@ -51,12 +49,11 @@ class WidgetLayoutsTest {
     }
 
     @Test
-    fun orbWidgetsHaveAnimatedFrames() {
+    fun orbWidgetsUseBrandedSphere() {
         for (layout in listOf(R.layout.widget_nova, R.layout.widget_nova_card, R.layout.widget_nova_orb)) {
             val view = LayoutInflater.from(context).inflate(layout, null)
-            val flipper = view.findViewById<ViewFlipper>(R.id.widget_orb_anim)
-            assertNotNull("orb animation in $layout", flipper)
-            assertEquals("frames in $layout", 3, flipper.childCount)
+            assertNotNull("branded orb in $layout", view.findViewById<android.widget.ImageView>(R.id.widget_orb_image))
+            assertNotNull("themed background in $layout", view.findViewById<android.widget.ImageView>(R.id.widget_bg))
         }
     }
 

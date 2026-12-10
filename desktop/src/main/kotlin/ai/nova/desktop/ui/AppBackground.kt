@@ -25,10 +25,10 @@ import java.io.File
  * Если файл переехал или не читается, тихо возвращаемся к обычному фону.
  */
 @Composable
-fun AppBackground(photoPath: String) {
+fun AppBackground(photoPath: String, motif: ai.nova.ui.shared.OrganicMotif = ai.nova.ui.shared.OrganicMotif.ORGANIC) {
     val p = palette
     if (photoPath.isBlank()) {
-        OrganicBackground(intensity = 0.55f)
+        OrganicBackground(intensity = 0.6f, motif = motif)
         return
     }
     val file = remember(photoPath) { File(photoPath) }
@@ -39,7 +39,7 @@ fun AppBackground(photoPath: String) {
         }.getOrNull()
     }
     if (bitmap == null) {
-        OrganicBackground(intensity = 0.55f)
+        OrganicBackground(intensity = 0.6f, motif = motif)
         return
     }
     Box(Modifier.fillMaxSize()) {

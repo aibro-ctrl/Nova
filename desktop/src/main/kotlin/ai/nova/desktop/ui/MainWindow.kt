@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.StickyNote2
 import androidx.compose.material.icons.outlined.Event
@@ -48,6 +49,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
+import ai.nova.ui.shared.NovaMenuIcon
 import ai.nova.ui.shared.organicPanel
 import androidx.compose.ui.unit.sp
 import ai.nova.desktop.DesktopContainer
@@ -60,6 +62,16 @@ enum class Section(val title: String, val icon: ImageVector) {
     PLANS("Планы", Icons.Outlined.Event),
     EXPENSES("Расходы", Icons.Outlined.Payments),
     SETTINGS("Настройки", Icons.Outlined.Settings),
+}
+
+/** Фирменный значок раздела — тот же, что в нижнем меню телефона. */
+fun Section.menuIcon(): ai.nova.ui.shared.NovaMenuIcon = when (this) {
+    Section.HOME -> ai.nova.ui.shared.NovaMenuIcon.HOME
+    Section.RECORDS -> ai.nova.ui.shared.NovaMenuIcon.RECORDS
+    Section.HEALTH -> ai.nova.ui.shared.NovaMenuIcon.HEALTH
+    Section.PLANS -> ai.nova.ui.shared.NovaMenuIcon.PLANS
+    Section.EXPENSES -> ai.nova.ui.shared.NovaMenuIcon.EXPENSES
+    Section.SETTINGS -> ai.nova.ui.shared.NovaMenuIcon.SETTINGS
 }
 
 @Composable
@@ -76,7 +88,7 @@ fun MainWindow(c: DesktopContainer, systemDark: Boolean, section: Section, onSec
     }
     val look by c.settings.state.collectAsState()
     Box(Modifier.fillMaxSize()) {
-        AppBackground(look.backgroundPhoto)
+        AppBackground(if (look.themeBackground) "" else look.backgroundPhoto, Accent.of(look.accent).motif())
         Column(Modifier.fillMaxSize()) {
             AnimatedContent(
                 targetState = section to chatOpen,
@@ -126,33 +138,53 @@ fun MainWindow(c: DesktopContainer, systemDark: Boolean, section: Section, onSec
 @Composable
 private fun BottomBar(current: Section, onSelect: (Section) -> Unit) {
     val p = palette
-    Column(Modifier.fillMaxWidth().background(organicPanel(0.94f))) {
-        Box(Modifier.fillMaxWidth().height(0.6.dp).background(p.outline))
-        Row(Modifier.fillMaxWidth().height(76.dp), verticalAlignment = Alignment.CenterVertically) {
-            Section.entries.forEach { tab ->
-                val selected = current == tab
-                val src = remember { MutableInteractionSource() }
-                val hovered by src.collectIsHoveredAsState()
-                val tint = if (selected) p.accent else p.muted
-                Column(
-                    Modifier.weight(1f).fillMaxHeight()
-                        .background(if (hovered && !selected) p.surfaceHigh.copy(alpha = 0.45f) else Color.Transparent)
-                        .hoverable(src).clickable { onSelect(tab) },
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
-                ) {
-                    Icon(tab.icon, contentDescription = null, tint = tint, modifier = Modifier.size(26.dp))
-                    Text(
-                        tab.title,
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.5.sp, letterSpacing = 0.1.sp),
-                        color = tint,
-                        maxLines = 1,
-                        modifier = Modifier.padding(top = 3.dp),
-                    )
-                    Box(
-                        Modifier.padding(top = 4.dp).size(width = 18.dp, height = 2.5.dp).clip(CircleShape)
-                            .background(if (selected) p.accent else Color.Transparent),
-                    )
+    Box(
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        androidx.compose.material3.Surface(
+            shape = RoundedCornerShape(NovaRadius.sheet),
+            color = organicPanel(0.96f),
+            border = androidx.compose.foundation.BorderStroke(1.dp, p.outline),
+            shadowElevation = 12.dp,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(
+                Modifier.fillMaxWidth().height(68.dp).padding(horizontal = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Section.entries.forEach { tab ->
+                    val selected = current == tab
+                    val src = remember { MutableInteractionSource() }
+                    val hovered by src.collectIsHoveredAsState()
+                    val tint = if (selected) p.accent else p.muted
+                    val activeBg = when {
+                        selected -> p.accent.copy(alpha = 0.13f)
+                        hovered -> p.surfaceHigh.copy(alpha = 0.45f)
+                        else -> Color.Transparent
+                    }
+                    Column(
+                        Modifier.weight(1f).fillMaxHeight().padding(vertical = 6.dp)
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(activeBg)
+                            .hoverable(src).clickable { onSelect(tab) },
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        NovaMenuIcon(
+                            icon = tab.menuIcon(),
+                            selected = selected,
+                            tint = tint,
+                            modifier = Modifier.size(24.dp),
+                        )
+                        Text(
+                            tab.title,
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp, letterSpacing = 0.1.sp),
+                            color = tint,
+                            maxLines = 1,
+                            modifier = Modifier.padding(top = 2.dp),
+                        )
+                    }
                 }
             }
         }

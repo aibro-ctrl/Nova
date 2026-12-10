@@ -62,6 +62,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
@@ -73,6 +74,7 @@ import androidx.compose.ui.text.withLink
 import androidx.compose.runtime.remember
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -101,6 +103,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
 import ai.nova.ui.shared.organicPanel
+import ai.nova.app.ui.theme.LocalNovaDecor
 import ai.nova.app.ui.theme.NovaRadius
 import ai.nova.app.ui.theme.NovaSize
 import ai.nova.app.ui.theme.NovaSpace
@@ -297,11 +300,13 @@ fun SectionLabel(text: String, modifier: Modifier = Modifier, trailing: (@Compos
 /** Группа строк на карточке со скруглением. */
 @Composable
 fun Group(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    val decor = LocalNovaDecor.current
     Surface(
         shape = MaterialTheme.shapes.large,
-        color = groupColor(),
-        // Тонкая рамка: карточка читается на любом участке органического фона, не спорит с ним.
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+        // В светлых темах группа растворяется в тематическом фоне: никакого белого прямоугольника в рамке.
+        color = if (decor.dark) decor.glass else Color.Transparent,
+        border = if (decor.dark) BorderStroke(1.dp, decor.glassBorder) else null,
+        shadowElevation = if (decor.dark) 2.dp else 0.dp,
         modifier = modifier.fillMaxWidth().padding(horizontal = NovaSpace.screen),
     ) { Column(content = content) }
 }
@@ -312,11 +317,14 @@ fun GroupDivider(inset: Dp = 16.dp) {
 }
 
 @Composable
-fun IconTile(icon: ImageVector, tint: Color = MaterialTheme.colorScheme.primary, size: Dp = 36.dp) {
+fun IconTile(icon: ImageVector, tint: Color = MaterialTheme.colorScheme.primary, size: Dp = 38.dp) {
+    val decor = LocalNovaDecor.current
     Box(
-        Modifier.size(size).clip(RoundedCornerShape(NovaRadius.small)).background(tint.copy(alpha = 0.12f)),
+        Modifier.size(size).clip(RoundedCornerShape(NovaRadius.small))
+            .background(Brush.linearGradient(listOf(tint.copy(alpha = 0.18f), tint.copy(alpha = 0.06f))))
+            .border(1.dp, decor.glassBorder, RoundedCornerShape(NovaRadius.small)),
         contentAlignment = Alignment.Center,
-    ) { Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(size * 0.56f)) }
+    ) { Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(size * 0.52f)) }
 }
 
 /**
@@ -419,7 +427,8 @@ fun Segmented(options: List<String>, selected: Int, onSelect: (Int) -> Unit, mod
     BoxWithConstraints(
         modifier.fillMaxWidth().padding(horizontal = NovaSpace.screen)
             .clip(RoundedCornerShape(NovaRadius.field))
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .background(LocalNovaDecor.current.glass)
+            .border(1.dp, LocalNovaDecor.current.glassBorder, RoundedCornerShape(NovaRadius.field))
             .padding(3.dp),
     ) {
         val count = options.size.coerceAtLeast(1)
@@ -427,8 +436,8 @@ fun Segmented(options: List<String>, selected: Int, onSelect: (Int) -> Unit, mod
         val offset by animateDpAsState(itemWidth * selected.coerceIn(0, count - 1), spring(dampingRatio = 0.8f, stiffness = 500f), label = "seg-offset")
         Box(
             Modifier.offset(x = offset).width(itemWidth).height(40.dp)
-                .clip(RoundedCornerShape(NovaRadius.small)).background(groupColor())
-                .border(0.6.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(NovaRadius.small)),
+                .clip(RoundedCornerShape(NovaRadius.small)).background(LocalNovaDecor.current.glassStrong)
+                .border(1.dp, LocalNovaDecor.current.glassBorder, RoundedCornerShape(NovaRadius.small)),
         )
         Row(Modifier.fillMaxWidth()) {
             options.forEachIndexed { i, label ->
@@ -436,7 +445,15 @@ fun Segmented(options: List<String>, selected: Int, onSelect: (Int) -> Unit, mod
                 Box(
                     Modifier.weight(1f).height(40.dp).clip(RoundedCornerShape(NovaRadius.small)).clickable { onSelect(i) },
                     contentAlignment = Alignment.Center,
-                ) { Text(label, style = MaterialTheme.typography.labelLarge, color = fg, maxLines = 1) }
+                ) {
+                    Text(
+                        label,
+                        style = if (count >= 4) MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp) else MaterialTheme.typography.labelLarge,
+                        color = fg,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
     }
@@ -448,10 +465,18 @@ fun Pills(options: List<String>, selected: Int, onSelect: (Int) -> Unit, modifie
     LazyRow(modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         itemsIndexed(options) { i, label ->
             val active = i == selected
-            val bg by animateColorAsState(if (active) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.surfaceContainerHigh, label = "pill-bg")
-            val fg by animateColorAsState(if (active) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.onSurface, label = "pill-fg")
+            val bg by animateColorAsState(
+                if (active) MaterialTheme.colorScheme.primary else LocalNovaDecor.current.glassStrong,
+                label = "pill-bg",
+            )
+            val fg by animateColorAsState(
+                if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                label = "pill-fg",
+            )
             Box(
-                Modifier.clip(CircleShape).background(bg).clickable { onSelect(i) }.padding(horizontal = 16.dp, vertical = 8.dp),
+                Modifier.clip(CircleShape).background(bg)
+                    .border(1.dp, if (active) Color.Transparent else LocalNovaDecor.current.glassBorder, CircleShape)
+                    .clickable { onSelect(i) }.padding(horizontal = 16.dp, vertical = 8.dp),
             ) { Text(label, style = MaterialTheme.typography.labelLarge, color = fg) }
         }
     }
@@ -546,11 +571,22 @@ fun EmptyState(icon: ImageVector, title: String, hint: String, modifier: Modifie
 /** Основное действие экрана: единственная залитая краской кнопка. */
 @Composable
 fun PrimaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
+    val shape = RoundedCornerShape(NovaRadius.button)
+    val decor = LocalNovaDecor.current
     Button(
         onClick = onClick,
         enabled = enabled,
-        modifier = modifier.heightIn(min = NovaSize.button),
-        shape = RoundedCornerShape(NovaRadius.button),
+        modifier = modifier.heightIn(min = NovaSize.button).background(
+            if (enabled) decor.accentGradient else SolidColor(MaterialTheme.colorScheme.surfaceContainerHigh),
+            shape,
+        ),
+        shape = shape,
+        colors = ButtonDefaults.buttonColors(
+            containerColor = Color.Transparent,
+            contentColor = if (enabled) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+            disabledContainerColor = Color.Transparent,
+            disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        ),
         contentPadding = PaddingValues(horizontal = NovaSpace.xl, vertical = NovaSpace.m),
     ) { Text(text, style = MaterialTheme.typography.labelLarge) }
 }
@@ -563,7 +599,7 @@ fun SecondaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modi
         modifier = modifier.heightIn(min = NovaSize.button),
         shape = RoundedCornerShape(NovaRadius.button),
         colors = if (danger) ButtonDefaults.filledTonalButtonColors(containerColor = MaterialTheme.colorScheme.errorContainer, contentColor = MaterialTheme.colorScheme.onErrorContainer)
-        else ButtonDefaults.filledTonalButtonColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh, contentColor = MaterialTheme.colorScheme.onSurface),
+        else ButtonDefaults.filledTonalButtonColors(containerColor = LocalNovaDecor.current.glassStrong, contentColor = MaterialTheme.colorScheme.onSurface),
         contentPadding = PaddingValues(horizontal = NovaSpace.xl, vertical = NovaSpace.m),
     ) { Text(text, style = MaterialTheme.typography.labelLarge) }
 }
@@ -593,6 +629,16 @@ fun NovaField(
         visualTransformation = visualTransformation,
         trailingIcon = trailing,
         shape = RoundedCornerShape(NovaRadius.field),
+        colors = OutlinedTextFieldDefaults.colors(
+            // В светлых темах поле не должно выглядеть белым прямоугольником в рамке:
+            // в покое оно сливается с карточкой, и только фокус мягко подсвечивает линию.
+            focusedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
+            unfocusedBorderColor = Color.Transparent,
+            disabledBorderColor = Color.Transparent,
+            focusedContainerColor = LocalNovaDecor.current.glassStrong,
+            unfocusedContainerColor = Color.Transparent,
+            disabledContainerColor = Color.Transparent,
+        ),
         modifier = modifier.fillMaxWidth(),
     )
 }
@@ -602,7 +648,12 @@ fun NovaField(
 @Composable
 fun EditorSheet(title: String, onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = state, containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = state,
+        shape = RoundedCornerShape(NovaRadius.sheet),
+        containerColor = LocalNovaDecor.current.glassStrong,
+    ) {
         Column(
             Modifier.fillMaxWidth().imePadding().navigationBarsPadding().padding(start = NovaSpace.xl, end = NovaSpace.xl, bottom = NovaSpace.xl),
             verticalArrangement = Arrangement.spacedBy(NovaSpace.m),

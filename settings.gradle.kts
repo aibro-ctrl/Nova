@@ -11,6 +11,8 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
+        // Tesseract4Android (офлайн-OCR) публикуется на JitPack.
+        maven("https://jitpack.io")
     }
 }
 

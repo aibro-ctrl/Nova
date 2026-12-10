@@ -2,6 +2,8 @@ package ai.nova.desktop.ui
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.Dp
 import ai.nova.core.util.OrbPalette
@@ -26,5 +28,9 @@ fun Orb(size: Dp, active: Boolean = false, level: Float = 0f, mode: OrbMode? = n
     } else {
         OrbPalette.of(state.name)
     }
-    ai.nova.ui.shared.NovaOrb(mode = state, level = level, tone = tone, modifier = modifier, size = size)
+    ai.nova.ui.shared.NovaOrb(
+        mode = state, level = level, tone = tone, modifier = modifier, size = size,
+        // Белый акцент = монохром: на светлом ядре штрихи должны быть чёрными.
+        inkOverride = if (state == OrbMode.IDLE && theme.luminance() > 0.7f) Color.Black else null,
+    )
 }

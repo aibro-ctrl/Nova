@@ -36,7 +36,7 @@ import ai.nova.app.ui.components.NovaScreen
 import ai.nova.app.ui.components.RowItem
 import ai.nova.app.ui.components.SectionLabel
 import ai.nova.app.ui.components.SwitchItem
-import ai.nova.app.ui.components.UpdateCard
+import ai.nova.app.ui.components.UpdateSettingsItem
 import ai.nova.app.ui.components.rememberResumeTick
 import kotlinx.coroutines.launch
 
@@ -60,10 +60,11 @@ internal fun AboutPage(c: AppContainer, onBack: () -> Unit) {
     NovaScreen(title = "О приложении", onBack = onBack) {
         item(key = "update") {
             SectionLabel("Обновления")
-            UpdateCard(c)
             var whatsNew by remember { mutableStateOf(false) }
             val notes = remember { ai.nova.app.ui.WhatsNew(appContext) }
             Group {
+                UpdateSettingsItem(c)
+                GroupDivider()
                 RowItem(
                     title = "Что нового",
                     subtitle = "История последних ${ai.nova.app.ui.Changelog.releases.size} версий · ${ai.nova.app.ui.Changelog.latest.version}: ${ai.nova.app.ui.Changelog.latest.title}",

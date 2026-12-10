@@ -24,9 +24,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -45,6 +47,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -91,7 +95,7 @@ class AssistActivity : ComponentActivity() {
                 if (settings.secureScreen) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
                 else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
             }
-            NovaTheme(settings.themeMode, settings.dynamicColor, settings.accent) {
+            NovaTheme(settings.themeMode, settings.dynamicColor, settings.themeStyle) {
                 AssistPanel(
                     container, startListening, onClose = { finish() },
                     onOpenApp = {
@@ -193,99 +197,137 @@ private fun AssistPanel(c: AppContainer, startRequest: Int, onClose: () -> Unit,
     ) {
         AnimatedVisibility(shown, enter = slideInVertically(tween(240)) { -it / 3 } + fadeIn(tween(180))) {
             Box(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp), contentAlignment = Alignment.TopCenter) {
+                val shape = RoundedCornerShape(if (locked) 32.dp else 30.dp)
                 Surface(
-                    shape = RoundedCornerShape(30.dp),
+                    shape = shape,
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                     tonalElevation = 0.dp,
                     shadowElevation = 6.dp,
                     border = androidx.compose.foundation.BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.widthIn(max = 460.dp)
+                    modifier = Modifier.widthIn(max = if (locked) 560.dp else 460.dp)
                         .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { },
                 ) {
-                    Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            // Орб — кнопка «слушать/стоп», вокруг него мягкие кольца как на главной.
+                    Box(
+                        Modifier.fillMaxWidth().clip(shape).then(
+                            if (locked) Modifier.background(
+                                Brush.linearGradient(
+                                    listOf(
+                                        MaterialTheme.colorScheme.surfaceContainerLow,
+                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                                    ),
+                                ),
+                            ) else Modifier,
+                        ),
+                    ) {
+                        if (locked) {
+                            // Мягкие световые круги, как в макете на экране блокировки.
                             Box(
-                                Modifier.size(60.dp)
-                                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
-                                        if (active) c.voice.stop() else listen()
-                                    },
-                                contentAlignment = Alignment.Center,
-                            ) { AssistantOrb(mode, (voice as? VoiceState.Listening)?.level ?: 0f, size = 60.dp) }
-                            Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                                Text(settings.assistantName, style = MaterialTheme.typography.titleLarge, maxLines = 1)
-                                val sub = when {
-                                    blocked -> "Недоступно на блокировке"
-                                    status.isNotBlank() -> status
-                                    answered -> "Готово"
-                                    else -> "Нажмите, чтобы говорить"
-                                }
-                                Text(
-                                    sub, style = MaterialTheme.typography.bodyMedium, maxLines = 2,
-                                    color = if (mode == OrbMode.ERROR) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                // Волна означает речь: пока ответ только считается, идут круги «думаю».
-                                when (mode) {
-                                    OrbMode.THINKING -> ThinkingPulse(
-                                        color = MaterialTheme.colorScheme.primary,
-                                        size = 14.dp,
-                                        modifier = Modifier.padding(top = 6.dp),
-                                    )
-                                    OrbMode.SPEAKING -> SpeakingWave(
-                                        color = MaterialTheme.colorScheme.primary,
-                                        height = 12.dp,
-                                        barWidth = 2.5.dp,
-                                        barGap = 2.5.dp,
-                                        modifier = Modifier.padding(top = 6.dp),
-                                    )
-                                    else -> Unit
-                                }
-                            }
-                            IconButton(onClick = onOpenApp, modifier = Modifier.size(36.dp)) {
-                                Icon(Icons.Rounded.OpenInFull, contentDescription = "Открыть приложение", modifier = Modifier.size(18.dp))
-                            }
-                            IconButton(onClick = onClose, modifier = Modifier.size(36.dp)) {
-                                Icon(Icons.Rounded.Close, contentDescription = "Закрыть", modifier = Modifier.size(20.dp))
-                            }
+                                Modifier.align(Alignment.TopEnd).offset(x = 56.dp, y = (-58).dp).size(170.dp)
+                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.11f), CircleShape),
+                            )
+                            Box(
+                                Modifier.align(Alignment.BottomStart).offset(x = (-44).dp, y = 46.dp).size(130.dp)
+                                    .background(MaterialTheme.colorScheme.tertiary.copy(alpha = 0.09f), CircleShape),
+                            )
                         }
+                        Column(
+                            Modifier.fillMaxWidth().padding(
+                                horizontal = if (locked) 18.dp else 14.dp,
+                                vertical = if (locked) 16.dp else 12.dp,
+                            ),
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                // Орб — кнопка «слушать/стоп», вокруг него мягкие кольца как на главной.
+                                val orbSize = if (locked) 96.dp else 60.dp
+                                Box(
+                                    Modifier.size(orbSize)
+                                        .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
+                                            if (active) c.voice.stop() else listen()
+                                        },
+                                    contentAlignment = Alignment.Center,
+                                ) { AssistantOrb(mode, (voice as? VoiceState.Listening)?.level ?: 0f, size = orbSize) }
+                                Column(Modifier.weight(1f).padding(start = if (locked) 18.dp else 12.dp)) {
+                                    Text(
+                                        settings.assistantName,
+                                        style = if (locked) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleLarge,
+                                        maxLines = 1,
+                                    )
+                                    val sub = when {
+                                        blocked -> "Недоступно на блокировке"
+                                        status.isNotBlank() -> status
+                                        answered -> "Готово"
+                                        else -> "Нажмите, чтобы говорить"
+                                    }
+                                    Text(
+                                        sub, style = if (locked) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.bodyMedium,
+                                        maxLines = 2,
+                                        color = if (mode == OrbMode.ERROR) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    // Волна означает речь: пока ответ только считается, идут круги «думаю».
+                                    when (mode) {
+                                        OrbMode.THINKING -> ThinkingPulse(
+                                            color = MaterialTheme.colorScheme.primary,
+                                            size = 14.dp,
+                                            modifier = Modifier.padding(top = 6.dp),
+                                        )
+                                        OrbMode.SPEAKING -> SpeakingWave(
+                                            color = MaterialTheme.colorScheme.primary,
+                                            height = 12.dp,
+                                            barWidth = 2.5.dp,
+                                            barGap = 2.5.dp,
+                                            modifier = Modifier.padding(top = 6.dp),
+                                        )
+                                        else -> Unit
+                                    }
+                                }
+                                if (!locked) {
+                                    IconButton(onClick = onOpenApp, modifier = Modifier.size(36.dp)) {
+                                        Icon(Icons.Rounded.OpenInFull, contentDescription = "Открыть приложение", modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                                IconButton(
+                                    onClick = onClose,
+                                    modifier = Modifier.size(if (locked) 40.dp else 36.dp)
+                                        .clip(CircleShape)
+                                        .then(
+                                            if (locked) Modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.65f))
+                                            else Modifier,
+                                        ),
+                                ) {
+                                    Icon(Icons.Rounded.Close, contentDescription = "Закрыть", modifier = Modifier.size(if (locked) 22.dp else 20.dp))
+                                }
+                            }
 
-                        if (heard.isNotBlank()) {
-                            Text(
-                                heard, style = MaterialTheme.typography.titleMedium,
-                                modifier = Modifier.padding(start = 4.dp, top = 8.dp),
-                            )
-                        }
-                        // Текст растёт на глазах с первых слов генерации; после ответа остаётся готовый текст.
-                        val spoken = (voice as? VoiceState.Speaking)?.text
-                        val r = reply
-                        val answer = spoken?.takeIf { it.isNotBlank() }
-                            ?: draft.takeIf { it.isNotBlank() }
-                            ?: r?.text?.takeIf { answered }
-                        if (!answer.isNullOrBlank() && heard.isBlank()) {
-                            Text(
-                                answer, style = MaterialTheme.typography.bodyMedium,
-                                modifier = Modifier.fillMaxWidth().heightIn(max = 220.dp).verticalScroll(rememberScrollState()).padding(start = 4.dp, top = 8.dp),
-                            )
-                            if (r != null && (locked || c.appLocked()) && r.text.contains("Разблокируйте")) {
+                            if (heard.isNotBlank()) {
+                                Text(
+                                    heard, style = MaterialTheme.typography.titleMedium,
+                                    modifier = Modifier.padding(start = 4.dp, top = 8.dp),
+                                )
+                            }
+                            // Текст растёт на глазах с первых слов генерации; после ответа остаётся готовый текст.
+                            val spoken = (voice as? VoiceState.Speaking)?.text
+                            val r = reply
+                            val answer = spoken?.takeIf { it.isNotBlank() }
+                                ?: draft.takeIf { it.isNotBlank() }
+                                ?: r?.text?.takeIf { answered }
+                            if (!answer.isNullOrBlank() && heard.isBlank()) {
+                                Text(
+                                    answer, style = MaterialTheme.typography.bodyMedium,
+                                    modifier = Modifier.fillMaxWidth().heightIn(max = 220.dp).verticalScroll(rememberScrollState()).padding(start = 4.dp, top = 8.dp),
+                                )
+                                if (r != null && (locked || c.appLocked()) && r.text.contains("Разблокируйте")) {
+                                    PrimaryButton("Разблокировать", onUnlock, modifier = Modifier.fillMaxWidth().padding(top = 10.dp))
+                                }
+                                if (r != null && r.awaitingConfirmation) {
+                                    Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        PrimaryButton("Да", { c.voice.confirm(true) }, modifier = Modifier.weight(1f))
+                                        SecondaryButton("Отмена", { c.voice.confirm(false) }, modifier = Modifier.weight(1f))
+                                    }
+                                }
+                            }
+                            if (blocked) {
                                 PrimaryButton("Разблокировать", onUnlock, modifier = Modifier.fillMaxWidth().padding(top = 10.dp))
                             }
-                            if (r != null && r.awaitingConfirmation) {
-                                Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    PrimaryButton("Да", { c.voice.confirm(true) }, modifier = Modifier.weight(1f))
-                                    SecondaryButton("Отмена", { c.voice.confirm(false) }, modifier = Modifier.weight(1f))
-                                }
-                            }
-                        }
-                        if (locked && !blocked) {
-                            Text(
-                                "🔒 Заблокировано — личные данные скрыты",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(start = 4.dp, top = 6.dp),
-                            )
-                        }
-                        if (blocked) {
-                            PrimaryButton("Разблокировать", onUnlock, modifier = Modifier.fillMaxWidth().padding(top = 10.dp))
                         }
                     }
                 }

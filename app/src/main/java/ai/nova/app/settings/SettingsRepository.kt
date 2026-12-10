@@ -14,6 +14,8 @@ import androidx.datastore.preferences.preferencesDataStore
 import ai.nova.core.ai.AIProviderType
 import ai.nova.core.sync.ProfileSync
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -22,11 +24,15 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.floatOrNull
 import kotlinx.serialization.json.put
+import java.security.MessageDigest
 import java.time.Instant
 import java.time.OffsetDateTime
 
@@ -83,10 +89,58 @@ enum class AccentColor(val id: String, val title: String, val light: Long, val d
 }
 
 enum class ThemeMode(val id: String, val title: String) {
-    SYSTEM("system", "Как в системе"), LIGHT("light", "Светлая"), DARK("dark", "Тёмная");
+    SYSTEM("system", "Авто по теме"), LIGHT("light", "Светлая"), DARK("dark", "Тёмная");
 
     companion object {
         fun fromId(id: String?) = entries.firstOrNull { it.id == id } ?: SYSTEM
+    }
+}
+
+/**
+ * Семь характеров Nova. Цвета — только для превью в выборе темы:
+ * полную схему (фоны, поверхности, контраст текста) собирает [ai.nova.app.ui.theme.NovaTheme].
+ */
+enum class NovaThemeStyle(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val primary: Long,
+    val secondary: Long,
+    val background: Long,
+    val cloud: Long,
+    val dark: Boolean,
+) {
+    COSMIC(
+        "cosmic", "Crimson Nova", "Алый космос, вишнёвое свечение, стекло",
+        0xFFE83B5A, 0xFFFF7A59, 0xFF1C0A10, 0xFFFFB3C0, true,
+    ),
+    DREAMY(
+        "dreamy", "Dreamy Nova", "Тёплый персик, лаванда и облака",
+        0xFFE08B75, 0xFFC6B9FF, 0xFFFFF9F3, 0xFFFFD9C9, false,
+    ),
+    MIDNIGHT(
+        "midnight", "Midnight AI", "Тёмная аналитика, циан и изумруд",
+        0xFF56E0B0, 0xFF54DFFF, 0xFF090B18, 0xFF5B8CFF, true,
+    ),
+    CLOUD(
+        "cloud", "Cloud Nova", "Воздушный минимализм, мята и тёплый акцент",
+        0xFF4F8DFF, 0xFF72CFC5, 0xFFF4F7FC, 0xFFFFB86B, false,
+    ),
+    AURORA(
+        "aurora", "Aurora", "Северное сияние: изумруд, бирюза и золото",
+        0xFF42D6B0, 0xFF42BFCB, 0xFF101D28, 0xFFF2C14E, true,
+    ),
+    ORANGE(
+        "orange", "Orange Nova", "Тёплый янтарь, солнце и мягкое стекло",
+        0xFFF08A24, 0xFFFFC15E, 0xFFFFF8F0, 0xFFE85D3D, false,
+    ),
+    MONO(
+        "mono", "Mono", "Чёрно-белая графика и чистый контраст",
+        0xFFF2F2F2, 0xFFA9A9A9, 0xFF0B0B0B, 0xFF6E6E6E, true,
+    );
+
+    companion object {
+        fun fromId(id: String?) = entries.firstOrNull { it.id == id } ?: COSMIC
     }
 }
 
@@ -200,6 +254,7 @@ data class AppSettings(
     /** Сколько ждать тишины, прежде чем считать фразу законченной. */
     val speechPause: SpeechPause = SpeechPause.NORMAL,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val themeStyle: NovaThemeStyle = NovaThemeStyle.COSMIC,
     val dynamicColor: Boolean = false,
     val accent: AccentColor = AccentColor.TEAL,
     /** Сама скачивать и ставить новые версии. */
@@ -295,8 +350,14 @@ data class AppSettings(
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "nova_settings")
 
-class SettingsRepository(context: Context, scope: CoroutineScope) : ProfileSync {
-    private val store = context.applicationContext.dataStore
+class SettingsRepository private constructor(
+    private val store: DataStore<Preferences>,
+    scope: CoroutineScope,
+) : ProfileSync {
+    constructor(context: Context, scope: CoroutineScope) : this(context.applicationContext.dataStore, scope)
+
+    /** Хранилище можно подменить в тестах: так проверяется настоящий обмен настройками. */
+    internal constructor(store: DataStore<Preferences>) : this(store, CoroutineScope(SupervisorJob() + Dispatchers.IO))
 
     private object K {
         val name = stringPreferencesKey("assistant_name")
@@ -323,6 +384,7 @@ class SettingsRepository(context: Context, scope: CoroutineScope) : ProfileSync 
         val legacyOfflineStt = booleanPreferencesKey("offline_stt")
         val sttMode = stringPreferencesKey("stt_mode")
         val theme = stringPreferencesKey("theme")
+        val themeStyle = stringPreferencesKey("theme_style")
         val dynamicColor = booleanPreferencesKey("dynamic_color")
         val accent = stringPreferencesKey("accent")
         val speechPause = stringPreferencesKey("speech_pause")
@@ -394,6 +456,8 @@ class SettingsRepository(context: Context, scope: CoroutineScope) : ProfileSync 
         val onboarding = booleanPreferencesKey("onboarding_done")
         val profileUpdated = longPreferencesKey("profile_updated_at")
         val profileDirty = booleanPreferencesKey("profile_dirty")
+        /** Отпечаток настроек, уже уехавших в облако: по нему замечаем любую изменённую настройку. */
+        val settingsHash = stringPreferencesKey("profile_settings_hash")
     }
 
     private val _loaded = MutableStateFlow(false)
@@ -406,6 +470,149 @@ class SettingsRepository(context: Context, scope: CoroutineScope) : ProfileSync 
 
     /** Актуальные настройки прямо из хранилища (не ждёт первой эмиссии StateFlow). */
     suspend fun current(): AppSettings = store.data.first().toSettings()
+
+    // --- Общие настройки: не секреты и не привязанные к конкретному устройству ---
+    // Сюда входят выборы, вкусы и заполненные поля, которые человек ожидает увидеть
+    // на другом устройстве после входа в аккаунт. Ключи API, сервер, доступы и параметры
+    // конкретного экрана (размер окна, микрофон, движок речи) остаются на устройстве.
+
+    private fun AppSettings.syncedSettings(): JsonObject = buildJsonObject {
+        put("theme", themeMode.id)
+        put("theme_style", themeStyle.id)
+        put("dynamic_color", dynamicColor)
+        put("accent", accent.id)
+        put("persona", persona)
+        put("tts", ttsEnabled)
+        put("mic_sound", micSound)
+        put("rate", speechRate)
+        put("pitch", speechPitch)
+        put("volume", speechVolume)
+        put("speech_stress", speechStress)
+        put("voice_mode", voiceMode)
+        put("nova_voice", novaVoice)
+        put("stt_mode", sttMode.id)
+        put("speech_pause", speechPause.id)
+        put("notifications", notificationsEnabled)
+        put("speak_reminders", speakReminders)
+        put("speak_reminders_headphones_only", speakRemindersHeadphonesOnly)
+        put("speak_reminders_when_locked", speakRemindersWhenLocked)
+        put("morning_brief", morningBrief)
+        put("evening_brief", eveningBrief)
+        put("brief_blocks", JsonArray(ai.nova.core.health.BriefBlocks.ALL.filter { it in briefBlocks }.map { JsonPrimitive(it) }))
+        put("weekly_review", weeklyReview)
+        put("review_sections", reviewSections)
+        put("dialog_mode", dialogModeEnabled)
+        put("barge_in", bargeIn)
+        put("wake_word", wakeWordEnabled)
+        put("auto_update", autoUpdate)
+        put("nova_cloud", novaCloud)
+        put("screen_ai_consent", screenAiConsent)
+        put("sync_chat", syncChat)
+        put("embeddings", embeddingsEnabled)
+        put("use_ai", useAI)
+        put("maps_app", mapsApp)
+        put("search_engine", searchEngine)
+        put("music_app", musicApp)
+        put("video_platform", videoPlatform)
+        put("shopping_marketplaces", shoppingMarketplaces)
+        put("news_scope", newsScope)
+        put("web_mode", webMode)
+        put("news_city", newsCity)
+        put("news_topics", newsTopics)
+        put("shopping_memory", shoppingMemory)
+        put("bank_pushes", bankPushes.id)
+        put("quick_input", quickInput)
+        put("health_nudges", healthNudges)
+        put("health_share", healthShare)
+        put("health_lan", healthLan)
+        put("sheets_id", sheetsId)
+        put("sheets_web_app_url", sheetsWebAppUrl)
+        put("sheets_auto_sync", sheetsAutoSync)
+        put("sheets_on", sheetsAutoSync)
+        put("ai_order", JsonArray(aiOrder.map { JsonPrimitive(it.id) }))
+        put("ai_enabled_providers", JsonArray(aiEnabled.map { JsonPrimitive(it.id) }))
+        put("ai_models", buildJsonObject { aiModels.forEach { (t, v) -> put(t.id, v) } })
+        put("ai_endpoints", buildJsonObject { aiEndpoints.forEach { (t, v) -> put(t.id, v) } })
+    }
+
+    private fun MutablePreferences.applySyncedSettings(o: JsonObject) {
+        val p = this
+        o.string("theme")?.let { p[K.theme] = it }
+        o.string("theme_style")?.let { p[K.themeStyle] = it }
+        o.bool("dynamic_color")?.let { p[K.dynamicColor] = it }
+        o.string("accent")?.let { p[K.accent] = it }
+        o.string("persona")?.let { p[K.persona] = it }
+        o.bool("tts")?.let { p[K.tts] = it }
+        o.bool("mic_sound")?.let { p[K.micSound] = it }
+        o.float("rate")?.let { p[K.rate] = it.coerceIn(0.5f, 2f) }
+        o.float("pitch")?.let { p[K.pitch] = it.coerceIn(0.5f, 2f) }
+        o.float("volume")?.let { p[K.volume] = it.coerceIn(0.1f, 1f) }
+        o.string("speech_stress")?.let { p[K.speechStress] = it.take(4000) }
+        o.string("voice_mode")?.let { p[K.voiceMode] = it }
+        o.string("nova_voice")?.let { p[K.novaVoice] = it }
+        o.string("stt_mode")?.let { p[K.sttMode] = it }
+        o.string("speech_pause")?.let { p[K.speechPause] = it }
+        o.bool("notifications")?.let { p[K.notifications] = it }
+        o.bool("speak_reminders")?.let { p[K.speakReminders] = it }
+        o.bool("speak_reminders_headphones_only")?.let { p[K.speakRemindersHeadphones] = it }
+        o.bool("speak_reminders_when_locked")?.let { p[K.speakRemindersLocked] = it }
+        o.bool("morning_brief")?.let { p[K.morningBrief] = it }
+        o.bool("evening_brief")?.let { p[K.eveningBrief] = it }
+        o.strings("brief_blocks")?.let { p[K.briefBlocks] = ai.nova.core.health.BriefBlocks.store(it.toSet()) }
+        o.bool("weekly_review")?.let { p[K.weeklyReview] = it }
+        o.string("review_sections")?.let { p[K.reviewSections] = it.take(120) }
+        o.bool("dialog_mode")?.let { p[K.dialog] = it }
+        o.bool("barge_in")?.let { p[K.bargeIn] = it }
+        o.bool("wake_word")?.let { p[K.wake] = it }
+        o.bool("auto_update")?.let { p[K.autoUpdate] = it }
+        o.bool("nova_cloud")?.let { p[K.novaCloud] = it }
+        o.bool("screen_ai_consent")?.let { p[K.screenAiConsent] = it }
+        o.bool("sync_chat")?.let { p[K.syncChat] = it }
+        o.bool("embeddings")?.let { p[K.embeddings] = it }
+        o.bool("use_ai")?.let { p[K.useAI] = it }
+        o.string("maps_app")?.let { p[K.mapsApp] = it }
+        o.string("search_engine")?.let { p[K.searchEngine] = it }
+        o.string("music_app")?.let { p[K.musicApp] = it }
+        o.string("video_platform")?.let { p[K.videoPlatform] = it }
+        o.string("shopping_marketplaces")?.let { p[K.shoppingMarketplaces] = it }
+        o.string("news_scope")?.let { p[K.newsScope] = it }
+        o.string("web_mode")?.let { p[K.webMode] = it }
+        o.string("news_city")?.let { p[K.newsCity] = it }
+        o.string("news_topics")?.let { p[K.newsTopics] = it }
+        o.bool("shopping_memory")?.let { p[K.shoppingMemory] = it }
+        o.string("bank_pushes")?.let { p[K.bankPushes] = it }
+        o.bool("quick_input")?.let { p[K.quickInput] = it }
+        o.bool("health_nudges")?.let { p[K.healthNudges] = it }
+        o.bool("health_share")?.let { p[K.healthShare] = it }
+        o.bool("health_lan")?.let { p[K.healthLan] = it }
+        o.string("sheets_id")?.let { p[K.sheetsId] = it }
+        o.string("sheets_web_app_url")?.let { p[K.sheetsWebAppUrl] = it }
+        o.bool("sheets_auto_sync")?.let { p[K.sheetsAutoSync] = it }
+        o.bool("sheets_on")?.let { p[K.sheetsAutoSync] = it }
+        o.ids("ai_order")?.takeIf { it.isNotEmpty() }?.let { p[K.aiOrder] = it.joinToString(",") }
+        o.ids("ai_enabled_providers")?.let { p[K.aiEnabled] = it.joinToString(",") }
+        o.obj("ai_models")?.let { models ->
+            AIProviderType.entries.forEach { t -> models.string(t.id)?.let { p[K.model(t)] = it } }
+        }
+        o.obj("ai_endpoints")?.let { endpoints ->
+            AIProviderType.entries.forEach { t -> endpoints.string(t.id)?.let { p[K.endpoint(t)] = it } }
+        }
+    }
+
+    private fun JsonObject.string(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull
+    private fun JsonObject.bool(key: String): Boolean? = (this[key] as? JsonPrimitive)?.booleanOrNull
+    private fun JsonObject.float(key: String): Float? = (this[key] as? JsonPrimitive)?.floatOrNull
+    private fun JsonObject.obj(key: String): JsonObject? = this[key] as? JsonObject
+    private fun JsonObject.ids(key: String): List<String>? =
+        (this[key] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+    private fun JsonObject.strings(key: String): List<String>? = ids(key)
+
+    private fun settingsHash(s: JsonObject): String =
+        MessageDigest.getInstance("SHA-256").digest(s.toString().toByteArray()).joinToString("") { "%02x".format(it) }
+
+    private fun settingsHash(s: AppSettings): String = settingsHash(s.syncedSettings())
+
+    private suspend fun savedSettingsHash(): String? = store.data.first()[K.settingsHash]
 
     private fun Preferences.order(): List<AIProviderType> {
         val saved = this[K.aiOrder]?.split(',')?.mapNotNull { AIProviderType.fromIdOrNull(it) }.orEmpty()
@@ -466,6 +673,7 @@ class SettingsRepository(context: Context, scope: CoroutineScope) : ProfileSync 
             dialogModeEnabled = p[K.dialog] ?: true,
             sttMode = SttMode.fromId(p[K.sttMode]) ?: if (p[K.legacyOfflineStt] == true) SttMode.OFFLINE else SttMode.AUTO,
             themeMode = ThemeMode.fromId(p[K.theme]),
+            themeStyle = NovaThemeStyle.fromId(p[K.themeStyle]),
             dynamicColor = p[K.dynamicColor] ?: false,
             accent = AccentColor.fromId(p[K.accent]),
             speechPause = SpeechPause.fromId(p[K.speechPause]),
@@ -589,6 +797,7 @@ class SettingsRepository(context: Context, scope: CoroutineScope) : ProfileSync 
     suspend fun setDialogMode(v: Boolean) = store.edit { it[K.dialog] = v }
     suspend fun setSttMode(v: SttMode) = store.edit { it[K.sttMode] = v.id }
     suspend fun setTheme(v: ThemeMode) = store.edit { it[K.theme] = v.id }
+    suspend fun setThemeStyle(v: NovaThemeStyle) = store.edit { it[K.themeStyle] = v.id }
     suspend fun setDynamicColor(v: Boolean) = store.edit { it[K.dynamicColor] = v }
     /** Свой цвет Нова выключает «цвета обоев» — иначе выбор не был бы виден. */
     suspend fun setAccent(v: AccentColor) = store.edit { it[K.accent] = v.id; it[K.dynamicColor] = false }
@@ -688,6 +897,20 @@ class SettingsRepository(context: Context, scope: CoroutineScope) : ProfileSync 
 
     override suspend fun local(): JsonObject? {
         val s = current()
+        val settings = s.syncedSettings()
+        val hash = settingsHash(settings)
+        val saved = savedSettingsHash()
+        val changed = if (saved == null) hash != settingsHash(AppSettings().syncedSettings()) else hash != saved
+        // Настройки меняются без вызова touchProfile (их десятки): если отпечаток другой,
+        // поднимаем метку профиля, чтобы сервер принял новые значения, а не счёл их старыми.
+        val updatedAt = if (changed) {
+            val now = System.currentTimeMillis()
+            store.edit { p ->
+                p[K.profileUpdated] = now
+                p[K.profileDirty] = true
+            }
+            now
+        } else s.profileUpdatedAt
         val primary = s.primaryProvider ?: s.provider(s.aiOrder.first())
         return buildJsonObject {
             put("assistant_name", s.assistantName)
@@ -701,26 +924,35 @@ class SettingsRepository(context: Context, scope: CoroutineScope) : ProfileSync 
             put("shoe_size", s.shoeSize)
             put("top_size", s.topSize)
             put("bottom_size", s.bottomSize)
+            // Остальные настройки и выборы: тема, голос, карты, музыка, покупки, сводки, AI.
+            put("settings", settings)
             put("ai_provider", primary.type.id)
             put("ai_model", primary.model)
             put("ai_endpoint", primary.endpoint)
-            put("updated_at", Instant.ofEpochMilli(s.profileUpdatedAt.coerceAtLeast(1)).toString())
+            put("updated_at", Instant.ofEpochMilli(updatedAt.coerceAtLeast(1)).toString())
         }
     }
 
     override suspend fun localUpdatedAt(): Instant? = current().profileUpdatedAt.takeIf { it > 0 }?.let { Instant.ofEpochMilli(it) }
-    override suspend fun isDirty(): Boolean = current().profileDirty
+
+    override suspend fun isDirty(): Boolean {
+        val s = current()
+        if (s.profileDirty) return true
+        val saved = savedSettingsHash() ?: return settingsHash(s) != settingsHash(AppSettings())
+        return saved != settingsHash(s)
+    }
 
     override suspend fun applyRemote(profile: JsonObject) {
         fun s(k: String) = (profile[k] as? JsonPrimitive)?.contentOrNull
         val updated = s("updated_at")?.let { runCatching { OffsetDateTime.parse(it).toInstant().toEpochMilli() }.getOrNull() } ?: System.currentTimeMillis()
+        val remoteSettings = profile["settings"] as? JsonObject
         store.edit { p ->
             s("assistant_name")?.takeIf { it.isNotBlank() }?.let { p[K.name] = it }
-            s("user_name")?.takeIf { it.isNotBlank() }?.let { p[K.userName] = it }
-            s("city")?.takeIf { it.isNotBlank() }?.let { p[K.city] = it }
+            s("user_name")?.let { p[K.userName] = it }
+            s("city")?.let { p[K.city] = it }
             s("birthday")?.let { p[K.birthday] = it }
             s("age_years")?.toIntOrNull()?.let { p[K.ageYears] = it.coerceIn(0, 120) }
-            ai.nova.core.nlp.Gender.ofWire(s("gender"))?.let { p[K.gender] = it.wire }
+            s("gender")?.let { ai.nova.core.nlp.Gender.ofWire(it)?.let { g -> p[K.gender] = g.wire } }
             s("shoe_size")?.let { p[K.shoeSize] = it.take(8) }
             s("top_size")?.let { p[K.topSize] = it.take(8) }
             s("bottom_size")?.let { p[K.bottomSize] = it.take(8) }
@@ -732,14 +964,22 @@ class SettingsRepository(context: Context, scope: CoroutineScope) : ProfileSync 
                 p[K.model(type)] = s("ai_model").orEmpty()
                 p[K.endpoint(type)] = s("ai_endpoint").orEmpty()
             }
+            remoteSettings?.let {
+                p.applySyncedSettings(it)
+                p[K.settingsHash] = settingsHash(p.toSettings().syncedSettings())
+            }
             p[K.profileUpdated] = updated
-            p[K.profileDirty] = false
+            // Старый профиль без общих настроек: после восстановления отправим их из текущего устройства.
+            p[K.profileDirty] = remoteSettings == null
         }
     }
 
     override suspend fun markSynced(updatedAt: Instant) {
         store.edit { p ->
-            if ((p[K.profileUpdated] ?: 0) <= updatedAt.toEpochMilli()) p[K.profileDirty] = false
+            if ((p[K.profileUpdated] ?: 0) <= updatedAt.toEpochMilli()) {
+                p[K.profileDirty] = false
+                p[K.settingsHash] = settingsHash(p.toSettings().syncedSettings())
+            }
         }
     }
 }

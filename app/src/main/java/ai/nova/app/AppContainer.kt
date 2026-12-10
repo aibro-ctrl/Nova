@@ -357,10 +357,14 @@ class AppContainer(private val context: Context) {
 
     /** Облако Нова идёт первым (без ключа пользователя), затем провайдеры пользователя. */
     /**
-     * Распознать текст с фотографии. Идёт через модель, которая видит изображения: локальная модель
-     * и провайдеры без поддержки картинок честно откажут ([ai.nova.core.ai.AIException.NoVision]).
+     * Распознать текст с фотографии. Сначала читаем на устройстве (Tesseract, русский + английский):
+     * это работает без интернета и ключей, а фото никуда не уходит. Если на устройстве не вышло —
+     * пробуем облачную модель, которая видит изображения, и только потом честно сообщаем об ошибке.
      */
-    suspend fun readPhotoText(jpeg: ByteArray): Result<String> = try {
+    suspend fun readPhotoText(jpeg: ByteArray): Result<String> {
+        return try {
+        val local = runCatching { onDeviceText(jpeg) }.getOrNull()
+        if (!local.isNullOrBlank()) return Result.success(local)
         val reply = aiProvider().complete(
             AIRequest(
                 system = "Ты распознаёшь текст на фотографиях и возвращаешь только сам текст.",
@@ -386,9 +390,74 @@ class AppContainer(private val context: Context) {
     } catch (e: kotlinx.coroutines.CancellationException) {
         throw e
     } catch (e: ai.nova.core.ai.AIException.NotConfigured) {
-        Result.failure(IllegalStateException("Чтобы читать текст с фото, подключите модель, которая видит изображения (OpenAI, Gemini, Claude): Настройки → Искусственный интеллект."))
+        Result.failure(IllegalStateException("Не удалось прочитать текст. Снимите ближе, ровнее и при хорошем свете — либо подключите модель, которая видит изображения."))
     } catch (e: Exception) {
         Result.failure(e)
+    }
+    }
+
+    private val tessReady by lazy { ensureTessData() }
+
+    /** Копирует русскую и английскую модели Tesseract в файлы приложения при первом чтении. */
+    private fun ensureTessData(): String {
+        val root = java.io.File(context.filesDir, "ocr")
+        val tessdata = java.io.File(root, "tessdata").apply { mkdirs() }
+        listOf("rus.traineddata", "eng.traineddata").forEach { name ->
+            val out = java.io.File(tessdata, name)
+            if (!out.exists() || out.length() == 0L) {
+                runCatching {
+                    context.assets.open("tessdata/$name").use { input -> out.outputStream().use { input.copyTo(it) } }
+                }.onFailure { ai.nova.core.util.Logger.w("OCR", "Не удалось распаковать $name", it) }
+            }
+        }
+        return root.absolutePath
+    }
+
+    /** OCR на устройстве: Tesseract читает русский и английский, уменьшаем снимок и учитываем поворот EXIF. */
+    private suspend fun onDeviceText(jpeg: ByteArray): String? = kotlinx.coroutines.withContext(Dispatchers.IO) {
+        val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        android.graphics.BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, bounds)
+        var sample = 1
+        while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 2200) sample *= 2
+        val decoded = android.graphics.BitmapFactory.decodeByteArray(
+            jpeg, 0, jpeg.size,
+            android.graphics.BitmapFactory.Options().apply { inSampleSize = sample },
+        ) ?: return@withContext null
+        val bitmap = runCatching { rotateByExif(jpeg, decoded) }.getOrDefault(decoded)
+        val base = com.googlecode.tesseract.android.TessBaseAPI()
+        try {
+            if (!base.init(tessReady, "rus+eng")) return@withContext null
+            base.setPageSegMode(com.googlecode.tesseract.android.TessBaseAPI.PageSegMode.PSM_AUTO)
+            base.setImage(bitmap)
+            val text = base.getUTF8Text()?.trim().orEmpty()
+            text.takeIf { it.count { ch -> ch.isLetterOrDigit() } >= 2 }
+        } catch (e: Exception) {
+            ai.nova.core.util.Logger.w("OCR", "Tesseract не прочитал фото", e)
+            null
+        } finally {
+            runCatching { base.recycle() }
+            bitmap.recycle()
+        }
+    }
+
+    private fun rotateByExif(jpeg: ByteArray, bitmap: android.graphics.Bitmap): android.graphics.Bitmap {
+        val tmp = java.io.File(context.cacheDir, "ocr-${System.nanoTime()}.jpg")
+        return try {
+            tmp.writeBytes(jpeg)
+            val exif = android.media.ExifInterface(tmp.absolutePath)
+            val degrees = when (exif.getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION, android.media.ExifInterface.ORIENTATION_NORMAL)) {
+                android.media.ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+                android.media.ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                android.media.ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+                else -> 0f
+            }
+            if (degrees == 0f) bitmap else {
+                val matrix = android.graphics.Matrix().apply { postRotate(degrees) }
+                android.graphics.Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+            }
+        } finally {
+            tmp.delete()
+        }
     }
 
     /** Сохранить распознанный текст заметкой: пригодится, чтобы не перепечатывать документ. */
@@ -397,11 +466,34 @@ class AppContainer(private val context: Context) {
         true
     }.getOrDefault(false)
 
-    private suspend fun aiProvider(): AIProvider {
+    /**
+     * Дни рождения из контактов с кешем на 10 минут: домашний экран не должен заново читать
+     * телефонную книгу каждый раз, когда человек возвращается на главную.
+     */
+    private var contactBirthdaysCache: Pair<Long, List<Pair<String, java.time.MonthDay>>>? = null
+
+    suspend fun contactBirthdaysCached(): List<Pair<String, java.time.MonthDay>> {
+        val now = System.currentTimeMillis()
+        contactBirthdaysCache?.takeIf { now - it.first < 10 * 60_000L }?.let { return it.second }
+        val value = runCatching { skillHost.contactBirthdays() }.getOrDefault(emptyList())
+        contactBirthdaysCache = now to value
+        return value
+    }
+
+    private suspend fun aiProvider(): AIProvider = aiProvider(includeUserConfigs = false)
+
+    /**
+     * Провайдер для явного перевода. Человек прямо просит перевести фразу, поэтому настроенный
+     * ключ пользователя используем даже при выключенном общем тумблере AI. Без ключа цепочка
+     * пуста, и перевод остаётся на офлайн-словаре.
+     */
+    private suspend fun translationAiProvider(): AIProvider = aiProvider(includeUserConfigs = true)
+
+    private suspend fun aiProvider(includeUserConfigs: Boolean): AIProvider {
         val cloud = if (cloudActive()) auth.accessToken()?.let { token ->
             AIConfig(AIProviderType.NOVA_CLOUD, supabaseConfig().url.trimEnd('/') + "/functions/v1/ai-proxy", "auto", token, embeddingsEnabled = false)
         } else null
-        val user = if (settings.settings.value.useAI) aiConfigs() else emptyList()
+        val user = if (includeUserConfigs || settings.settings.value.useAI) aiConfigs() else emptyList()
         return AIProviderFactory.createChain(http, listOfNotNull(cloud) + user)
     }
     private fun embeddingProvider(): EmbeddingProvider? =
@@ -573,6 +665,7 @@ class AppContainer(private val context: Context) {
         conversations = store.conversations, search = search, executor = executor, time = time,
         settings = { assistantSettings() },
         aiProvider = { aiProvider() },
+        translationAiProvider = { translationAiProvider() },
         routines = { store.routines.all() }, shoppingItems = { store.shopping.all() },
         skills = skills,
         onNotUnderstood = { ai.nova.app.diagnostics.Diagnostics.rememberUnknown(context, it) },
@@ -1034,7 +1127,13 @@ class AppContainer(private val context: Context) {
         // Явный вход: устройство снова в списке аккаунта, даже если его отвязывали раньше.
         deviceIdentity()?.let { me -> appScope.launch { runCatching { deviceRegistry.register(me) } } }
         syncScheduler.schedulePeriodic()
-        syncScheduler.requestSoon(0)
+        // Сначала возвращаем профиль и общие настройки из аккаунта, потом обычный обмен:
+        // локальные значения с прошлой сессии не должны затирать облачные при входе.
+        appScope.launch {
+            runCatching { syncEngine.restoreProfile() }
+                .onFailure { ai.nova.core.util.Logger.w("Sync", "Профиль не восстановлен при входе", it) }
+            syncScheduler.requestSoon(0)
+        }
     }
 
     private companion object {

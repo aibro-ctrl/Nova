@@ -77,6 +77,8 @@ class TestEnv(
     )
     var settings = AssistantSettings(useAI = true)
     var ai: AIProvider? = null
+    /** Отдельный провайдер для явного перевода; null — как [ai]. */
+    var translationAi: AIProvider? = null
     /** Чем закончится синхронизация: «отправь всё на компьютер». */
     var syncResult: SyncCommands.Result = SyncCommands.Result.NoAccount
     /** Сколько раз просили синхронизацию. */
@@ -94,6 +96,7 @@ class TestEnv(
     private fun newEngine() = AssistantEngine(
         store.notes, store.tasks, store.reminders, store.memories, store.conversations, search, executor, time,
         settings = { settings }, aiProvider = { ai },
+        translationAiProvider = { translationAi ?: ai },
         routines = { store.routines.all() }, shoppingItems = { store.shopping.all() },
         skills = skillsFactory?.invoke(time),
         localChat = localChat,

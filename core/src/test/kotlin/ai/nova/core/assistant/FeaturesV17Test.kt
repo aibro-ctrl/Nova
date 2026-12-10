@@ -110,6 +110,35 @@ class FeaturesV17Test {
         assertNull(SpecialCommands().translation("добавь задачу купить хлеб"))
         assertEquals("где вокзал", SpecialCommands().translation("переведи на немецкий где вокзал")?.phrase)
     }
+
+    @Test fun translationUsesConfiguredModelWhenGeneralAiOff() = runTest {
+        val env = TestEnv().apply { settings = AssistantSettings(useAI = false) }
+        // Общий AI выключен и недоступен, но для явного перевода ключ настроен.
+        env.ai = null
+        env.translationAi = ScriptedAI { "Where is the station?" }
+        val reply = env.engine.handle("переведи на английский где вокзал")
+        assertEquals("Where is the station?", reply.text)
+        assertEquals("en", reply.speakLanguage)
+    }
+
+    @Test fun translationUsesLocalModelWithoutCloud() = runTest {
+        val phone = object : ai.nova.core.ai.LocalChat {
+            override val available = true
+            override suspend fun reply(
+                system: String,
+                history: List<ai.nova.core.ai.ChatMessage>,
+                maxTokens: Int,
+                onChunk: ((String) -> Unit)?,
+            ): String? = "Привет"
+        }
+        val env = TestEnv(localChat = phone).apply {
+            settings = AssistantSettings(useAI = false)
+            ai = null
+        }
+        val reply = env.engine.handle("переведи на русский hello")
+        assertEquals("Привет", reply.text)
+        assertEquals("ru", reply.speakLanguage)
+    }
 }
 
 class DictationTest {

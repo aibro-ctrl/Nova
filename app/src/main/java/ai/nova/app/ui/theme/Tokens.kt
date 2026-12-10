@@ -45,20 +45,20 @@ object NovaSpace {
 
 object NovaRadius {
     /** 10dp — крупные скругления иконок и мелких элементов управления. */
-    val small: Dp = 10.dp
+    val small: Dp = 12.dp
 
-    /** 14dp — поля ввода и кнопки. */
-    val field: Dp = 14.dp
-    val button: Dp = 14.dp
+    /** 16dp — поля ввода и кнопки. */
+    val field: Dp = 16.dp
+    val button: Dp = 16.dp
 
-    /** 16dp — карточки и группы строк. */
-    val card: Dp = 16.dp
+    /** 22dp — карточки и группы строк. */
+    val card: Dp = 22.dp
 
-    /** 18dp — пузыри сообщений. */
-    val bubble: Dp = 18.dp
+    /** 20dp — пузыри сообщений. */
+    val bubble: Dp = 20.dp
 
-    /** 24dp — нижние панели и диалоги. */
-    val sheet: Dp = 24.dp
+    /** 28dp — нижние панели и диалоги. */
+    val sheet: Dp = 28.dp
 
     /** Полное скругление: таблетки и чипы. */
     val pill: Dp = 999.dp

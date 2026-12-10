@@ -27,6 +27,16 @@ enum class Tab(val title: String, val icon: ImageVector) {
     SETTINGS("Настройки", Icons.Outlined.Settings),
 }
 
+/** Какой фирменный значок рисовать для вкладки. */
+fun Tab.menuIcon(): ai.nova.ui.shared.NovaMenuIcon = when (this) {
+    Tab.HOME -> ai.nova.ui.shared.NovaMenuIcon.HOME
+    Tab.RECORDS -> ai.nova.ui.shared.NovaMenuIcon.RECORDS
+    Tab.HEALTH -> ai.nova.ui.shared.NovaMenuIcon.HEALTH
+    Tab.PLANS -> ai.nova.ui.shared.NovaMenuIcon.PLANS
+    Tab.EXPENSES -> ai.nova.ui.shared.NovaMenuIcon.EXPENSES
+    Tab.SETTINGS -> ai.nova.ui.shared.NovaMenuIcon.SETTINGS
+}
+
 /**
  * Простая и предсказуемая навигация: у каждой вкладки свой стек вложенных экранов.
  *  - нажатие на другую вкладку всегда переключает на неё (стек вкладки сохраняется);

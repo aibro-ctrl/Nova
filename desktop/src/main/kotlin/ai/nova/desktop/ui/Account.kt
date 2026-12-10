@@ -92,7 +92,8 @@ internal fun AccountSection(c: DesktopContainer) {
                                 if (c.unlockEncryption(password)) {
                                     password = ""
                                     keyError = null
-                                    // Данные стали читаемыми — сразу подтягиваем записи с телефона.
+                                    // Данные стали читаемыми — сразу возвращаем профиль и подтягиваем записи с телефона.
+                                    runCatching { c.syncEngine.restoreProfile() }
                                     c.syncNow()
                                 } else {
                                     keyError = "Пароль не подошёл к сохранённой копии ключа."

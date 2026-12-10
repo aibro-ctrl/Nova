@@ -3,9 +3,12 @@ package ai.nova.app.ui.components
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import ai.nova.app.settings.NovaThemeStyle
+import ai.nova.app.ui.theme.LocalNovaDecor
 import ai.nova.app.ui.theme.LocalOrbColor
 
 /** Состояние сферы общее с компьютером и часами. */
@@ -24,5 +27,7 @@ fun AssistantOrb(mode: OrbMode, level: Float, modifier: Modifier = Modifier, siz
         (LocalOrbColor.current ?: MaterialTheme.colorScheme.primary).toArgb().toLong() and 0xFFFFFFFFL,
     )
     val tone = if (mode == OrbMode.IDLE) idle else ai.nova.core.util.OrbPalette.of(mode.name)
-    ai.nova.ui.shared.NovaOrb(mode = mode, level = level, tone = tone, modifier = modifier, size = size)
+    // В монохромной теме ядро сферы белое: светлые штрихи на нём теряются, поэтому эквалайзер чёрный.
+    val inkOverride = if (mode == OrbMode.IDLE && LocalNovaDecor.current.style == NovaThemeStyle.MONO) Color.Black else null
+    ai.nova.ui.shared.NovaOrb(mode = mode, level = level, tone = tone, modifier = modifier, size = size, inkOverride = inkOverride)
 }

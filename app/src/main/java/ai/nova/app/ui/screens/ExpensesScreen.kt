@@ -19,6 +19,7 @@ import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -52,13 +53,18 @@ import ai.nova.app.ui.components.SecondaryButton
 import ai.nova.app.ui.components.SectionLabel
 import ai.nova.core.assistant.RuFormat
 import ai.nova.core.finance.ExpenseAnalytics
+import ai.nova.core.finance.ExpenseReport
 import ai.nova.core.finance.PeriodPreset
 import ai.nova.core.model.Expense
 import ai.nova.core.nlp.ExpenseCategories
 import ai.nova.core.nlp.Money
 import kotlinx.coroutines.launch
 import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
+import ai.nova.ui.shared.BarChart
 import ai.nova.app.ui.components.bodySecondaryStyle
+import ai.nova.app.ui.theme.LocalNovaDecor
 import ai.nova.app.ui.theme.NovaSpace
 import ai.nova.app.ui.theme.amountStyle
 import ai.nova.app.ui.theme.amberColor
@@ -87,6 +93,7 @@ fun ExpensesScreen(c: AppContainer, openActions: () -> Unit = {}) {
     val today = c.time.today()
     val range = ExpenseAnalytics.range(presets[presetIndex].first, today)
     val report = ExpenseAnalytics.report(all, range)
+    val previousReport = previousReport(all, presets[presetIndex].first, today)
     // «За текущий день» нужно видеть при любом выбранном периоде: это самая частая цифра.
     val todayMinor = all.filter { it.occurredOn == today && it.currency == report.currency }.sumOf { it.amountMinor }
 
@@ -124,6 +131,9 @@ fun ExpensesScreen(c: AppContainer, openActions: () -> Unit = {}) {
             }
         }
         item(key = "periods") { Pills(presets.map { it.second }, presetIndex, { presetIndex = it }, Modifier.padding(vertical = NovaSpace.l)) }
+        if (report.totalMinor > 0) {
+            item(key = "analytics") { ExpenseAnalyticsCard(report, previousReport) }
+        }
         if (report.byCategory.isNotEmpty() && report.totalMinor > 0) {
             val colors = categoryColors(report.byCategory.map { it.category })
             item(key = "bar") {
@@ -247,3 +257,72 @@ private fun ExpenseEditor(
         onConfirm = onDelete, onDismiss = { askDelete = false })
 }
 
+
+
+/** Предыдущий такой же период — только там, где сравнение честное и понятное. */
+private fun previousReport(expenses: List<Expense>, preset: PeriodPreset, today: LocalDate): ExpenseReport? {
+    val previous = when (preset) {
+        PeriodPreset.THIS_MONTH -> PeriodPreset.LAST_MONTH
+        PeriodPreset.LAST_MONTH -> null
+        PeriodPreset.THIS_YEAR -> null
+        PeriodPreset.LAST_7_DAYS -> {
+            val end = today.minusDays(7)
+            return ExpenseAnalytics.report(expenses, ExpenseAnalytics.customRange(end.minusDays(6), end))
+        }
+        PeriodPreset.THIS_WEEK -> {
+            val end = today.minusWeeks(1)
+            return ExpenseAnalytics.report(expenses, ExpenseAnalytics.customRange(end.with(java.time.DayOfWeek.MONDAY), end))
+        }
+        else -> null
+    } ?: return null
+    return ExpenseAnalytics.report(expenses, ExpenseAnalytics.range(previous, today))
+}
+
+/** Карточка аналитики: сумма, сравнение и плавный график по дням. */
+@Composable
+private fun ExpenseAnalyticsCard(report: ExpenseReport, previous: ExpenseReport?) {
+    val decor = LocalNovaDecor.current
+    val days = run {
+        val total = ChronoUnit.DAYS.between(report.range.from, report.range.to).toInt() + 1
+        (0 until total.coerceAtMost(14)).map { i -> report.range.to.minusDays((total.coerceAtMost(14) - 1 - i).toLong()) }
+    }
+    val values = days.map { day -> report.items.filter { it.occurredOn == day }.sumOf { it.amountMinor }.toFloat() / 100f }
+    val labels = days.map { DateTimeFormatter.ofPattern("d").format(it) }
+    val delta = previous?.let { p ->
+        if (p.totalMinor <= 0) null else ((report.totalMinor - p.totalMinor) * 100.0 / p.totalMinor).toInt()
+    }
+    Surface(
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(ai.nova.app.ui.theme.NovaRadius.card),
+        color = decor.glass,
+        border = androidx.compose.foundation.BorderStroke(1.dp, decor.glassBorder),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = NovaSpace.screen),
+    ) {
+        Column(Modifier.padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Динамика расходов", style = MaterialTheme.typography.titleSmall)
+                    Text("Последние ${days.size} дн. · ${report.currency}", style = bodySecondaryStyle())
+                }
+                delta?.let {
+                    val up = it >= 0
+                    Text(
+                        (if (up) "↑ " else "↓ ") + kotlin.math.abs(it) + "%",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (up) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.tertiary,
+                    )
+                }
+            }
+            BarChart(
+                values = values,
+                labels = labels,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(top = 10.dp),
+            )
+            Text(
+                "Средний день: " + Money.format((report.totalMinor / days.size.coerceAtLeast(1)), report.currency),
+                style = bodySecondaryStyle(),
+                modifier = Modifier.padding(top = 4.dp),
+            )
+        }
+    }
+}

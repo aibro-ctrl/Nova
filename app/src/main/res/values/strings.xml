@@ -21,7 +21,7 @@
     <string name="reminder_tomorrow">Завтра</string>
     <string name="tile_label">Спросить Нова</string>
     <string name="widget_hint">Голосом или текстом</string>
-    <string name="widget_action">Спросить</string>
+    <string name="widget_action">Написать</string>
     <string name="widget_chevron">›</string>
     <string name="shortcut_listen_short">Говорить</string>
     <string name="shortcut_listen_long">Спросить Нова голосом</string>
@@ -36,6 +36,7 @@
     <string name="update_ready">Обновление Нова готово</string>
     <string name="update_available">Доступна Нова %1$s</string>
     <string name="update_tap">Нажмите, чтобы установить</string>
+    <string name="update_background">Скачиваю и устанавливаю обновление в фоне</string>
     <string name="widget_label">Нова</string>
     <string name="widget_description">Плашка: орб, имя и подсказка в одну строку</string>
     <string name="widget_orb_label">Нова · Орб</string>

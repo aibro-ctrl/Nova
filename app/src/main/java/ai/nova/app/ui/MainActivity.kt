@@ -75,7 +75,9 @@ import ai.nova.app.NovaApp
 import ai.nova.app.settings.ThemeMode
 import ai.nova.app.ui.nav.Navigator
 import ai.nova.app.ui.nav.Tab
+import ai.nova.app.ui.nav.menuIcon
 import ai.nova.app.ui.nav.rememberNavigator
+import ai.nova.ui.shared.NovaMenuIcon
 import ai.nova.app.ui.screens.AuthScreen
 import ai.nova.app.ui.screens.ExpensesScreen
 import ai.nova.app.ui.screens.HistoryScreen
@@ -99,8 +101,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.sp
 import ai.nova.app.ui.components.pressScale
+import ai.nova.app.ui.theme.LocalNovaDecor
+import ai.nova.app.ui.theme.NovaRadius
 import ai.nova.app.ui.theme.NovaSize
 import ai.nova.app.ui.theme.NovaTheme
+import ai.nova.app.ui.theme.motif
 import ai.nova.app.voice.WakeWordService
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
@@ -161,14 +166,14 @@ class MainActivity : ComponentActivity() {
                 if (settings.secureScreen) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
                 else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
             }
-            NovaTheme(settings.themeMode, settings.dynamicColor, settings.accent) {
+            NovaTheme(settings.themeMode, settings.dynamicColor, settings.themeStyle) {
                 // Прозрачный фон не даёт готового цвета текста: без contentColor заголовки и ответы
                 // в чате оставались чёрными и пропадали в ночной теме.
                 Surface(Modifier.fillMaxSize(), color = Color.Transparent, contentColor = MaterialTheme.colorScheme.onBackground) {
                     androidx.compose.foundation.layout.Box(Modifier.fillMaxSize()) {
                         // Фон всей программы: тёплая подложка в тон выбранному цвету. Формы приглушены
                         // до 0.6 — они дают глубину, но не спорят с содержимым экранов.
-                        ai.nova.ui.shared.OrganicBackground(intensity = 0.6f)
+                        ai.nova.ui.shared.OrganicBackground(intensity = 0.6f, motif = settings.themeStyle.motif())
                         NovaRoot(container, listenRequest, openSettingsRequest, openBackupRequest, quickRequest, openChatRequest, openHealthRequest)
                         ai.nova.app.ui.components.VoiceMemoOverlay(container)
                         // Звенит будильник или таймер — «Стоп» всегда под рукой, без шторки уведомлений.
@@ -624,27 +629,31 @@ private fun Screen(
 @Composable
 private fun BottomBar(nav: Navigator) {
     val c = MaterialTheme.colorScheme
-    Column(Modifier.fillMaxWidth().background(ai.nova.ui.shared.organicPanel(0.94f))) {
-        HorizontalDivider(thickness = 0.6.dp, color = c.outlineVariant)
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-            // Шесть разделов на узком экране не оставляют места прежней подписи: «Настройки»
-            // обрезалось последней буквой. Кегль подбирается по ширине ячейки, а не угадывается.
-            val cell = maxWidth / Tab.entries.size
-            val labelSize = when {
-                cell >= 66.dp -> 12.5.sp
-                cell >= 62.dp -> 12.sp
-                else -> 11.sp
-            }
+    val decor = LocalNovaDecor.current
+    Box(
+        Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            shape = androidx.compose.foundation.shape.RoundedCornerShape(NovaRadius.sheet),
+            color = decor.glassStrong,
+            border = androidx.compose.foundation.BorderStroke(1.dp, decor.glassBorder),
+            shadowElevation = 12.dp,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
             Row(
-                Modifier.fillMaxWidth().navigationBarsPadding().height(NovaSize.navBar),
+                Modifier.fillMaxWidth().height(68.dp).padding(horizontal = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Tab.entries.forEach { tab ->
                     val selected = nav.tab == tab
                     val tint by animateColorAsState(if (selected) c.primary else c.onSurfaceVariant, label = "tab-tint")
                     val interaction = remember { MutableInteractionSource() }
+                    val activeBg by animateColorAsState(if (selected) c.primary.copy(alpha = 0.13f) else Color.Transparent, label = "tab-bg")
                     Column(
-                        Modifier.weight(1f).fillMaxHeight()
+                        Modifier.weight(1f).fillMaxHeight().padding(vertical = 6.dp)
+                            .clip(androidx.compose.foundation.shape.RoundedCornerShape(18.dp))
+                            .background(activeBg)
                             .selectable(
                                 selected = selected,
                                 role = Role.Tab,
@@ -656,18 +665,19 @@ private fun BottomBar(nav: Navigator) {
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center,
                     ) {
-                        Icon(tab.icon, contentDescription = null, tint = tint, modifier = Modifier.size(26.dp))
+                        NovaMenuIcon(
+                            icon = tab.menuIcon(),
+                            selected = selected,
+                            tint = tint,
+                            modifier = Modifier.size(24.dp),
+                        )
                         Text(
                             tab.title,
                             maxLines = 1,
                             softWrap = false,
-                            style = MaterialTheme.typography.labelMedium.copy(fontSize = labelSize, letterSpacing = 0.1.sp),
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp, letterSpacing = 0.1.sp),
                             color = tint,
-                            modifier = Modifier.padding(top = 3.dp),
-                        )
-                        Box(
-                            Modifier.padding(top = 4.dp).size(width = 18.dp, height = 2.5.dp).clip(CircleShape)
-                                .background(if (selected) c.primary else Color.Transparent),
+                            modifier = Modifier.padding(top = 2.dp),
                         )
                     }
                 }

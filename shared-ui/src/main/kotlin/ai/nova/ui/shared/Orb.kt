@@ -49,6 +49,8 @@ fun NovaOrb(
     modifier: Modifier = Modifier,
     size: Dp = 200.dp,
     compactBars: Boolean = true,
+    /** Цвет штрихов волны поверх сферы: null — из палитры состояния. */
+    inkOverride: Color? = null,
 ) {
     val top by animateColorAsState(Color(tone.top), tween(420), label = "orb-top")
     val core by animateColorAsState(Color(tone.core), tween(420), label = "orb-core")
@@ -66,8 +68,10 @@ fun NovaOrb(
             val start = System.nanoTime()
             while (true) {
                 val elapsed = (System.nanoTime() - start) / 1_000_000_000.0
-                idlePhase.floatValue = ((elapsed / 9.0) % 1.0).toFloat()
-                delay(120)
+                idlePhase.floatValue = ((elapsed / 12.0) % 1.0).toFloat()
+                // В покое достаточно ≈4 кадров/с: «дыхание» остаётся живым, но телефон не
+                // перерисовывает сферу 8 раз в секунду ради еле заметного движения.
+                delay(250)
             }
         }
     }
@@ -166,7 +170,7 @@ fun NovaOrb(
         }
 
         // Звуковая волна внутри ядра.
-        drawWave(coreRadius = r * 0.56f, cx = cx, cy = cy, mode = mode, phase = phase, voice = voice, compact = compact, ink = ink)
+        drawWave(coreRadius = r * 0.56f, cx = cx, cy = cy, mode = mode, phase = phase, voice = voice, compact = compact, ink = inkOverride ?: ink)
     }
 }
 

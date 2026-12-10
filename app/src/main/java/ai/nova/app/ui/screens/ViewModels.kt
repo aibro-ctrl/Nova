@@ -6,16 +6,26 @@ import ai.nova.app.AppContainer
 import ai.nova.core.ai.AIProviderFactory
 import ai.nova.core.ai.AIProviderType
 import ai.nova.core.model.ConversationMessage
+import ai.nova.core.model.Expense
 import ai.nova.core.model.NoteKind
+import ai.nova.core.model.Recurrence
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import java.time.LocalDate
+import java.time.MonthDay
 import java.time.ZoneId
+import java.time.temporal.ChronoUnit
 
 private val started = SharingStarted.WhileSubscribed(5_000)
+
+/** Ближайшие дни рождения из напоминаний или контактов/календаря, сгруппированные по дате. */
+data class BirthdayGroup(val date: LocalDate, val names: List<String>) {
+    fun daysUntil(today: LocalDate): Long = ChronoUnit.DAYS.between(today, date)
+}
 
 data class HomeSummary(
     val notes: Int = 0,
@@ -26,6 +36,8 @@ data class HomeSummary(
     val monthExpensesMinor: Long = 0,
     val activeReminders: Int = 0,
     val memories: Int = 0,
+    /** Последние траты — для премиальной ленты на главной. */
+    val recentExpenses: List<Expense> = emptyList(),
 )
 
 class HomeViewModel(val c: AppContainer) : ViewModel() {
@@ -62,8 +74,41 @@ class HomeViewModel(val c: AppContainer) : ViewModel() {
             // Сценарии по расписанию живут в напоминаниях, но напоминаниями не считаются.
             activeReminders = reminders.count { it.active && !it.isRoutineSchedule },
             memories = memories.size,
+            recentExpenses = expenses.sortedWith(compareByDescending<Expense> { it.occurredOn }.thenByDescending { it.createdAt }).take(3),
         )
     }.stateIn(viewModelScope, started, HomeSummary())
+
+    /**
+     * Дни рождения по датам: годовые напоминания «День рождения …» и контакты/календарь.
+     * Отдельный поток, потому что контакты читаются не из базы и нужны только для одной карточки.
+     */
+    val birthdayGroups: StateFlow<List<BirthdayGroup>> = combine(
+        c.store.reminders.observe(),
+        flow { emit(c.contactBirthdaysCached()) },
+    ) { reminders, contacts ->
+        val today = LocalDate.now(ZoneId.systemDefault())
+        val own = reminders.mapNotNull { r ->
+            val rule = r.recurrence ?: return@mapNotNull null
+            if (!r.active || rule.frequency != Recurrence.Frequency.YEARLY) return@mapNotNull null
+            if (!r.text.startsWith("День рождения")) return@mapNotNull null
+            val name = r.text.removePrefix("День рождения").substringBefore(" — ").trim()
+            val month = rule.month ?: return@mapNotNull null
+            val day = rule.dayOfMonth ?: return@mapNotNull null
+            name.takeIf { it.isNotBlank() }?.let { it to MonthDay.of(month, day) }
+        }
+        (own + contacts)
+            .distinctBy { it.first.lowercase() }
+            .mapNotNull { (name, md) ->
+                val date = runCatching {
+                    val thisYear = md.atYear(today.year)
+                    if (thisYear.isBefore(today)) md.atYear(today.year + 1) else thisYear
+                }.getOrNull() ?: return@mapNotNull null
+                name to date
+            }
+            .groupBy { it.second }
+            .map { (date, people) -> BirthdayGroup(date, people.map { it.first }.distinct().sorted()) }
+            .sortedBy { it.date }
+    }.stateIn(viewModelScope, started, emptyList())
 
     fun aiConfigured(): Boolean = c.aiConfigured()
     fun cloudActive(): Boolean = c.cloudActive()

@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -30,16 +31,34 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Cake
+import androidx.compose.material.icons.rounded.Event
+import androidx.compose.material.icons.rounded.StickyNote2
+import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.PhoneAndroid
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ArrowForward
+import androidx.compose.material.icons.rounded.Insights
+import androidx.compose.material.icons.rounded.Lightbulb
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.Savings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -48,6 +67,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.font.FontWeight
@@ -59,27 +79,32 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import ai.nova.app.camera.PhotoSnapActivity
 import ai.nova.app.ui.components.AssistantOrb
 import ai.nova.app.ui.components.OrbMode
 import ai.nova.app.ui.components.BackupNudgeCard
 import ai.nova.app.ui.components.CrashCard
 import ai.nova.app.ui.components.MemoryBadge
+import ai.nova.app.ui.components.NovaMood
+import ai.nova.app.ui.components.NovaRobot
 import ai.nova.app.ui.components.PrimaryButton
 import ai.nova.app.ui.components.SecondaryButton
+import ai.nova.app.ui.components.SectionLabel
 import ai.nova.app.ui.components.SetupCard
-import ai.nova.app.ui.components.UpdateCard
+import ai.nova.app.ui.components.UpdateHomeCard
 import ai.nova.app.ui.components.bodySecondaryStyle
 import ai.nova.app.ui.components.groupColor
 import ai.nova.app.ui.components.messageText
 import ai.nova.app.ui.components.pressScale
+import ai.nova.app.ui.theme.LocalNovaDecor
 import ai.nova.app.ui.theme.NovaSize
 import ai.nova.app.ui.theme.NovaRadius
 import ai.nova.app.ui.theme.NovaSpace
-import ai.nova.app.ui.theme.amberColor
 import ai.nova.app.voice.VoiceState
-import ai.nova.core.assistant.RuFormat
 import ai.nova.core.model.MessageRole
-import ai.nova.core.nlp.Money
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 /** Примеры команд: нажатие выполняет команду. Порядок меняется при каждом запуске — так человек узнаёт новое. */
 private val suggestionPool = listOf(
@@ -111,8 +136,14 @@ private val suggestionPool = listOf(
     "Что ты помнишь о покупках?",
 )
 
-/** Два ряда по десять подсказок: набор каждый раз новый, но ряды всегда полные. */
-private val suggestionRows: List<List<String>> by lazy { suggestionPool.shuffled().chunked(10).take(2) }
+/** Подсказки меняются каждые 30 секунд: в один ряд помещается десять, а фраз больше. */
+private val suggestionPages: List<List<String>> by lazy {
+    val order = suggestionPool.shuffled()
+    val perPage = 10
+    List((order.size + perPage - 1) / perPage) { page ->
+        List(perPage) { i -> order[(page * perPage + i) % order.size] }
+    }
+}
 
 /** Короткие примеры для пустого чата — списком, а не чипами. */
 internal val chatSuggestions = listOf("Что ты умеешь?", "Какая погода?", "Что у меня на сегодня?", "Расход 500 ₽ на продукты")
@@ -193,22 +224,29 @@ fun HomeScreen(
     val reply by vm.lastReply.collectAsStateWithLifecycle()
     val history by vm.history.collectAsStateWithLifecycle()
     val summary by vm.summary.collectAsStateWithLifecycle()
+    val birthdays by vm.birthdayGroups.collectAsStateWithLifecycle()
     val online by vm.online.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
     val ui = voiceUi(voice, settings.assistantName)
+    val context = LocalContext.current
     var setupShown by remember { mutableStateOf(false) }
+    var showNotifications by remember { mutableStateOf(false) }
+    var showBirthdays by remember { mutableStateOf(false) }
 
     // Клавиатура сжимает весь экран, а не только поле ввода: строка с текстом остаётся над ней,
     // а голосовой блок при этом не уезжает под клавиатуру.
     Column(Modifier.fillMaxSize().imePadding()) {
         HomeHeader(
             name = settings.assistantName,
+            userName = settings.userName,
             cloud = vm.cloudActive(),
             online = online,
             useAI = settings.useAI,
             aiLabel = if (vm.aiConfigured()) settings.primaryProvider?.type?.title ?: "AI" else "AI: нет ключа",
             onMode = { openSettings("settings/ai") },
             onHistory = openHistory,
+            onNotifications = { showNotifications = true },
+            alertCount = summary.overdueTasks + summary.activeReminders,
         )
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
             val viewport = maxHeight
@@ -224,7 +262,7 @@ fun HomeScreen(
                 MicAccessCard(onEnable = onMic)
                 CrashCard(settings.assistantName)
                 BackupNudgeCard(vm.c, settings.assistantName) { openSettings(SettingsPage.BACKUP.route) }
-                UpdateCard(vm.c)
+                UpdateHomeCard(vm.c)
                 SetupCard(vm.c, settings.assistantName, onVisible = { setupShown = it })
 
                 OrbPanel(
@@ -234,24 +272,303 @@ fun HomeScreen(
                     onTap = { if (ui.active) vm.stop() else onMic() },
                     onClearError = { vm.clearError() },
                 )
-                // Подсказки — два прокручиваемых ряда сразу над разговором: фраз много, а высоту они почти не занимают.
-                SuggestionRows { vm.send(it); openChat(false) }
+                HomeQuickActions(
+                    onPlan = {
+                        vm.c.quickDraft.value = "Помоги составить план "
+                        openChat(true)
+                    },
+                    onReadText = {
+                        context.startActivity(PhotoSnapActivity.intent(context, front = false, ocr = true))
+                    },
+                    onTasks = { openPlans(0) },
+                    onNotes = { openRecords(0) },
+                )
+                DailyOverviewCard(
+                    summary = summary,
+                    birthdayCount = birthdays.firstOrNull()?.names?.size ?: 0,
+                    onTasks = { openPlans(0) },
+                    onReminders = { openPlans(1) },
+                    onBirthdays = { showBirthdays = true },
+                    onIdeas = { openRecords(1) },
+                )
+                NovaRecommendationCard(
+                    summary = summary,
+                    name = settings.assistantName,
+                    onOpenChat = { openChat(false) },
+                    onSuggestion = { vm.send(it); openChat(false) },
+                )
                 // Разговор — заметный блок с заголовком и последними репликами: в чат заходят отсюда.
-                if (history.isNotEmpty()) {
-                    ConversationTeaser(history, settings.assistantName, onOpen = { openChat(false) })
-                }
+                // Блок остаётся на месте и без переписки, чтобы вход в историю не исчезал из вида.
+                ConversationTeaser(history, settings.assistantName, onOpen = { openChat(false) })
             }
         }
-        SummaryStrip(
-            summary = summary,
-            onExpenses = openExpenses,
-            onTasks = { openPlans(0) },
-            onReminders = { openPlans(1) },
-        )
         if (reply?.awaitingConfirmation == true) {
             ConfirmPrompt(onConfirm = { vm.confirm(it) })
         }
         HomeInputBar(onSend = { vm.send(it); openChat(false) })
+    }
+    if (showNotifications) {
+        NovaNotificationsSheet(
+            summary = summary,
+            onDismiss = { showNotifications = false },
+            onNotes = { showNotifications = false; openRecords(0) },
+            onPlans = { showNotifications = false; openPlans(0) },
+        )
+    }
+    if (showBirthdays) {
+        BirthdaySheet(
+            groups = birthdays,
+            onDismiss = { showBirthdays = false },
+            onOpenPlans = { showBirthdays = false; openPlans(1) },
+        )
+    }
+}
+
+/** Быстрые действия: универсальные сценарии, а не только финансы. */
+@Composable
+private fun HomeQuickActions(
+    onPlan: () -> Unit,
+    onReadText: () -> Unit,
+    onTasks: () -> Unit,
+    onNotes: () -> Unit,
+) {
+    SectionLabel("Популярные действия")
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = NovaSpace.screen),
+        horizontalArrangement = Arrangement.spacedBy(NovaSpace.s),
+    ) {
+        QuickAction("План", Icons.Rounded.Event, onPlan)
+        QuickAction("Прочитай текст", Icons.Rounded.DocumentScanner, onReadText)
+        QuickAction("Задачи", Icons.Rounded.CheckCircle, onTasks)
+        QuickAction("Заметки", Icons.Rounded.StickyNote2, onNotes)
+    }
+}
+
+@Composable
+private fun QuickAction(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, onClick: () -> Unit) {
+    val decor = LocalNovaDecor.current
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(NovaRadius.card),
+        color = decor.glassStrong,
+        border = BorderStroke(1.dp, decor.glassBorder),
+        modifier = Modifier.widthIn(min = 108.dp, max = 148.dp),
+    ) {
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+            Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(24.dp))
+            Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.padding(top = 10.dp), maxLines = 2)
+        }
+    }
+}
+
+/** Сводка дня без финансового акцента: задачи, напоминания, ближайшие дни рождения и идеи. */
+@Composable
+private fun DailyOverviewCard(
+    summary: HomeSummary,
+    birthdayCount: Int,
+    onTasks: () -> Unit,
+    onReminders: () -> Unit,
+    onBirthdays: () -> Unit,
+    onIdeas: () -> Unit,
+) {
+    val decor = LocalNovaDecor.current
+    Column(Modifier.fillMaxWidth().padding(top = NovaSpace.l, start = NovaSpace.screen, end = NovaSpace.screen)) {
+        Text("Твой день", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(bottom = NovaSpace.s))
+        Surface(
+            shape = RoundedCornerShape(NovaRadius.card),
+            color = decor.glass,
+            border = BorderStroke(1.dp, decor.glassBorder),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 12.dp)) {
+                DayStat(Icons.Rounded.CheckCircle, summary.activeTasks.toString(), "Задачи", Modifier.weight(1f), onTasks)
+                DayStat(Icons.Rounded.Event, summary.activeReminders.toString(), "Напом.", Modifier.weight(1f), onReminders)
+                DayStat(Icons.Rounded.Cake, birthdayCount.toString(), "Дни рождения", Modifier.weight(1f), onBirthdays)
+                DayStat(Icons.Rounded.Lightbulb, summary.ideas.toString(), "Идеи", Modifier.weight(1f), onIdeas)
+            }
+        }
+    }
+}
+
+/** Лист с именинниками: на главной цифра — количество записей на ближайшую дату. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun BirthdaySheet(
+    groups: List<BirthdayGroup>,
+    onDismiss: () -> Unit,
+    onOpenPlans: () -> Unit,
+) {
+    val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val today = LocalDate.now()
+    val dateFormat = remember { DateTimeFormatter.ofPattern("d MMMM", Locale("ru")) }
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = state,
+        shape = RoundedCornerShape(NovaRadius.sheet),
+        containerColor = LocalNovaDecor.current.glassStrong,
+    ) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = NovaSpace.xl).padding(bottom = 28.dp)) {
+            Text("Дни рождения", style = MaterialTheme.typography.headlineSmall)
+            Text(
+                if (groups.isEmpty()) "Пока никого не знаю" else "Ближайшие именинники",
+                style = bodySecondaryStyle(),
+                modifier = Modifier.padding(top = 2.dp, bottom = 12.dp),
+            )
+            if (groups.isEmpty()) {
+                Text(
+                    "Скажите «день рождения мамы 5 мая» или разрешите доступ к контактам — и Нова напомнит заранее.",
+                    style = bodySecondaryStyle(),
+                )
+            }
+            groups.take(24).forEach { group ->
+                val days = group.daysUntil(today)
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(NovaRadius.small))
+                        .clickable(onClick = onOpenPlans).padding(vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Rounded.Cake, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
+                    Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                        Text(group.names.joinToString(", "), style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            when (days) {
+                                0L -> "Сегодня"
+                                1L -> "Завтра"
+                                else -> "Через ${group.daysUntil(today)} дн. · ${group.date.format(dateFormat)}"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+            }
+            if (groups.isNotEmpty()) {
+                TextButton(onClick = onOpenPlans, modifier = Modifier.padding(top = 8.dp)) {
+                    Text("Открыть напоминания")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DayStat(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    value: String,
+    label: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    Column(
+        modifier.clip(RoundedCornerShape(NovaRadius.small)).clickable(onClick = onClick).padding(vertical = 2.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+        Text(value, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 3.dp), maxLines = 1)
+        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, textAlign = TextAlign.Center)
+    }
+}
+
+/** Персональная рекомендация Nova — короткая и основанная на реальных цифрах. */
+@Composable
+private fun NovaRecommendationCard(
+    summary: HomeSummary,
+    name: String,
+    onOpenChat: () -> Unit,
+    onSuggestion: (String) -> Unit,
+) {
+    val decor = LocalNovaDecor.current
+    val text = when {
+        summary.overdueTasks > 0 -> "У тебя ${summary.overdueTasks} просроченных задач. Давай разберём, что перенести на сегодня."
+        summary.activeTasks > 0 -> "Активных задач: ${summary.activeTasks}. Могу помочь расставить приоритеты или разбить большую задачу на шаги."
+        summary.activeReminders > 0 -> "Напоминаний сегодня: ${summary.activeReminders}. Я рядом, если нужно что-то перенести."
+        summary.notes + summary.ideas > 0 -> "В записях ${summary.notes} заметок и ${summary.ideas} идей. Могу связать их в план или найти нужное."
+        else -> "Спроси меня о чём угодно: объясню, переведу, помогу с планом, найду информацию или запишу мысль."
+    }
+    Surface(
+        onClick = onOpenChat,
+        shape = RoundedCornerShape(NovaRadius.card),
+        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+        border = BorderStroke(1.dp, decor.glassBorder),
+        modifier = Modifier.fillMaxWidth().padding(top = NovaSpace.l, start = NovaSpace.screen, end = NovaSpace.screen),
+    ) {
+        Column(Modifier.padding(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                AssistantOrb(OrbMode.IDLE, 0f, size = 48.dp)
+                Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                    Text("Nova рекомендует", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                    Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface, maxLines = 4, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
+                }
+            }
+            SuggestionChips(onSuggestion)
+        }
+    }
+}
+
+/** Центр уведомлений Nova: только реальные события из сводки, без выдуманных сообщений. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun NovaNotificationsSheet(
+    summary: HomeSummary,
+    onDismiss: () -> Unit,
+    onNotes: () -> Unit,
+    onPlans: () -> Unit,
+) {
+    val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = state,
+        shape = RoundedCornerShape(NovaRadius.sheet),
+        containerColor = LocalNovaDecor.current.glassStrong,
+    ) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = NovaSpace.xl).padding(bottom = 28.dp)) {
+            Text("Уведомления", style = MaterialTheme.typography.headlineSmall)
+            Text("События, на которые стоит обратить внимание", style = bodySecondaryStyle(), modifier = Modifier.padding(top = 2.dp, bottom = 12.dp))
+            NotificationRow(
+                title = "Задачи",
+                text = when {
+                    summary.overdueTasks > 0 -> "${summary.overdueTasks} просрочено · ${summary.activeTasks} активных"
+                    summary.activeTasks > 0 -> "${summary.activeTasks} активных задач"
+                    else -> "Активных задач нет"
+                },
+                icon = Icons.Rounded.CheckCircle,
+                onClick = onPlans,
+            )
+            NotificationRow(
+                title = "Напоминания",
+                text = if (summary.activeReminders > 0) "${summary.activeReminders} активны" else "Всё спокойно",
+                icon = Icons.Rounded.Event,
+                onClick = onPlans,
+            )
+            NotificationRow(
+                title = "Записи и идеи",
+                text = "${summary.notes} заметок · ${summary.ideas} идей",
+                icon = Icons.Rounded.StickyNote2,
+                onClick = onNotes,
+            )
+        }
+    }
+}
+
+@Composable
+private fun NotificationRow(title: String, text: String, icon: androidx.compose.ui.graphics.vector.ImageVector, onClick: () -> Unit) {
+    val decor = LocalNovaDecor.current
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(NovaRadius.card),
+        color = decor.glassStrong,
+        border = BorderStroke(1.dp, decor.glassBorder),
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+    ) {
+        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+            Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                Text(title, style = MaterialTheme.typography.titleSmall)
+                Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Icon(Icons.Rounded.ArrowForward, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+        }
     }
 }
 
@@ -259,38 +576,58 @@ fun HomeScreen(
 @Composable
 private fun HomeHeader(
     name: String,
+    userName: String,
     cloud: Boolean,
     online: Boolean,
     useAI: Boolean,
     aiLabel: String,
     onMode: () -> Unit,
     onHistory: () -> Unit,
+    onNotifications: () -> Unit,
+    alertCount: Int,
 ) {
+    val hello = if (userName.isBlank()) greeting() else "${greeting()}, ${userName.trim()}"
     Row(
         Modifier.fillMaxWidth().padding(start = NovaSpace.screen, end = NovaSpace.s, top = NovaSpace.s, bottom = NovaSpace.s),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            Text(greeting(), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(hello, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
                 name,
-                style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.SemiBold),
+                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
         }
+        Box {
+            IconButton(onClick = onNotifications, modifier = Modifier.size(38.dp)) {
+                Icon(Icons.Outlined.Notifications, contentDescription = "Уведомления", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (alertCount > 0) {
+                Box(
+                    Modifier.align(Alignment.TopEnd).padding(top = 6.dp, end = 6.dp).size(8.dp)
+                        .clip(CircleShape).background(MaterialTheme.colorScheme.primary),
+                )
+            }
+        }
+        IconButton(onClick = onHistory, modifier = Modifier.size(38.dp)) {
+            Icon(Icons.Outlined.History, contentDescription = "История запросов", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+    Row(
+        Modifier.fillMaxWidth().padding(start = NovaSpace.screen, end = NovaSpace.screen, bottom = NovaSpace.s),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         val (icon, label) = when {
             !online && (useAI || cloud) -> Icons.Outlined.CloudOff to "Офлайн"
             cloud -> Icons.Outlined.AutoAwesome to "Облако Нова"
             !useAI -> Icons.Outlined.PhoneAndroid to "На устройстве"
             else -> Icons.Outlined.AutoAwesome to aiLabel
         }
-        // Нагрузка на память — рядом с режимом работы: видно, почему офлайн-модель отказалась отвечать.
         MemoryBadge(Modifier.padding(end = 6.dp))
+        Spacer(Modifier.weight(1f))
         ModeChip(label, icon, onMode)
-        IconButton(onClick = onHistory) {
-            Icon(Icons.Outlined.History, contentDescription = "История запросов", tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
     }
 }
 
@@ -327,7 +664,7 @@ private fun OrbPanel(
                 .semantics { contentDescription = if (ui.active) "Остановить" else "Слушать" },
         ) {
             // Размер считается от свободной высоты: сфера никогда не выталкивает остальное за экран.
-            val full = (viewport * 0.40f).coerceIn(130.dp, 208.dp)
+            val full = (viewport * 0.30f).coerceIn(124.dp, 180.dp)
             AssistantOrb(mode, ui.level, size = if (compact) (full * 0.66f).coerceAtLeast(112.dp) else full)
         }
         if (ui.stage != VoiceStage.IDLE) {
@@ -355,67 +692,24 @@ private fun OrbPanel(
     }
 }
 
-/** Примеры фраз: одно касание — и команда выполнена. Работают и без голоса. */
+/** Подсказки внутри карточки «Nova рекомендует»: меняются каждые 30 секунд. */
 @Composable
-private fun SuggestionRows(onSend: (String) -> Unit) {
-    Column(
+private fun SuggestionChips(onSend: (String) -> Unit) {
+    var page by remember { mutableStateOf(0) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            kotlinx.coroutines.delay(30_000)
+            page = (page + 1) % suggestionPages.size
+        }
+    }
+    val row = suggestionPages[page.coerceIn(0, suggestionPages.lastIndex)]
+    LazyRow(
         Modifier.fillMaxWidth().padding(top = NovaSpace.m),
-        verticalArrangement = Arrangement.spacedBy(NovaSpace.s),
+        horizontalArrangement = Arrangement.spacedBy(NovaSpace.xs),
     ) {
-        suggestionRows.forEach { row ->
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = NovaSpace.screen),
-                horizontalArrangement = Arrangement.spacedBy(NovaSpace.s),
-            ) {
-                items(row) { s -> Suggestion(s) { onSend(s) } }
-            }
-        }
+        items(row) { s -> Suggestion(s, gradient = true) { onSend(s) } }
     }
 }
-
-/**
- * Сводка дня одной строкой: деньги, задачи, напоминания.
- *
- * Отдельного заголовка «Сегодня» больше нет, а без данных строки нет совсем — на экране
- * и без неё хватает подсказок.
- */
-@Composable
-private fun SummaryStrip(
-    summary: HomeSummary,
-    onExpenses: () -> Unit,
-    onTasks: () -> Unit,
-    onReminders: () -> Unit,
-) {
-    val parts = buildList {
-        if (summary.todayExpensesMinor > 0) add(SummaryPart(Money.format(summary.todayExpensesMinor, "RUB"), onExpenses, accent = true))
-        if (summary.activeTasks > 0) add(SummaryPart(RuFormat.count(summary.activeTasks, "задача", "задачи", "задач"), onTasks))
-        if (summary.overdueTasks > 0) add(SummaryPart("просрочено ${summary.overdueTasks}", onTasks, warn = true))
-        if (summary.activeReminders > 0) add(SummaryPart(RuFormat.count(summary.activeReminders, "напоминание", "напоминания", "напоминаний"), onReminders))
-    }
-    if (parts.isEmpty()) return
-    Row(
-        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = NovaSpace.screen),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        parts.forEachIndexed { i, part ->
-            if (i > 0) Text("·", style = bodySecondaryStyle(), modifier = Modifier.padding(horizontal = NovaSpace.s))
-            Text(
-                part.text,
-                style = MaterialTheme.typography.bodyMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                color = when {
-                    part.warn -> MaterialTheme.colorScheme.error
-                    part.accent -> amberColor()
-                    else -> MaterialTheme.colorScheme.onSurface
-                },
-                modifier = Modifier.clickable(onClick = part.action).heightIn(min = 36.dp).padding(vertical = NovaSpace.s),
-            )
-        }
-    }
-}
-
-private data class SummaryPart(val text: String, val action: () -> Unit, val warn: Boolean = false, val accent: Boolean = false)
 
 /**
  * Разговор: заголовок, две последние реплики и явный вход в чат.
@@ -434,25 +728,33 @@ private fun ConversationTeaser(history: List<ai.nova.core.model.ConversationMess
         shape = RoundedCornerShape(NovaRadius.card),
         color = groupColor(),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
-        modifier = Modifier.fillMaxWidth().padding(horizontal = NovaSpace.screen).clickable(onClick = onOpen),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = NovaSpace.screen).heightIn(min = 200.dp).clickable(onClick = onOpen),
     ) {
         Column(Modifier.padding(NovaSpace.l)) {
-            history.takeLast(2).forEach { m ->
-                val mine = m.role == MessageRole.USER
-                Row(Modifier.padding(bottom = NovaSpace.xs)) {
-                    Text(
-                        if (mine) "Вы" else name,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (mine) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.widthIn(min = 44.dp),
-                    )
-                    Text(
-                        messageText(m.content),
-                        style = MaterialTheme.typography.bodyMedium,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f).padding(start = NovaSpace.s),
-                    )
+            if (history.isEmpty()) {
+                Text(
+                    "Здесь появится переписка с помощником. Можно начать словами или голосом.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                history.takeLast(6).forEach { m ->
+                    val mine = m.role == MessageRole.USER
+                    Row(Modifier.padding(bottom = NovaSpace.xs)) {
+                        Text(
+                            if (mine) "Вы" else name,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (mine) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.widthIn(min = 44.dp),
+                        )
+                        Text(
+                            messageText(m.content),
+                            style = MaterialTheme.typography.bodyMedium,
+                            maxLines = 6,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f).padding(start = NovaSpace.s),
+                        )
+                    }
                 }
             }
             Text(

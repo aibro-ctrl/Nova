@@ -34,6 +34,12 @@
 # sherpa-onnx (встроенный голос): нативный код читает поля конфигурации по именам через JNI.
 -keep class com.k2fsa.sherpa.onnx.** { *; }
 
+# Tesseract4Android (офлайн-OCR): Java-классы вызываются из нативного кода по именам.
+-keep class com.googlecode.tesseract.android.** { *; }
+-keep class com.googlecode.leptonica.android.** { *; }
+-keepclassmembers class com.googlecode.tesseract.android.** { *; }
+-keepclassmembers class com.googlecode.leptonica.android.** { *; }
+
 # Офлайн-модель: нативный код ищет колбэк по имени «onToken» через JNI. Без этого правила R8
 # переименовывает метод, JNI бросает NoSuchMethodError — и release-приложение падает (SIGABRT)
 # на первом же слове ответа. Проверено по tombstone: «no non-static method …onToken(Ljava/lang/String;)Z».

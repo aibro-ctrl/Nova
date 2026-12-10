@@ -72,6 +72,16 @@ class UpdateManager(
 
     val currentVersion: String get() = BuildConfig.VERSION_NAME.removeSuffix("-debug")
 
+    /**
+     * Версия, которую человек отложил на главной. Живёт до перезапуска приложения:
+     * напоминание не возвращается при каждом переходе между экранами, но и не теряется навсегда.
+     */
+    @Volatile
+    private var dismissedVersion: String? = null
+
+    fun dismissUpdate(version: String) { dismissedVersion = version }
+    fun isUpdateDismissed(version: String): Boolean = dismissedVersion == version
+
     var lastCheckedAt: Long
         get() = prefs.getLong("last_check", 0)
         private set(v) = prefs.edit().putLong("last_check", v).apply()
@@ -450,25 +460,30 @@ class UpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         c.awaitReady()
         if (!c.settings.current().autoUpdate) return Result.success()
         val info = c.updates.check() ?: return Result.success()
-        if (!c.updates.canInstall() && !c.updates.canInstallSilently()) {
-            // Разрешения на установку ещё нет — просто сообщаем о новой версии.
-            val open = PendingIntent.getActivity(
-                applicationContext, 8,
-                Intent(applicationContext, ai.nova.app.ui.MainActivity::class.java).setAction(ai.nova.app.ui.MainActivity.ACTION_UPDATE)
-                    .putExtra(ai.nova.app.ui.MainActivity.EXTRA_TOKEN, ai.nova.app.ui.MainActivity.intentToken(applicationContext))
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-            )
-            val n = NotificationCompat.Builder(applicationContext, Notifications.CHANNEL_SYSTEM)
-                .setSmallIcon(R.drawable.ic_stat_nova)
-                .setContentTitle(applicationContext.getString(R.string.update_available, info.version))
-                .setContentText(applicationContext.getString(R.string.update_tap))
-                .setContentIntent(open)
-                .setAutoCancel(true)
-                .build()
-            Notifications.notifySafely(applicationContext, UpdateInstallReceiver.UPDATE_NOTIFICATION_ID, n)
-            return Result.success()
-        }
+        val canInstall = c.updates.canInstall() || c.updates.canInstallSilently()
+        // Приложение закрыто: сначала уведомление о новой версии, потом скачивание и установка.
+        // Без разрешения на установку нажатие открывает его запрос, иначе — просто Нова.
+        val open = PendingIntent.getActivity(
+            applicationContext, 8,
+            Intent(applicationContext, ai.nova.app.ui.MainActivity::class.java).apply {
+                if (!canInstall) {
+                    action = ai.nova.app.ui.MainActivity.ACTION_UPDATE
+                    putExtra(ai.nova.app.ui.MainActivity.EXTRA_TOKEN, ai.nova.app.ui.MainActivity.intentToken(applicationContext))
+                }
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            },
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val n = NotificationCompat.Builder(applicationContext, Notifications.CHANNEL_SYSTEM)
+            .setSmallIcon(R.drawable.ic_stat_nova)
+            .setContentTitle(applicationContext.getString(R.string.update_available, info.version))
+            .setContentText(applicationContext.getString(if (canInstall) R.string.update_background else R.string.update_tap))
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .setOnlyAlertOnce(true)
+            .build()
+        Notifications.notifySafely(applicationContext, UpdateInstallReceiver.UPDATE_NOTIFICATION_ID, n)
+        if (!canInstall) return Result.success()
         c.updates.downloadAndInstall(info)
         return Result.success()
     }

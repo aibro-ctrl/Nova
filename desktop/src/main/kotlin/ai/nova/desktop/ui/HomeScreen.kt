@@ -31,6 +31,7 @@ import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Alarm
+import androidx.compose.material.icons.rounded.Cake
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Insights
 import androidx.compose.material.icons.rounded.Memory
@@ -137,6 +138,8 @@ fun HomeScreen(c: DesktopContainer, onOpenChat: () -> Unit, openSettings: (Setti
 
             HomeInput(input, { input = it }, ::send, voice, busy, onMic = { c.voice.toggle() })
 
+            BirthdayCard(c)
+
             if (messages.isNotEmpty()) {
                 ConversationTeaser(messages, settings.assistantName, onOpenChat)
             }
@@ -158,6 +161,72 @@ fun HomeScreen(c: DesktopContainer, onOpenChat: () -> Unit, openSettings: (Setti
     }
 }
 
+/** Ближайшие дни рождения: цифра — сколько записей на ближайшую дату, клик раскрывает именинников. */
+private data class DesktopBirthday(val date: java.time.LocalDate, val names: List<String>)
+
+private fun desktopBirthdays(reminders: List<ai.nova.core.model.Reminder>): List<DesktopBirthday> {
+    val today = java.time.LocalDate.now()
+    return reminders.mapNotNull { r ->
+        val rule = r.recurrence ?: return@mapNotNull null
+        if (!r.active || rule.frequency != ai.nova.core.model.Recurrence.Frequency.YEARLY) return@mapNotNull null
+        if (!r.text.startsWith("День рождения")) return@mapNotNull null
+        val name = r.text.removePrefix("День рождения").substringBefore(" — ").trim()
+        val month = rule.month ?: return@mapNotNull null
+        val day = rule.dayOfMonth ?: return@mapNotNull null
+        if (name.isBlank()) return@mapNotNull null
+        val md = runCatching { java.time.MonthDay.of(month, day) }.getOrNull() ?: return@mapNotNull null
+        val date = runCatching {
+            val thisYear = md.atYear(today.year)
+            if (thisYear.isBefore(today)) md.atYear(today.year + 1) else thisYear
+        }.getOrNull() ?: return@mapNotNull null
+        name to date
+    }.groupBy { it.second }
+        .map { (date, people) -> DesktopBirthday(date, people.map { it.first }.distinct().sorted()) }
+        .sortedBy { it.date }
+}
+
+@Composable
+private fun BirthdayCard(c: DesktopContainer) {
+    val p = palette
+    val reminders by remember { c.store.reminders.observe() }.collectAsState(emptyList())
+    val groups = remember(reminders) { desktopBirthdays(reminders) }
+    var expanded by remember { mutableStateOf(false) }
+    val count = groups.firstOrNull()?.names?.size ?: 0
+    val today = java.time.LocalDate.now()
+    Column(
+        Modifier.fillMaxWidth().padding(top = NovaSpace.m).clip(RoundedCornerShape(NovaRadius.card))
+            .background(p.surface).border(1.dp, p.outline, RoundedCornerShape(NovaRadius.card))
+            .clickable { expanded = !expanded }.padding(NovaSpace.l),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Rounded.Cake, null, tint = p.accent, modifier = Modifier.size(18.dp))
+            Text("Дни рождения", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(start = NovaSpace.s))
+            Spacer(Modifier.weight(1f))
+            Text(count.toString(), style = MaterialTheme.typography.titleSmall, color = p.accent)
+        }
+        if (expanded) {
+            if (groups.isEmpty()) {
+                Text("Пока никого не записано. Скажите: «день рождения мамы 5 мая».", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = NovaSpace.s))
+            } else {
+                groups.take(12).forEach { group ->
+                    val days = java.time.temporal.ChronoUnit.DAYS.between(today, group.date)
+                    Row(Modifier.padding(top = NovaSpace.s)) {
+                        Text(group.names.joinToString(", "), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                        Text(
+                            when (days) {
+                                0L -> "сегодня"
+                                1L -> "завтра"
+                                else -> "через $days дн."
+                            },
+                            style = MaterialTheme.typography.labelSmall, color = p.muted,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
 /** Нагрузка Нова: процессор и память — видно, что приложение не «ест» компьютер. */
 @Composable
 private fun UsageChip() {
@@ -166,7 +235,8 @@ private fun UsageChip() {
     LaunchedEffect(Unit) {
         while (true) {
             usage = ai.nova.desktop.SystemStats.read()
-            kotlinx.coroutines.delay(3_000)
+            // Раз в 10 секунд достаточно: цифры нагрузки не должны будить процессор чаще, чем нужно.
+            kotlinx.coroutines.delay(10_000)
         }
     }
     Row(

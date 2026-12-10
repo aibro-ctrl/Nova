@@ -1,7 +1,6 @@
 package ai.nova.app.ui.theme
 
 import android.os.Build
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
@@ -12,6 +11,7 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
@@ -20,10 +20,12 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import ai.nova.app.R
-import ai.nova.app.settings.AccentColor
+import ai.nova.app.settings.NovaThemeStyle
 import ai.nova.app.settings.ThemeMode
-import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
+import kotlin.math.max
+import kotlin.math.min
 
 // ---------------------------------------------------------------------------------------------
 // Quiet Utility: спокойная нейтральная основа, один бирюзовый акцент, тонкие линии вместо теней.
@@ -158,27 +160,71 @@ private val NovaTypography = Typography(
 /** Скругления из общей шкалы [NovaRadius]: кнопки и поля 14, карточки 16, панели 24. */
 private val NovaShapes = Shapes(
     extraSmall = RoundedCornerShape(NovaRadius.small),
-    small = RoundedCornerShape(NovaRadius.small),
+    small = RoundedCornerShape(NovaRadius.field),
     medium = RoundedCornerShape(NovaRadius.button),
     large = RoundedCornerShape(NovaRadius.card),
     extraLarge = RoundedCornerShape(NovaRadius.sheet),
 )
 
+/** Дополнительные слои дизайн-системы: градиенты, стекло и мягкое свечение выбранной темы. */
+data class NovaDecor(
+    val style: NovaThemeStyle,
+    val dark: Boolean,
+    val heroGradient: Brush,
+    val accentGradient: Brush,
+    val glass: Color,
+    val glassStrong: Color,
+    val glassBorder: Color,
+    val softGlow: Color,
+)
+
+val LocalNovaDecor = androidx.compose.runtime.staticCompositionLocalOf {
+    NovaDecor(
+        style = NovaThemeStyle.COSMIC,
+        dark = true,
+        heroGradient = Brush.linearGradient(listOf(Color.Transparent, Color.Transparent)),
+        accentGradient = Brush.linearGradient(listOf(Color.Transparent, Color.Transparent)),
+        glass = Color.Transparent,
+        glassStrong = Color.Transparent,
+        glassBorder = Color.Transparent,
+        softGlow = Color.Transparent,
+    )
+}
+
 @Composable
-fun NovaTheme(mode: ThemeMode = ThemeMode.SYSTEM, dynamic: Boolean = false, accent: AccentColor = AccentColor.TEAL, content: @Composable () -> Unit) {
+fun NovaTheme(
+    mode: ThemeMode = ThemeMode.SYSTEM,
+    dynamic: Boolean = false,
+    style: NovaThemeStyle = NovaThemeStyle.COSMIC,
+    content: @Composable () -> Unit,
+) {
     val dark = when (mode) {
-        ThemeMode.SYSTEM -> isSystemInDarkTheme()
+        // У каждой темы есть свой характер: Cosmic/Midnight/Aurora тёмные, Dreamy/Cloud светлые.
+        // «Светлая» и «Тёмная» остаются явным переключателем поверх выбранного стиля.
+        ThemeMode.SYSTEM -> style.dark
         ThemeMode.LIGHT -> false
         ThemeMode.DARK -> true
     }
     val context = LocalContext.current
-    val scheme: ColorScheme = when {
-        dynamic && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        else -> withAccent(if (dark) Dark else Light, accent, dark)
+    val scheme: ColorScheme = if (dynamic && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+    } else {
+        novaScheme(style, dark)
     }
-    // Волна ассистента всегда в «чистом» выбранном цвете (бирюзовая Нова остаётся бирюзовой и в светлой теме).
-    val orb = if (dynamic && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S || accent == AccentColor.TEAL) null else Color(accent.dark)
-    androidx.compose.runtime.CompositionLocalProvider(LocalOrbColor provides orb) {
+    val decor = NovaDecor(
+        style = style,
+        dark = dark,
+        heroGradient = Brush.linearGradient(listOf(scheme.primary, scheme.tertiary, scheme.secondary)),
+        accentGradient = Brush.linearGradient(listOf(scheme.primary, scheme.secondary)),
+        glass = scheme.surface.copy(alpha = if (dark) 0.68f else 0.82f),
+        glassStrong = scheme.surfaceContainerHigh.copy(alpha = if (dark) 0.78f else 0.90f),
+        glassBorder = scheme.onSurface.copy(alpha = if (dark) 0.14f else 0.08f),
+        softGlow = scheme.primary.copy(alpha = if (dark) 0.22f else 0.14f),
+    )
+    androidx.compose.runtime.CompositionLocalProvider(
+        LocalOrbColor provides scheme.primary,
+        LocalNovaDecor provides decor,
+    ) {
         MaterialTheme(colorScheme = scheme, typography = NovaTypography, shapes = NovaShapes, content = content)
     }
 }
@@ -186,19 +232,142 @@ fun NovaTheme(mode: ThemeMode = ThemeMode.SYSTEM, dynamic: Boolean = false, acce
 /** Основной цвет волны Нова; null — акцент темы. */
 val LocalOrbColor = androidx.compose.runtime.staticCompositionLocalOf<Color?> { null }
 
-/** Цвет, выбранный пользователем: акцент, контейнеры и второй цвет волны (tertiary). */
-private fun withAccent(base: ColorScheme, accent: AccentColor, dark: Boolean): ColorScheme {
-    if (accent == AccentColor.TEAL) return base
-    val primary = Color(if (dark) accent.dark else accent.light)
-    val glow = Color(accent.glow)
-    val onPrimary = if (primary.luminance() > 0.45f) QuietText else Color.White
-    val container = primary.copy(alpha = if (dark) 0.22f else 0.14f).compositeOver(base.background)
+/** Фоновый мотив под характер темы: у каждого стиля свой рисунок, а не общий градиент. */
+fun NovaThemeStyle.motif(): ai.nova.ui.shared.OrganicMotif = when (this) {
+    NovaThemeStyle.COSMIC -> ai.nova.ui.shared.OrganicMotif.CRIMSON
+    NovaThemeStyle.DREAMY -> ai.nova.ui.shared.OrganicMotif.DREAMY
+    NovaThemeStyle.MIDNIGHT -> ai.nova.ui.shared.OrganicMotif.MIDNIGHT
+    NovaThemeStyle.CLOUD -> ai.nova.ui.shared.OrganicMotif.CLOUD
+    NovaThemeStyle.AURORA -> ai.nova.ui.shared.OrganicMotif.AURORA
+    NovaThemeStyle.ORANGE -> ai.nova.ui.shared.OrganicMotif.ORANGE
+    NovaThemeStyle.MONO -> ai.nova.ui.shared.OrganicMotif.MONO
+}
+
+private fun readableOn(color: Color): Color {
+    fun contrast(a: Color, b: Color): Float {
+        val x = a.luminance()
+        val y = b.luminance()
+        return (max(x, y) + 0.05f) / (min(x, y) + 0.05f)
+    }
+    val ink = Color(0xFF151622)
+    val light = Color(0xFFF8F5EE)
+    return if (contrast(ink, color) >= contrast(light, color)) ink else light
+}
+
+/**
+ * Собирает полную схему темы из пяти опорных цветов: фон, поверхность, акцент, вторая волна
+ * и третичный свет. Все производные оттенки считаются здесь, поэтому любой компонент получает
+ * согласованные карточки, поля, рамки и контрастный текст.
+ */
+private fun novaScheme(
+    style: NovaThemeStyle,
+    dark: Boolean,
+): ColorScheme {
+    val cosmic = style == NovaThemeStyle.COSMIC
+    val dreamy = style == NovaThemeStyle.DREAMY
+    val midnight = style == NovaThemeStyle.MIDNIGHT
+    val cloud = style == NovaThemeStyle.CLOUD
+    val aurora = style == NovaThemeStyle.AURORA
+    val orange = style == NovaThemeStyle.ORANGE
+    val mono = style == NovaThemeStyle.MONO
+    val background = when {
+        cosmic -> Color(if (dark) 0xFF1C0A10 else 0xFFFFF5F5)
+        dreamy -> Color(if (dark) 0xFF2A1E1D else 0xFFFFF9F3)
+        midnight -> Color(if (dark) 0xFF090B18 else 0xFFF2F5FF)
+        cloud -> Color(if (dark) 0xFF0E1424 else 0xFFF4F7FC)
+        orange -> Color(if (dark) 0xFF241608 else 0xFFFFF8F0)
+        mono -> Color(if (dark) 0xFF0B0B0B else 0xFFF7F7F7)
+        else -> Color(if (dark) 0xFF101D28 else 0xFFEFFBF8)
+    }
+    val surface = when {
+        cosmic -> Color(if (dark) 0xFF2A1018 else 0xFFFFFFFF)
+        dreamy -> Color(if (dark) 0xFF3A2A26 else 0xFFFFFFFF)
+        midnight -> Color(if (dark) 0xFF151A2D else 0xFFFFFFFF)
+        cloud -> Color(if (dark) 0xFF151D31 else 0xFFFFFFFF)
+        orange -> Color(if (dark) 0xFF32200F else 0xFFFFFFFF)
+        mono -> Color(if (dark) 0xFF171717 else 0xFFFFFFFF)
+        else -> Color(if (dark) 0xFF16303B else 0xFFFFFFFF)
+    }
+    val primary = when {
+        cosmic -> Color(if (dark) 0xFFE83B5A else 0xFFC21F3E)
+        dreamy -> Color(if (dark) 0xFFF0A98F else 0xFFE08B75)
+        midnight -> Color(if (dark) 0xFF56E0B0 else 0xFF0F8F74)
+        cloud -> Color(if (dark) 0xFF8CA7FF else 0xFF4F8DFF)
+        orange -> Color(if (dark) 0xFFFFA94D else 0xFFE07810)
+        mono -> Color(if (dark) 0xFFF2F2F2 else 0xFF111111)
+        else -> Color(if (dark) 0xFF42D6B0 else 0xFF0F8F74)
+    }
+    val secondary = when {
+        cosmic -> Color(if (dark) 0xFFFF7A59 else 0xFFE2542F)
+        dreamy -> Color(if (dark) 0xFFC6B9FF else 0xFFA99BFF)
+        midnight -> Color(if (dark) 0xFF54DFFF else 0xFF008CAA)
+        cloud -> Color(if (dark) 0xFF72CFC5 else 0xFF3E9E95)
+        orange -> Color(if (dark) 0xFFFFC15E else 0xFFC98A16)
+        mono -> Color(if (dark) 0xFFA9A9A9 else 0xFF5E5E5E)
+        else -> Color(if (dark) 0xFF42BFCB else 0xFF1B8C99)
+    }
+    val tertiary = when {
+        cosmic -> Color(if (dark) 0xFFFFB3C0 else 0xFFB0195A)
+        dreamy -> Color(if (dark) 0xFFC9E7FF else 0xFF7FAEDB)
+        midnight -> Color(if (dark) 0xFF5B8CFF else 0xFF3F6FD8)
+        cloud -> Color(if (dark) 0xFFF5C77A else 0xFFD99A3E)
+        orange -> Color(if (dark) 0xFFFF6B4A else 0xFFD9482A)
+        mono -> Color(if (dark) 0xFFD4D4D4 else 0xFF8A8A8A)
+        else -> Color(if (dark) 0xFFF2C14E else 0xFFC08A12)
+    }
+    val text = when {
+        cosmic -> Color(if (dark) 0xFFFFF4F5 else 0xFF2A0B14)
+        dreamy -> Color(if (dark) 0xFFFFF4EE else 0xFF3A2521)
+        midnight -> Color(if (dark) 0xFFF4F5FF else 0xFF151A2D)
+        cloud -> Color(if (dark) 0xFFF4F7FF else 0xFF202944)
+        orange -> Color(if (dark) 0xFFFFF3E6 else 0xFF3A2410)
+        mono -> Color(if (dark) 0xFFF7F7F7 else 0xFF111111)
+        else -> Color(if (dark) 0xFFE9FFFA else 0xFF0F2B2A)
+    }
+    val muted = when {
+        cosmic -> Color(if (dark) 0xFFD9A6B2 else 0xFF7A4A55)
+        dreamy -> Color(if (dark) 0xFFE0C4BA else 0xFF7A5A52)
+        midnight -> Color(if (dark) 0xFFA3A9C8 else 0xFF5D6584)
+        cloud -> Color(if (dark) 0xFFA9B4CE else 0xFF6A7690)
+        orange -> Color(if (dark) 0xFFD9B99A else 0xFF7A6350)
+        mono -> Color(if (dark) 0xFFADADAD else 0xFF6A6A6A)
+        else -> Color(if (dark) 0xFFA0C9C2 else 0xFF5B7C76)
+    }
+    fun mix(a: Color, b: Color, amount: Float) = lerp(a, b, amount)
+    val base = if (dark) Dark else Light
+    val primaryContainer = mix(background, primary, if (dark) 0.24f else 0.14f)
+    val secondaryContainer = mix(background, secondary, if (dark) 0.20f else 0.12f)
+    val tertiaryContainer = mix(background, tertiary, if (dark) 0.22f else 0.13f)
     return base.copy(
         primary = primary,
-        onPrimary = onPrimary,
-        primaryContainer = container,
-        onPrimaryContainer = if (dark) primary.copy(alpha = 0.95f).compositeOver(Color.White) else primary.copy(alpha = 0.9f).compositeOver(Color.Black),
-        tertiary = glow,
-        onTertiary = if (glow.luminance() > 0.45f) QuietText else Color.White,
+        onPrimary = readableOn(primary),
+        primaryContainer = primaryContainer,
+        onPrimaryContainer = readableOn(primaryContainer),
+        secondary = secondary,
+        onSecondary = readableOn(secondary),
+        secondaryContainer = secondaryContainer,
+        onSecondaryContainer = readableOn(secondaryContainer),
+        tertiary = tertiary,
+        onTertiary = readableOn(tertiary),
+        tertiaryContainer = tertiaryContainer,
+        onTertiaryContainer = readableOn(tertiaryContainer),
+        background = background,
+        onBackground = text,
+        surface = surface,
+        onSurface = text,
+        surfaceVariant = mix(surface, primary, if (dark) 0.10f else 0.06f),
+        onSurfaceVariant = muted,
+        surfaceContainerLowest = background,
+        surfaceContainerLow = mix(background, surface, 0.66f),
+        surfaceContainer = mix(background, surface, 0.84f),
+        surfaceContainerHigh = mix(surface, primary, if (dark) 0.09f else 0.045f),
+        surfaceContainerHighest = mix(surface, primary, if (dark) 0.15f else 0.075f),
+        outline = mix(text, background, 0.52f),
+        outlineVariant = mix(text, background, 0.28f),
+        inverseSurface = text,
+        inverseOnSurface = background,
     )
 }
+
+/** Палитра темы без Compose-контекста — для проверок контраста в тестах. */
+internal fun novaSchemeFor(style: NovaThemeStyle, dark: Boolean): ColorScheme = novaScheme(style, dark)

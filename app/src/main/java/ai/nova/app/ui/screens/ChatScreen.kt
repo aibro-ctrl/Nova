@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -56,16 +57,21 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import ai.nova.app.ui.components.AssistantOrb
 import ai.nova.app.ui.components.LinkText
+import ai.nova.app.ui.components.OrbMode
 import ai.nova.app.ui.components.MarkdownText
 import ai.nova.app.ui.components.PrimaryButton
 import ai.nova.app.ui.components.SecondaryButton
@@ -81,6 +87,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
 import ai.nova.app.ui.components.rememberResumeTick
 import ai.nova.app.ui.theme.NovaSize
+import ai.nova.app.ui.theme.LocalNovaDecor
 import ai.nova.app.ui.theme.NovaRadius
 import ai.nova.app.ui.theme.NovaSpace
 import ai.nova.app.ui.theme.amberColor
@@ -193,37 +200,34 @@ private fun ChatHeader(name: String, ui: VoiceUi, onBack: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Назад") }
-        val dot = when (ui.stage) {
-            VoiceStage.ERROR -> MaterialTheme.colorScheme.error
-            VoiceStage.LISTENING, VoiceStage.RECOGNISING, VoiceStage.PROCESSING, VoiceStage.ANSWERING -> amberColor()
-            VoiceStage.IDLE -> successColor()
-        }
-        Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
-            // Индикатор говорит сам за себя: вращение — ищет ответ, волна — читает вслух.
+        AssistantOrb(
             when (ui.stage) {
-                VoiceStage.PROCESSING -> ThinkingPulse(color = amberColor(), size = 14.dp)
-                VoiceStage.ANSWERING -> SpeakingWave(color = amberColor(), bars = 4, height = 12.dp)
-                else -> Box(Modifier.size(8.dp).clip(CircleShape).background(dot))
-            }
-        }
+                VoiceStage.LISTENING, VoiceStage.RECOGNISING -> OrbMode.LISTENING
+                VoiceStage.PROCESSING -> OrbMode.THINKING
+                VoiceStage.ANSWERING -> OrbMode.SPEAKING
+                VoiceStage.ERROR -> OrbMode.ERROR
+                else -> OrbMode.IDLE
+            },
+            0f,
+            size = 42.dp,
+        )
         Column(Modifier.weight(1f).padding(start = NovaSpace.m)) {
             Text(name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            // Слова «Думаю» и «Говорю» не пишем: процесс и так виден по индикатору слева.
+            // Слова «Думаю» и «Говорю» не пишем: процесс и так виден по роботу и волне.
             val note = when (ui.stage) {
                 VoiceStage.IDLE -> "На связи"
                 VoiceStage.LISTENING, VoiceStage.RECOGNISING -> ui.title
                 VoiceStage.ERROR -> ui.title
-                VoiceStage.PROCESSING, VoiceStage.ANSWERING -> ""
+                VoiceStage.PROCESSING -> "Думаю…"
+                VoiceStage.ANSWERING -> "Говорю…"
             }
-            if (note.isNotBlank()) {
-                Text(
-                    note,
-                    style = captionStyle(),
-                    color = if (ui.stage == VoiceStage.ERROR) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+            Text(
+                note,
+                style = captionStyle(),
+                color = if (ui.stage == VoiceStage.ERROR) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
@@ -231,11 +235,13 @@ private fun ChatHeader(name: String, ui: VoiceUi, onBack: () -> Unit) {
 /** Пустой чат: вместо тишины — готовые фразы. */
 @Composable
 private fun ChatEmpty(name: String, onSend: (String) -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = NovaSpace.xl, vertical = NovaSpace.l)) {
-        Text("Разговор с $name", style = MaterialTheme.typography.titleLarge)
+    Column(Modifier.fillMaxWidth().padding(horizontal = NovaSpace.xl, vertical = NovaSpace.l), horizontalAlignment = Alignment.CenterHorizontally) {
+        AssistantOrb(OrbMode.IDLE, 0f, size = 112.dp)
+        Text("Разговор с $name", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(top = NovaSpace.s))
         Text(
             "Напишите или скажите, что нужно сделать: «расход 500 ₽ на продукты», «что у меня завтра», «включи радио».",
             style = bodySecondaryStyle(),
+            textAlign = TextAlign.Center,
             modifier = Modifier.padding(top = NovaSpace.s),
         )
         Column(Modifier.padding(top = NovaSpace.l), verticalArrangement = Arrangement.spacedBy(NovaSpace.s)) {
@@ -267,14 +273,21 @@ private fun ReplyMeta(
         }
         val created = r.outcomes.mapNotNull { it.record }.firstOrNull()
         if (created != null) {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = NovaSpace.s)) {
-                Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = successColor(), modifier = Modifier.size(16.dp))
-                Text(
-                    "Сохранено · ${created.type.titleRu}",
-                    style = MaterialTheme.typography.labelLarge,
-                    modifier = Modifier.padding(start = 6.dp).weight(1f),
-                )
-                TextButton(onClick = { onOpenRecord(created.type) }) { Text("Открыть", style = MaterialTheme.typography.labelLarge) }
+            val decor = LocalNovaDecor.current
+            Surface(
+                shape = RoundedCornerShape(NovaRadius.card),
+                color = decor.glassStrong,
+                border = BorderStroke(1.dp, decor.glassBorder),
+                modifier = Modifier.fillMaxWidth().padding(top = NovaSpace.s),
+            ) {
+                Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = successColor(), modifier = Modifier.size(18.dp))
+                    Column(Modifier.weight(1f).padding(start = 8.dp)) {
+                        Text("Операция записана", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(created.type.titleRu, style = MaterialTheme.typography.titleSmall)
+                    }
+                    TextButton(onClick = { onOpenRecord(created.type) }) { Text("Открыть", style = MaterialTheme.typography.labelLarge) }
+                }
             }
         }
         meta?.let { text ->
@@ -378,25 +391,38 @@ internal fun ModeChip(text: String, icon: ImageVector, onClick: () -> Unit) {
     }
 }
 
-/** Готовая фраза: нажатие выполняет команду. */
+/** Готовая фраза: нажатие выполняет команду. [gradient] — акцентная плашка главной, как у обновления. */
 @Composable
-internal fun Suggestion(text: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+internal fun Suggestion(text: String, modifier: Modifier = Modifier, gradient: Boolean = false, onClick: () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
+    val shape = RoundedCornerShape(NovaRadius.pill)
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(NovaRadius.pill),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = shape,
+        color = if (gradient) Color.Transparent else MaterialTheme.colorScheme.surfaceContainerHigh,
         interactionSource = interaction,
         modifier = modifier.pressScale(interaction),
     ) {
-        Text(
-            text,
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = NovaSpace.l, vertical = 10.dp).widthIn(max = 260.dp),
-        )
+        val foreground = if (gradient) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
+        Box(
+            if (gradient) {
+                Modifier.background(
+                    Brush.linearGradient(listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.tertiary)),
+                ).border(1.dp, Color.White.copy(alpha = 0.18f), shape)
+            } else {
+                Modifier
+            },
+        ) {
+            Text(
+                text,
+                style = if (gradient) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge,
+                color = foreground,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = if (gradient) 14.dp else NovaSpace.l, vertical = if (gradient) 7.dp else 10.dp)
+                    .widthIn(max = 260.dp),
+            )
+        }
     }
 }
 
@@ -440,22 +466,26 @@ private fun MessageBubble(text: String, mine: Boolean, time: String?, fresh: Boo
                     color = MaterialTheme.colorScheme.onPrimary,
                     modifier = Modifier.widthIn(max = 300.dp)
                         .clip(RoundedCornerShape(NovaRadius.bubble, NovaRadius.bubble, 6.dp, NovaRadius.bubble))
-                        .background(MaterialTheme.colorScheme.primary)
+                        .background(LocalNovaDecor.current.accentGradient)
                         .padding(horizontal = 14.dp, vertical = 10.dp),
                 )
             } else {
                 // Карточки товаров лежат в истории служебными строками: показываем их отдельно, а из текста убираем.
                 val decoded = remember(text) { ai.nova.core.shopping.ShoppingCards.decode(text) }
-                Column(horizontalAlignment = Alignment.Start) {
-                    MarkdownText(
-                        decoded.text,
-                        style = MaterialTheme.typography.bodyLarge,
-                        modifier = Modifier.widthIn(max = 320.dp)
-                            .clip(RoundedCornerShape(NovaRadius.bubble, NovaRadius.bubble, NovaRadius.bubble, 6.dp))
-                            .background(groupColor())
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                    )
-                    if (decoded.products.isNotEmpty()) ProductCards(decoded.products)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
+                    AssistantOrb(OrbMode.IDLE, 0f, size = 30.dp)
+                    Column(horizontalAlignment = Alignment.Start) {
+                        MarkdownText(
+                            decoded.text,
+                            style = MaterialTheme.typography.bodyLarge,
+                            modifier = Modifier.widthIn(max = 306.dp)
+                                .clip(RoundedCornerShape(NovaRadius.bubble, NovaRadius.bubble, NovaRadius.bubble, 6.dp))
+                                .background(LocalNovaDecor.current.glassStrong)
+                                .border(1.dp, LocalNovaDecor.current.glassBorder, RoundedCornerShape(NovaRadius.bubble, NovaRadius.bubble, NovaRadius.bubble, 6.dp))
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                        )
+                        if (decoded.products.isNotEmpty()) ProductCards(decoded.products)
+                    }
                 }
             }
             time?.let {
@@ -528,15 +558,17 @@ private fun ProductCards(products: List<ai.nova.core.shopping.ShoppingProduct>) 
 private fun LiveAnswerBubble(text: String, reading: Boolean) {
     Row(
         Modifier.fillMaxWidth().padding(horizontal = NovaSpace.screen, vertical = NovaSpace.xs),
-        horizontalArrangement = Arrangement.Start,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.Top,
     ) {
+        AssistantOrb(if (reading) OrbMode.LISTENING else OrbMode.THINKING, 0f, size = 30.dp)
         Column(horizontalAlignment = Alignment.Start) {
             MarkdownText(
                 text,
                 style = MaterialTheme.typography.bodyLarge,
-                modifier = Modifier.widthIn(max = 320.dp)
+                modifier = Modifier.widthIn(max = 306.dp)
                     .clip(RoundedCornerShape(NovaRadius.bubble, NovaRadius.bubble, NovaRadius.bubble, 6.dp))
-                    .background(groupColor())
+                    .background(LocalNovaDecor.current.glassStrong)
                     .padding(horizontal = 14.dp, vertical = 10.dp),
             )
             if (reading) {
@@ -560,14 +592,18 @@ private fun ThinkingBubble() {
         Modifier.fillMaxWidth().padding(horizontal = NovaSpace.screen, vertical = NovaSpace.xs),
         horizontalArrangement = Arrangement.Start,
     ) {
-        Row(
-            Modifier.clip(RoundedCornerShape(NovaRadius.bubble, NovaRadius.bubble, NovaRadius.bubble, 6.dp))
-                .background(groupColor())
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            ThinkingPulse(color = MaterialTheme.colorScheme.onSurfaceVariant, size = 16.dp)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
+            AssistantOrb(OrbMode.THINKING, 0f, size = 30.dp)
+            Row(
+                Modifier.clip(RoundedCornerShape(NovaRadius.bubble, NovaRadius.bubble, NovaRadius.bubble, 6.dp))
+                    .background(LocalNovaDecor.current.glassStrong)
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ThinkingPulse(color = MaterialTheme.colorScheme.onSurfaceVariant, size = 16.dp)
+                Text("Nova думает…", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
     }
 }
@@ -597,7 +633,8 @@ private fun ChatInputBar(
         Row(
             Modifier.weight(1f).heightIn(min = NovaSize.field)
                 .clip(RoundedCornerShape(24.dp))
-                .background(groupColor())
+                .background(LocalNovaDecor.current.glassStrong)
+                .border(1.dp, LocalNovaDecor.current.glassBorder, RoundedCornerShape(24.dp))
                 .padding(start = NovaSpace.l, end = NovaSpace.xs),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -629,11 +666,13 @@ private fun ChatInputBar(
 private fun RoundButton(icon: ImageVector, description: String, onClick: () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
     val stop = icon == Icons.Rounded.Stop
+    val decor = LocalNovaDecor.current
     Surface(
         onClick = onClick,
         shape = CircleShape,
-        color = if (stop) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
+        color = if (stop) MaterialTheme.colorScheme.primary else decor.glassStrong,
         contentColor = if (stop) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+        border = BorderStroke(1.dp, decor.glassBorder),
         interactionSource = interaction,
         modifier = Modifier.size(52.dp).pressScale(interaction),
     ) {

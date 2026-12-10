@@ -8,8 +8,10 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
-import ai.nova.app.settings.AccentColor
+import ai.nova.app.settings.NovaThemeStyle
 import androidx.compose.material3.Surface
 import androidx.compose.foundation.verticalScroll
 import android.Manifest
@@ -364,31 +366,25 @@ private fun AppearancePage(c: AppContainer, onBack: () -> Unit) {
             Group {
                 ThemeMode.entries.forEachIndexed { i, m ->
                     if (i > 0) GroupDivider(inset = 52.dp)
-                    RadioRow(m.title, null, s.themeMode == m) { scope.launch { c.settings.setTheme(m) } }
+                    RadioRow(m.title, null, s.themeMode == m) { scope.launch { c.settings.setTheme(m); ai.nova.app.widget.BaseNovaWidget.refresh(context) } }
                 }
             }
         }
-        item(key = "accent") {
-            SectionLabel("Цвет ${s.assistantName}")
+        item(key = "style") {
+            SectionLabel("Стиль ${s.assistantName}")
             Group {
-                Column(Modifier.padding(16.dp)) {
-                    // 10 цветов: 2 ряда по 5, выбранный — с кольцом и галочкой.
-                    AccentColor.entries.chunked(5).forEach { row ->
-                        Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                            row.forEach { a -> AccentSwatch(a, selected = !s.dynamicColor && s.accent == a) { scope.launch { c.settings.setAccent(a) } } }
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    NovaThemeStyle.entries.forEach { style ->
+                        ThemeStyleCard(style, selected = !s.dynamicColor && s.themeStyle == style) {
+                            scope.launch { c.settings.setThemeStyle(style); ai.nova.app.widget.BaseNovaWidget.refresh(context) }
                         }
                     }
-                    Text(
-                        if (s.dynamicColor) "Сейчас цвет берётся из обоев" else s.accent.title,
-                        style = bodySecondaryStyle(),
-                        modifier = Modifier.padding(top = 6.dp),
-                    )
                 }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     GroupDivider()
-                    SwitchItem("Цвета обоев", "Вместо своего цвета — под обои (Android 12+)", s.dynamicColor) { v -> scope.launch { c.settings.setDynamicColor(v) } }
+                    SwitchItem("Цвета системы", "Вместо стиля Nova — палитра из обоев (Android 12+)", s.dynamicColor) { v -> scope.launch { c.settings.setDynamicColor(v) } }
                 }
-                Hint("Цвета фоновых волн тоже берутся из него. Иконка приложения одна и не меняется.")
+                Hint("Семь характеров Nova меняют фон, стекло, графики и свечение. «Авто по теме» сохраняет характер стиля, а «Светлая» и «Тёмная» переключают светлоту вручную.")
             }
         }
         item(key = "widget") {
@@ -439,22 +435,37 @@ private fun WidgetPreview(style: ai.nova.app.settings.WidgetStyle, label: String
     }
 }
 
+/** Карточка темы: сразу видно характер, а не только кружок акцента. */
 @Composable
-private fun AccentSwatch(a: AccentColor, selected: Boolean, onClick: () -> Unit) {
-    val color = androidx.compose.ui.graphics.Color(a.dark)
-    val glow = androidx.compose.ui.graphics.Color(a.glow)
-    val circle = androidx.compose.foundation.shape.CircleShape
-    Box(
-        Modifier.size(48.dp).clip(circle)
-            .then(if (selected) Modifier.border(3.dp, MaterialTheme.colorScheme.onSurface, circle) else Modifier)
-            .padding(if (selected) 6.dp else 3.dp)
-            .clip(androidx.compose.foundation.shape.CircleShape)
-            .background(androidx.compose.ui.graphics.Brush.linearGradient(listOf(color, glow)))
-            .border(1.dp, MaterialTheme.colorScheme.outline, androidx.compose.foundation.shape.CircleShape)
-            .clickable(onClickLabel = a.title, onClick = onClick),
-        contentAlignment = Alignment.Center,
+private fun ThemeStyleCard(style: NovaThemeStyle, selected: Boolean, onClick: () -> Unit) {
+    val background = Color(style.background)
+    val primary = Color(style.primary)
+    val secondary = Color(style.secondary)
+    val cloud = Color(style.cloud)
+    val shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp)
+    Surface(
+        onClick = onClick,
+        shape = shape,
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f) else MaterialTheme.colorScheme.surfaceContainerLow,
+        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+        modifier = Modifier.fillMaxWidth(),
     ) {
-        if (selected) Icon(Icons.Rounded.Check, contentDescription = a.title, tint = if (color.luminance() > 0.5f) androidx.compose.ui.graphics.Color.Black else androidx.compose.ui.graphics.Color.White)
+        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier.size(width = 76.dp, height = 52.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(15.dp))
+                    .background(Brush.linearGradient(listOf(background, primary, secondary)))
+                    .border(1.dp, Color.White.copy(alpha = 0.22f), androidx.compose.foundation.shape.RoundedCornerShape(15.dp)),
+            ) {
+                Box(Modifier.padding(8.dp).size(16.dp).clip(androidx.compose.foundation.shape.CircleShape).background(cloud))
+            }
+            Column(Modifier.weight(1f).padding(start = 14.dp)) {
+                Text(style.title, style = MaterialTheme.typography.titleSmall, maxLines = 1)
+                Text(style.subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
+            }
+            if (selected) {
+                Icon(Icons.Rounded.CheckCircle, contentDescription = "Выбрано", tint = MaterialTheme.colorScheme.primary)
+            }
+        }
     }
 }
 
