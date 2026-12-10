@@ -14,6 +14,10 @@ cd "$(dirname "$0")/.."
 echo "== Мёртвый код =="
 ./scripts/detekt.sh
 
+echo "== Текст релиза =="
+VERSION="$(sed -nE 's/^val APP_VERSION = "([^"]+)".*/\1/p' app/build.gradle.kts | head -1)"
+python3 scripts/release-notes.py "$VERSION" >/dev/null
+
 echo "== Тесты ядра =="
 ./gradlew --no-daemon -Pnova.skipAndroid=true :core:test :core-model:test :core-qr:test
 

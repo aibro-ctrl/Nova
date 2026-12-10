@@ -543,6 +543,17 @@ jobs:
           esac
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
+      # Текст релиза — то же «Что нового», что видно в приложениях. Не дублируем его руками:
+      # иначе страница релиза и приложение начинают рассказывать разное.
+      - name: Build release notes from What's new
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+          COMMIT: ${{ github.sha }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          python3 scripts/release-notes.py "$VERSION" > release-notes.md
+          cat release-notes.md
+
       - uses: actions/download-artifact@v4
         with:
           path: dist
@@ -597,39 +608,4 @@ jobs:
           draft: false
           prerelease: ${{ inputs.prerelease == true || contains(steps.v.outputs.version, '-') }}
           make_latest: ${{ (inputs.prerelease == true || contains(steps.v.outputs.version, '-')) && 'false' || 'true' }}
-          generate_release_notes: true
-          body: |
-            Сборка из коммита ${{ github.sha }}.
-
-            Релиз публикуется только после того, как собрались все платформы, — поэтому файлы в нём
-            и контрольные суммы всегда соответствуют друг другу.
-
-            **Контрольные суммы SHA-256** всех файлов релиза — в приложенном `SHA256SUMS.txt`.
-
-            Приложение показывает сумму своей сборки в «Настройки → О приложении →
-            Контрольная сумма сборки» и умеет сверить её с этим релизом само.
-
-            Отпечаток ключа подписи (SHA-256) — в [docs/SIGNING.md](https://github.com/${{ github.repository }}/blob/main/docs/SIGNING.md).
-            Он один и тот же во всех релизах — так и должно быть: Android ставит обновление только поверх сборки,
-            подписанной тем же ключом. Сверьте его с тем, что показывает «Настройки → О приложении → Подпись приложения»:
-            не совпало — это не официальная сборка.
-
-            Установка: скачайте APK ниже или дождитесь предложения обновиться в самом приложении
-            («Настройки → О приложении → Проверить обновления»).
-
-            Что изменилось в этой версии — в приложении: «Настройки → О приложении → Что нового»
-            (на телефоне) и «Настройки → О программе → Что нового» (в Windows-версии).
-
-            Компьютерная версия — в ассетах этого же релиза:
-
-            - Windows: `nova-${{ steps.v.outputs.version }}-windows-x64.msi`
-            - macOS: `nova-${{ steps.v.outputs.version }}-macos-arm64.dmg`
-            - Linux: `nova-${{ steps.v.outputs.version }}-linux-x64.deb` (Debian, Ubuntu) и
-              `nova-${{ steps.v.outputs.version }}-linux-x64.rpm` (Fedora, RHEL, openSUSE)
-
-            Установка на Linux: `sudo apt install ./nova-…-linux-x64.deb` или
-            `sudo dnf install ./nova-…-linux-x64.rpm`. Рядом с каждым пакетом лежит `.sha256`.
-
-            Если после установки в «Настройки → О программе» осталась прежняя версия — на компьютере
-            живёт старая копия Нова другой установки. Удалите её в «Программы и компоненты» и запустите
-            новую: записи и настройки сохраняются в папке данных.
+          body_path: release-notes.md
