@@ -9,6 +9,7 @@ import ai.nova.core.model.ConversationMessage
 import ai.nova.core.model.Expense
 import ai.nova.core.model.NoteKind
 import ai.nova.core.model.Recurrence
+import ai.nova.core.model.Reminder
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -21,6 +22,10 @@ import java.time.ZoneId
 import java.time.temporal.ChronoUnit
 
 private val started = SharingStarted.WhileSubscribed(5_000)
+
+/** Сколько напоминаний уже наступило и требует внимания. Будущие и служебные сюда не попадают. */
+internal fun dueReminderCount(reminders: List<Reminder>, now: java.time.Instant): Int =
+    reminders.count { it.active && !it.isRoutineSchedule && !it.triggerAt.isAfter(now) }
 
 /** Ближайшие дни рождения из напоминаний или контактов/календаря, сгруппированные по дате. */
 data class BirthdayGroup(val date: LocalDate, val names: List<String>) {
@@ -35,6 +40,8 @@ data class HomeSummary(
     val todayExpensesMinor: Long = 0,
     val monthExpensesMinor: Long = 0,
     val activeReminders: Int = 0,
+    /** Напоминания, срок которых уже наступил: именно они зажигают точку на колокольчике. */
+    val dueReminders: Int = 0,
     val memories: Int = 0,
     /** Последние траты — для премиальной ленты на главной. */
     val recentExpenses: List<Expense> = emptyList(),
@@ -62,8 +69,9 @@ class HomeViewModel(val c: AppContainer) : ViewModel() {
     val summary: StateFlow<HomeSummary> = combine(
         c.store.notes.observe(null), c.store.tasks.observe(), c.store.expenses.observe(), c.store.reminders.observe(), c.store.memories.observe(),
     ) { notes, tasks, expenses, reminders, memories ->
-        val today = LocalDate.now(ZoneId.systemDefault())
-        val now = java.time.LocalTime.now()
+        val today = c.time.today()
+        val now = c.time.zonedNow().toLocalTime()
+        val nowInstant = c.time.now()
         HomeSummary(
             notes = notes.count { it.kind == NoteKind.NOTE },
             ideas = notes.count { it.kind == NoteKind.IDEA },
@@ -73,6 +81,7 @@ class HomeViewModel(val c: AppContainer) : ViewModel() {
             monthExpensesMinor = expenses.filter { it.occurredOn.withDayOfMonth(1) == today.withDayOfMonth(1) && it.currency == "RUB" }.sumOf { it.amountMinor },
             // Сценарии по расписанию живут в напоминаниях, но напоминаниями не считаются.
             activeReminders = reminders.count { it.active && !it.isRoutineSchedule },
+            dueReminders = dueReminderCount(reminders, nowInstant),
             memories = memories.size,
             recentExpenses = expenses.sortedWith(compareByDescending<Expense> { it.occurredOn }.thenByDescending { it.createdAt }).take(3),
         )

@@ -239,7 +239,7 @@ fun HomeScreen(
             onMode = { openSettings("settings/ai") },
             onHistory = openHistory,
             onNotifications = { showNotifications = true },
-            alertCount = summary.overdueTasks + summary.activeReminders,
+            alertCount = summary.overdueTasks + summary.dueReminders,
         )
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
             val viewport = maxHeight
@@ -517,7 +517,12 @@ private fun NovaNotificationsSheet(
     ) {
         Column(Modifier.fillMaxWidth().padding(horizontal = NovaSpace.xl).padding(bottom = 28.dp)) {
             Text("Уведомления", style = MaterialTheme.typography.headlineSmall)
-            Text("События, на которые стоит обратить внимание", style = bodySecondaryStyle(), modifier = Modifier.padding(top = 2.dp, bottom = 12.dp))
+            Text("События, на которые стоит обратить внимание", style = bodySecondaryStyle(), modifier = Modifier.padding(top = 2.dp, bottom = 4.dp))
+            Text(
+                "Точка на колокольчике — есть просроченные задачи или напоминания, срок которых уже наступил.",
+                style = bodySecondaryStyle(),
+                modifier = Modifier.padding(bottom = 12.dp),
+            )
             NotificationRow(
                 title = "Задачи",
                 text = when {
@@ -530,7 +535,11 @@ private fun NovaNotificationsSheet(
             )
             NotificationRow(
                 title = "Напоминания",
-                text = if (summary.activeReminders > 0) "${summary.activeReminders} активны" else "Всё спокойно",
+                text = when {
+                    summary.dueReminders > 0 -> "${summary.dueReminders} ждут внимания"
+                    summary.activeReminders > 0 -> "${summary.activeReminders} запланировано"
+                    else -> "Всё спокойно"
+                },
                 icon = Icons.Rounded.Event,
                 onClick = onPlans,
             )
@@ -595,7 +604,11 @@ private fun HomeHeader(
         }
         Box {
             IconButton(onClick = onNotifications, modifier = Modifier.size(38.dp)) {
-                Icon(Icons.Outlined.Notifications, contentDescription = "Уведомления", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Icon(
+                    Icons.Outlined.Notifications,
+                    contentDescription = if (alertCount > 0) "Уведомления: $alertCount требуют внимания" else "Уведомления",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
             if (alertCount > 0) {
                 Box(
