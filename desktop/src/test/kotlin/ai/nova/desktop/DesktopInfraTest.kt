@@ -299,10 +299,13 @@ class DesktopInfraTest {
         assumeTrue("нет вшитого голоса (запуск без ресурсов установщика)", File(bundled, "nova-voice").isDirectory)
         System.setProperty("compose.application.resources.dir", bundled.absolutePath)
         val voice = ai.nova.desktop.voice.NovaVoice(dir)
-        assertTrue(voice.isReady(ai.nova.desktop.voice.NovaVoice.DEFAULT), "вшитый голос найден")
+        // В установщик вшит классический голос «Денис», а по умолчанию выбран новый «Алёна»,
+        // который скачивается отдельно. Поэтому проверяем не DEFAULT, а первый готовый голос.
+        val id = voice.effective(ai.nova.desktop.voice.NovaVoice.DEFAULT)
+        assertTrue(voice.isReady(id), "вшитый голос найден")
         try {
             val start = System.nanoTime()
-            val (samples, rate) = assertNotNull(voice.synthesize("Привет! Я Нова. Напоминаю: в три часа созвон с командой.", ai.nova.desktop.voice.NovaVoice.DEFAULT))
+            val (samples, rate) = assertNotNull(voice.synthesize("Привет! Я Нова. Напоминаю: в три часа созвон с командой.", id))
             val seconds = samples.size.toDouble() / rate
             println("Голос Нова: ${"%.1f".format(seconds)} с речи за ${(System.nanoTime() - start) / 1_000_000} мс, $rate Гц")
             assertTrue(seconds > 2.0, "синтезировано слишком мало: $seconds с")

@@ -43,6 +43,7 @@ class DesktopDevice(
     private val time: TimeSource,
     /** Музыка: своя папка или сервис в браузере — человек выбирает в настройках. */
     private val music: MusicPlayer? = null,
+    private val telegram: TelegramDesktopSender = TelegramDesktopSender(),
 ) : DeviceController {
     private val windows = System.getProperty("os.name").orEmpty().lowercase().contains("win")
     private val home = File(System.getProperty("user.home"))
@@ -88,6 +89,14 @@ class DesktopDevice(
         }
         is DeviceCommand.WebSearch ->
             if (browse("https://yandex.ru/search/?text=" + enc(command.query))) DeviceResult("Ищу «${command.query}».") else DeviceResult("Не получилось открыть браузер.", ok = false)
+        is DeviceCommand.Telegram -> {
+            val sent = telegram.send(command.who, command.text)
+            if (sent.ok) {
+                DeviceResult("Отправляю в Telegram — «${command.who}».")
+            } else {
+                DeviceResult(sent.error ?: "Не получилось отправить в Telegram.", ok = false)
+            }
+        }
         is DeviceCommand.Navigate ->
             if (browse("https://yandex.ru/maps/?text=" + enc(command.destination))) DeviceResult("Открываю карту: ${command.destination}.") else DeviceResult("Не получилось открыть карту.", ok = false)
         is DeviceCommand.Play -> {

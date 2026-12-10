@@ -44,6 +44,7 @@ import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
+import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.SystemUpdate
@@ -102,6 +103,7 @@ enum class SettingsSection(val title: String, val subtitle: String, val icon: Im
     HOTKEYS("Горячие клавиши", "Вызов Нова из любой программы", Icons.Rounded.Keyboard),
     ROUTINES("Сценарии", "Несколько команд одной фразой", Icons.AutoMirrored.Rounded.PlaylistPlay),
     MUSIC("Музыка", "Своя папка, Звук или Яндекс Музыка", Icons.Rounded.LibraryMusic),
+    TELEGRAM("Telegram", "Сообщения от вашего имени", Icons.AutoMirrored.Rounded.Send),
     GOOGLE("Google", "Таблица с записями, как на телефоне", Icons.Rounded.TableChart),
     APPEARANCE("Оформление", "Тема и цвет", Icons.Rounded.Palette),
     BACKUP("Резервная копия", "Перенос с телефона и обратно", Icons.Rounded.Backup),
@@ -151,6 +153,7 @@ fun SettingsScreen(c: DesktopContainer, initial: SettingsSection = SettingsSecti
                     SettingsSection.HOTKEYS -> item { HotkeysSection(c, s) }
                     SettingsSection.ROUTINES -> item { RoutinesSection(c, s) }
                     SettingsSection.MUSIC -> item { MusicSection(c, s) }
+                    SettingsSection.TELEGRAM -> item { TelegramSection() }
                     // Прямой заход в «Google» (например, по старой ссылке) показывает тот же «Аккаунт».
                     SettingsSection.GOOGLE -> {
                         item { AccountSection(c) }
@@ -466,6 +469,36 @@ private fun RoutinesSection(c: DesktopContainer, s: DesktopSettings.Values) {
 }
 
 // ---------------------------------------------------------------- Музыка
+
+@Composable
+private fun TelegramSection() {
+    val p = palette
+    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Panel {
+            SectionLabel("Отправка от вашего имени")
+            Text(
+                "Бот не нужен: Нова открывает ваш Telegram Desktop, находит чат по названию и отправляет текст " +
+                    "с того аккаунта, в котором вы уже вошли.",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Text(
+                "Telegram Desktop должен быть установлен и запущен. Пароль и сессия остаются в самом Telegram.",
+                style = MaterialTheme.typography.bodySmall.copy(color = p.muted),
+                modifier = Modifier.padding(top = 8.dp),
+            )
+        }
+        Panel {
+            SectionLabel("Как попросить")
+            Text("«Напиши в Telegram Маше привет»", style = MaterialTheme.typography.bodyMedium)
+            Text("«Отправь в Telegram в чат Семья: я задержусь»", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 6.dp))
+            Text(
+                "Нова выбирает первый подходящий результат поиска Telegram. Если чат не найден, сообщение не отправляется.",
+                style = MaterialTheme.typography.bodySmall.copy(color = p.muted),
+                modifier = Modifier.padding(top = 10.dp),
+            )
+        }
+    }
+}
 
 @Composable
 private fun MusicSection(c: DesktopContainer, s: DesktopSettings.Values) {
