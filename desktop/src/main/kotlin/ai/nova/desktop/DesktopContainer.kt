@@ -694,8 +694,11 @@ class DesktopContainer(val dataDir: File = defaultDataDir()) {
 
     /** Постоянный id компьютера и понятное имя: так он виден в списке на телефоне. */
     fun deviceIdentity(): ai.nova.core.sync.DeviceIdentity? {
-        if (auth.userId == null) return null
-        val id = secrets.get(DEVICE_ID) ?: java.util.UUID.randomUUID().toString().also { secrets.put(DEVICE_ID, it) }
+        val account = auth.userId ?: return null
+        // id свой у каждого аккаунта: строка прежнего аккаунта новому недоступна (RLS),
+        // и регистрация того же id под другим аккаунтом упёрлась бы в 403.
+        val key = "${DEVICE_ID}_$account"
+        val id = secrets.get(key) ?: java.util.UUID.randomUUID().toString().also { secrets.put(key, it) }
         return ai.nova.core.sync.DeviceIdentity(id, deviceName(), platform())
     }
 
@@ -810,9 +813,26 @@ class DesktopContainer(val dataDir: File = defaultDataDir()) {
         }
     }
 
-    suspend fun signOut() {
+    /** Выход: отправляем несинхронизированное, затем стираем локальные данные этого аккаунта. */
+    suspend fun signOut(): Boolean {
+        if (store.pendingChanges() > 0) {
+            val report = deviceSync.sync()
+            if (!report.ok) return false
+        }
+        forceSignOutDiscardingLocal()
+        return true
+    }
+
+    /**
+     * Выйти, даже если что-то не ушло в облако. Локальная копия стирается: иначе записи
+     * прошлого аккаунта при следующем входе уехали бы в чужой аккаунт и получили бы 403 от RLS.
+     */
+    suspend fun forceSignOutDiscardingLocal() {
         pairing.cancel()
         auth.signOut()
+        runCatching { store.wipe() }
+            .onFailure { Logger.w("Sync", "Не удалось очистить локальные данные после выхода", it) }
+        runCatching { clearChat() }
     }
 
     init {

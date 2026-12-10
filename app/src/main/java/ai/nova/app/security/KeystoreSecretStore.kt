@@ -125,5 +125,7 @@ class KeystoreSecretStore(context: Context) {
         fun dataKey(accountId: String) = "data_key_$accountId"
         /** Постоянный id этого устройства в списке устройств аккаунта. */
         const val DEVICE_ID = "sync_device_id"
+        /** id устройства для конкретного аккаунта: иначе строка прежнего аккаунта даст 403 новому. */
+        fun deviceId(accountId: String) = "${DEVICE_ID}_$accountId"
     }
 }

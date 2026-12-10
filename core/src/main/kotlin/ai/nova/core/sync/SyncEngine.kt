@@ -86,6 +86,19 @@ class SyncEngine(
 
     suspend fun sync(): SyncReport = mutex.withLock {
         _status.value = SyncStatus.Running
+        // На этом устройстве могли выйти из одного аккаунта и войти в другой. Записи и курсоры
+        // прошлого аккаунта к новому не относятся: отправка упиралась бы в чужую строку, и RLS
+        // отвечал бы 403 («new row violates row-level security policy»). Стираем их до обмена.
+        // Данные, созданные до первого входа (аккаунта ещё не было), остаются и уедут в новый.
+        val account = userId()
+        if (account != null) {
+            val known = local.cursor(ACCOUNT_KEY)
+            if (known != null && known != account) {
+                Logger.w(TAG, "Вход в другой аккаунт: локальные данные прежнего аккаунта удалены")
+                local.wipe()
+            }
+            if (known != account) local.setCursor(ACCOUNT_KEY, account)
+        }
         // Строки здоровья, осевшие в заметках от старых сборок, убираем до обмена: иначе они
         // путешествуют между устройствами и остаются в списке заметок навсегда.
         try {
@@ -271,6 +284,8 @@ class SyncEngine(
         private const val TAG = "Sync"
         const val PAGE = 500
         const val PROFILE_TABLE = "profiles"
+        /** Ключ в sync_state: под каким аккаунтом последний раз обменивались с сервером. */
+        const val ACCOUNT_KEY = "__account"
         /** Перекрытие окна скачивания: транзакции могут фиксироваться не в порядке своих меток времени. */
         const val OVERLAP_SECONDS = 120L
         /** С запасом на все необязательные поля: старый сервер может не знать ни одного из них. */

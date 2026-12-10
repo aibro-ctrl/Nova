@@ -174,6 +174,27 @@ class SyncEngineTest {
         }
     }
 
+    @Test fun accountSwitchDoesNotPushOldRowsIntoNewAccount() = runTest {
+        val server = FakeSupabase()
+        val pc = device()
+        val task = pc.tasks.create("Задача прежнего аккаунта")
+        assertTrue(engine(pc, server.remoteFor("user-a")).sync().ok)
+
+        // На компьютере вышли и вошли в другой аккаунт, а локальная база осталась (старые сборки).
+        val asB = SyncEngine(pc, server.remoteFor("user-b"), userId = { "user-b" }).sync()
+        assertTrue(asB.ok, "смена аккаунта не должна давать 403: ${asB.error}")
+        assertTrue(pc.tasks.all().isEmpty(), "записи прежнего аккаунта не переносятся в новый")
+        assertEquals(
+            "user-a",
+            (server.tables["tasks"]!![task.id]!!["user_id"] as JsonPrimitive).content,
+            "строка осталась у своего владельца",
+        )
+
+        // Возврат в прежний аккаунт снова подтягивает его данные из облака.
+        assertTrue(SyncEngine(pc, server.remoteFor("user-a"), userId = { "user-a" }).sync().ok)
+        assertEquals("Задача прежнего аккаунта", pc.tasks.all().single().title)
+    }
+
     @Test fun pagesWithSharedTimestampLoseNothing() = runTest {
         val server = FakeSupabase().apply { sharedStamp = true }
         val laptop = device(); val phone = device()

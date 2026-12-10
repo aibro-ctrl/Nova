@@ -53,6 +53,8 @@ internal fun AccountSection(c: DesktopContainer) {
     val scope = rememberCoroutineScope()
     var devices by remember { mutableStateOf<List<ai.nova.core.sync.SyncDevice>>(emptyList()) }
     var unlinking by remember { mutableStateOf<String?>(null) }
+    var confirmOut by remember { mutableStateOf(false) }
+    var outError by remember { mutableStateOf<String?>(null) }
     val me = remember { c.deviceIdentity() }
     LaunchedEffect(auth, sync) { devices = c.syncedDevices() }
 
@@ -111,7 +113,7 @@ internal fun AccountSection(c: DesktopContainer) {
                             { scope.launch { c.syncNow() } },
                             enabled = sync !is SyncStatus.Running,
                         )
-                        GhostButton("Выйти из аккаунта", { scope.launch { c.signOut() } })
+                        GhostButton("Выйти из аккаунта", { outError = null; confirmOut = true })
                     }
                     Text(
                         "После выхода данные останутся в облаке — телефон их не потеряет.",
@@ -162,6 +164,27 @@ internal fun AccountSection(c: DesktopContainer) {
                     }
                 }
                 ServerPanel(c)
+                if (confirmOut) {
+                    ConfirmDialog(
+                        title = if (outError != null) "Выйти и удалить?" else "Выйти из аккаунта?",
+                        text = outError ?: "Записи останутся в облаке — на телефоне они не пропадут. На этом компьютере локальная копия будет удалена.",
+                        confirm = if (outError != null) "Выйти и удалить" else "Выйти",
+                        onConfirm = {
+                            scope.launch {
+                                if (outError != null) {
+                                    c.forceSignOutDiscardingLocal()
+                                    outError = null
+                                } else if (!c.signOut()) {
+                                    // Отправить не удалось: предлагаем выйти с потерей локальной копии,
+                                    // иначе она при следующем входе уедет в чужой аккаунт и получит 403.
+                                    outError = "Не удалось отправить несинхронизированные изменения в облако (нет сети?). Выйти и удалить их с этого компьютера?"
+                                    confirmOut = true
+                                }
+                            }
+                        },
+                        onDismiss = { confirmOut = false },
+                    )
+                }
             }
         }
         else -> {

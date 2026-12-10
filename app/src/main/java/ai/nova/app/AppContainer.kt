@@ -206,9 +206,12 @@ class AppContainer(private val context: Context) {
 
     /** Постоянный id телефона и понятное имя — так устройство видно в списке на других устройствах. */
     fun deviceIdentity(): ai.nova.core.sync.DeviceIdentity? {
-        if (auth.userId == null) return null
-        val id = secrets.get(KeystoreSecretStore.DEVICE_ID)
-            ?: java.util.UUID.randomUUID().toString().also { secrets.put(KeystoreSecretStore.DEVICE_ID, it) }
+        val account = auth.userId ?: return null
+        // id свой у каждого аккаунта: строка прежнего аккаунта новому недоступна (RLS),
+        // и регистрация того же id под другим аккаунтом упёрлась бы в 403.
+        val key = KeystoreSecretStore.deviceId(account)
+        val id = secrets.get(key)
+            ?: java.util.UUID.randomUUID().toString().also { secrets.put(key, it) }
         return ai.nova.core.sync.DeviceIdentity(id, deviceName(), "android")
     }
 
