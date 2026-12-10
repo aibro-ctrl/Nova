@@ -134,11 +134,45 @@ class DeviceLinkTest {
             requests += req
             respond("""{"ok":true}""", HttpStatusCode.OK, json)
         })
-        DeviceLinkClient(http, config).confirm("ABCDEFGH", "phone-token")
+        DeviceLinkClient(http, config).confirm("ABCDEFGH", { "phone-token" })
         val req = requests.single()
         assertEquals("/functions/v1/device-link", req.url.encodedPath)
         assertEquals("Bearer phone-token", req.headers[HttpHeaders.Authorization])
         assertTrue((req.body as TextContent).text.contains("ABCDEFGH"))
+    }
+
+    /**
+     * Телефон уже вошёл в аккаунт, но сервер не принял старый токен (истёк или выдан до смены
+     * ключей подписи). Подтверждение QR должно обновить сессию и повторить запрос — иначе человек
+     * видит «Войдите в аккаунт Нова», хотя он в аккаунте.
+     */
+    @Test fun phoneConfirmRefreshesOnceAfter401() = runTest {
+        val tokens = mutableListOf<String>()
+        val http = HttpClient(MockEngine { req ->
+            val auth = req.headers[HttpHeaders.Authorization].orEmpty()
+            tokens += auth
+            if (auth == "Bearer stale-token") {
+                respond("""{"error":{"message":"Войдите в аккаунт Нова на телефоне"}}""", HttpStatusCode.Unauthorized, json)
+            } else {
+                respond("""{"ok":true}""", HttpStatusCode.OK, json)
+            }
+        })
+        val asked = mutableListOf<Boolean>()
+        DeviceLinkClient(http, config).confirm(
+            "ABCDEFGH",
+            { force -> asked += force; if (force) "fresh-token" else "stale-token" },
+        )
+        assertEquals(listOf(false, true), asked, "после 401 токен просят обновить")
+        assertEquals(listOf("Bearer stale-token", "Bearer fresh-token"), tokens)
+    }
+
+    @Test fun phoneConfirmStopsAfterSecondUnauthorized() = runTest {
+        val http = HttpClient(MockEngine { respond("""{"error":{"message":"Войдите"}}""", HttpStatusCode.Unauthorized, json) })
+        val asked = mutableListOf<Boolean>()
+        assertFailsWith<AuthException.SessionExpired> {
+            DeviceLinkClient(http, config).confirm("ABCDEFGH", { force -> asked += force; "token-$force" })
+        }
+        assertEquals(listOf(false, true), asked, "повторяем только один раз")
     }
 
     @Test fun missingServerFunctionIsExplained() = runTest {

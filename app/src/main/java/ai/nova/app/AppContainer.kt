@@ -157,7 +157,6 @@ class AppContainer(private val context: Context) {
         val parsed = ai.nova.core.auth.DeviceLinkCodes.parseQr(scanned)
             ?: throw ai.nova.core.auth.AuthException.Server("Это не код Нова")
         val (code, pairingSecret) = parsed
-        val token = auth.accessToken() ?: throw ai.nova.core.auth.AuthException.SessionExpired()
         val client = supabaseConfig().takeIf { it.isConfigured }
             ?.let { ai.nova.core.auth.DeviceLinkClient(http, it) }
             ?: throw ai.nova.core.auth.AuthException.NotConfigured()
@@ -166,7 +165,8 @@ class AppContainer(private val context: Context) {
                 ai.nova.core.crypto.AccountCrypto.encrypt(key, ai.nova.core.crypto.AccountCrypto.pairingKey(secret))
             }
         }
-        client.confirm(code, token, keyBlob)
+        // Токен берём лениво: при 401 сервер просит телефон обновить сессию, и запрос повторяется.
+        client.confirm(code, { force -> auth.accessToken(force) }, keyBlob)
     }
 
     /** Отключить синхронизацию на этом устройстве; записи остаются и работают локально. */

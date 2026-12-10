@@ -138,12 +138,39 @@ class DeviceLinkClient(private val http: HttpClient, private val config: Supabas
     data class Claimed(val session: AuthSession, val keyBlob: String?)
 
     /**
-     * Телефон подтверждает код компьютера. [accessToken] — сессия телефона,
+     * Телефон подтверждает код компьютера. [token] даёт сессию телефона,
      * [keyBlob] — ключ шифрования данных, завёрнутый в секрет из QR (см. [DevicePairing.qrText]).
+     *
+     * Если сервер не принял токен (401), просим обновить сессию и повторяем один раз: синхронизация
+     * так уже делает, а подтверждение QR раньше нет — и телефон с живым аккаунтом получал
+     * «Войдите в аккаунт Нова» на протухшем или выданном до смены ключей подписи токене.
      */
-    suspend fun confirm(code: String, accessToken: String, keyBlob: String? = null) {
+    suspend fun confirm(
+        code: String,
+        token: suspend (forceRefresh: Boolean) -> String?,
+        keyBlob: String? = null,
+    ) {
         if (!config.isConfigured) throw AuthException.NotConfigured()
-        val response = try {
+        var accessToken = token(false) ?: throw AuthException.SessionExpired()
+        repeat(2) { attempt ->
+            val response = postConfirm(code, accessToken, keyBlob)
+            val text = response.bodyAsText()
+            if (response.status.value in 200..299) return
+            if (response.status.value == 401 && attempt == 0) {
+                Logger.w(TAG, "Связка: сервер не принял токен телефона — обновляю сессию и повторяю")
+                accessToken = token(true) ?: throw AuthException.SessionExpired()
+                return@repeat
+            }
+            Logger.w(TAG, "Связка не подтвердилась: ${response.status.value} ${text.take(200)}")
+            if (response.status.value == 401) throw AuthException.SessionExpired()
+            if (response.status.value == 404) throw AuthException.LinkExpired()
+            throw AuthException.Server("${response.status.value}${if (text.isBlank()) "" else ": ${text.take(160)}"}")
+        }
+        throw AuthException.SessionExpired()
+    }
+
+    private suspend fun postConfirm(code: String, accessToken: String, keyBlob: String?): HttpResponse {
+        return try {
             http.post("${config.url}/functions/v1/device-link") {
                 header("apikey", config.anonKey)
                 header("Authorization", "Bearer $accessToken")
@@ -162,11 +189,6 @@ class DeviceLinkClient(private val http: HttpClient, private val config: Supabas
         } catch (e: Exception) {
             throw AuthException.Network()
         }
-        val text = response.bodyAsText()
-        if (response.status.value in 200..299) return
-        Logger.w(TAG, "Связка не подтвердилась: ${response.status.value} ${text.take(200)}")
-        if (response.status.value == 404) throw AuthException.LinkExpired()
-        throw AuthException.Server("${response.status.value}${if (text.isBlank()) "" else ": ${text.take(160)}"}")
     }
 
     /** Одноразовый вход → своя сессия компьютера. */
