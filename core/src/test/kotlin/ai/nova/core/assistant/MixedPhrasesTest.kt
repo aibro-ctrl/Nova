@@ -1,7 +1,6 @@
 package ai.nova.core.assistant
 
 import ai.nova.core.finance.ReportMode
-import ai.nova.core.model.RecordType
 import ai.nova.core.nlp.ExpenseCategories
 import java.time.Instant
 import java.time.LocalDate
@@ -95,9 +94,8 @@ class MixedPhrasesTest {
     }
 
     @Test fun shoppingListQueryAndAlarmsOff() {
-        val s = assertIs<AssistantAction.Search>(actions("что в списке покупок").single())
-        assertEquals("список покупок", s.query)
-        assertEquals(setOf(RecordType.NOTE), s.types)
+        val s = assertIs<AssistantAction.QueryList>(actions("что в списке покупок").single())
+        assertEquals(ai.nova.core.model.ShoppingItem.DEFAULT_LIST, s.listName)
         assertEquals(AssistantAction.Device(DeviceCommand.AlarmOff()), actions("выключи будильник").single())
     }
 

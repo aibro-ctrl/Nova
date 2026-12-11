@@ -4,6 +4,7 @@ package ai.nova.core.assistant
 
 import ai.nova.core.model.NoteKind
 import ai.nova.core.model.RecordType
+import ai.nova.core.model.ShoppingItem
 import ai.nova.core.nlp.ExpenseCategories
 import ai.nova.core.nlp.Money
 import ai.nova.core.nlp.RuTokenizer
@@ -19,8 +20,13 @@ fun LocalCommandParser.parseList(original: String, n: String, today: LocalDate):
     if (dates.parse(rest, today).remainder.isBlank() || Regex("""^(на|за)\s""").containsMatchIn(RuTokenizer.normalize(rest)) && !rest.contains(':') && !rest.contains(',')) return null
     val items = rest.split(Regex("""\s*,\s*|\s+и\s+|\s*;\s*""")).map { it.trim() }.filter { it.isNotEmpty() }
     if (items.isEmpty()) return null
-    if (RuTokenizer.normalize(title).let { it == "список дел" || it == "список задач" }) {
+    val normalized = RuTokenizer.normalize(title)
+    if (normalized == "список дел" || normalized == "список задач") {
         return items.map { AssistantAction.CreateTask(ActionTitle.clean(it), "", null, null) }
+    }
+    // Покупки живут в разделе «Покупки», а не среди заметок.
+    if (normalized == "список покупок" || normalized == "список продуктов") {
+        return listOf(AssistantAction.AddToList(ShoppingItem.DEFAULT_LIST, items))
     }
     return listOf(AssistantAction.CreateNote(NoteKind.NOTE, title, items.joinToString("\n") { "• $it" }))
 }
@@ -32,6 +38,10 @@ fun LocalCommandParser.parseAppend(original: String, n: String, now: Instant, zo
         val listName = sub(original, m.groups[1]!!)
         val items = sub(original, m.groups[2]!!).split(Regex("""\s*,\s*|\s+и\s+|\s*;\s*""")).map { it.trim() }.filter { it.isNotEmpty() }
         if (items.isNotEmpty()) {
+            val normalized = RuTokenizer.normalize(listName)
+            if (normalized == "список покупок" || normalized == "список продуктов") {
+                return AssistantPlan("", listOf(AssistantAction.AddToList(ShoppingItem.DEFAULT_LIST, items)))
+            }
             return AssistantPlan("", items.map {
                 AssistantAction.AppendNote(TargetRef(null, listName, setOf(RecordType.NOTE, RecordType.IDEA)), it, titleIfNew = listName.replaceFirstChar { c -> c.uppercase() })
             })
@@ -63,6 +73,9 @@ fun LocalCommandParser.parseAppend(original: String, n: String, now: Instant, zo
             else -> setOf(RecordType.NOTE, RecordType.IDEA)
         }
         val query = if (kindWord.startsWith("спис")) "список $name".trim() else name.ifBlank { null }
+        if (query != null && RuTokenizer.normalize(query) in setOf("список покупок", "список продуктов")) {
+            return plan(AssistantAction.AddToList(ShoppingItem.DEFAULT_LIST, SpecialCommands.splitItems(content)))
+        }
         val kind = if (types == setOf(RecordType.IDEA)) NoteKind.IDEA else NoteKind.NOTE
         return plan(AssistantAction.AppendNote(TargetRef(null, query, types), content, titleIfNew = query?.replaceFirstChar { it.uppercase() }, kindIfNew = kind))
     }
@@ -145,7 +158,10 @@ fun LocalCommandParser.parseNote(original: String, n: String): AssistantAction? 
         val title = sub(original, m.groups[1]!!).trim('«', '»', '"', '“', '”')
         return AssistantAction.CreateNote(NoteKind.NOTE, title.replaceFirstChar { it.uppercase() }, "")
     }
-    Regex("""^(?:запиши|заметка|сохрани|зафиксируй|законспектируй|запиши себе|запиши в заметки|сделай заметку|отметь себе)[:,]?\s+(?:что\s+|,\s*что\s+)?(.+)$""").find(n)?.let { m ->
+    // Заметку создаём только по явной просьбе: «запиши, что…», «запиши в заметки…», «заметка…».
+    // Голое «запиши …» больше не превращает в заметку всё подряд — такие фразы идут в задачи,
+    // напоминания или память.
+    Regex("""^(?:(?:запиши|сохрани|зафиксируй|законспектируй)\s*,?\s*(?:что|в\s+заметк\w*|в\s+записи|себе|рецепт\w*|стать\w*)\b|заметка|отметь\s+себе)\s*,?\s*(?:что\s+)?(.+)$""").find(n)?.let { m ->
         val text = sub(original, m.groups[1]!!)
         if (text.isEmpty()) return null
         return noteFromText(text)

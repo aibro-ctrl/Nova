@@ -90,6 +90,40 @@ class FeaturesV17Test {
         assertEquals(4, env.store.reminders.all().size)
     }
 
+    @Test fun birthdayWithOrdinalDateAndYearlyRequest() = runTest {
+        val env = env()
+        val reply = env.engine.handle("запомни день рождения брата двадцать пятое октября напоминай каждый год")
+        assertEquals("Записала День рождения брата, 25 октября. Напоминать буду каждый год.", reply.text)
+        assertTrue(env.store.notes.all().isEmpty(), "день рождения не должен становиться заметкой")
+        val yearly = env.store.reminders.all().filter { it.recurrence?.frequency == Recurrence.Frequency.YEARLY }
+        assertEquals(2, yearly.size)
+        assertTrue(yearly.all { it.recurrence?.month == 10 })
+        assertEquals(setOf(24, 25), yearly.mapNotNull { it.recurrence?.dayOfMonth }.toSet())
+        assertTrue(env.engine.handle("когда день рождения у брата?").text.contains("25 октября"))
+    }
+
+    @Test fun genericWriteDoesNotBecomeNote() = runTest {
+        val env = env()
+        val reply = env.engine.handle("запиши купить хлеб")
+        assertTrue(env.store.notes.all().isEmpty(), "без явной просьбы заметка не создаётся")
+        assertTrue(env.store.tasks.all().isEmpty(), "покупка — не задача")
+        assertEquals(listOf("Хлеб"), env.store.shopping.all().map { it.text })
+        assertTrue(reply.text.contains("покупк", ignoreCase = true), reply.text)
+        env.engine.handle("запиши в заметки купить хлеб")
+        assertEquals(1, env.store.notes.all().size)
+    }
+
+    @Test fun purchasesGoToShoppingNotNotes() = runTest {
+        val env = env()
+        env.engine.handle("купи молоко, яйца и хлеб")
+        assertEquals(listOf("Молоко", "Яйца", "Хлеб"), env.store.shopping.all().map { it.text })
+        assertTrue(env.store.notes.all().isEmpty(), "покупки не должны становиться заметкой")
+        assertEquals("Покупки", env.store.shopping.all().first().listName)
+        env.engine.handle("список покупок: сыр, масло")
+        assertEquals(5, env.store.shopping.all().size)
+        assertTrue(env.store.notes.all().isEmpty())
+    }
+
     @Test fun secretNotes() = runTest {
         val env = env()
         env.engine.handle("запиши секретную заметку код от сейфа 1234")

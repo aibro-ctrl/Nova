@@ -147,14 +147,20 @@ class SpecialCommands(private val dates: RuDateTimeParser = RuDateTimeParser()) 
         if (Regex("""^(?:покажи|какие|перечисли|все)\s+(?:мои\s+|все\s+)?дни\s+рождения$|^(?:дни\s+рождения|список\s+дней\s+рождения)$""").containsMatchIn(n)) {
             return AssistantAction.QueryBirthdays(null)
         }
-        // «день рождения мамы 5 мая», «запомни, что у Саши день рождения 12 марта», «у папы др 3 июня»
-        val m = Regex("""^(?:запомни|запиши|добавь|сохрани)?[,:]?\s*(?:что\s+)?(?:у\s+(.+?)\s+)?(?:день\s+рождения|др|днюха|днюшка)(?:\s+у)?\s+(.+)$""").find(n) ?: return null
+        // «день рождения мамы 5 мая», «запомни, что у Саши день рождения 12 марта», «у папы др 3 июня»,
+        // «запомни день рождения брата двадцать пятое октября напоминай каждый год».
+        val m = Regex("""^(?:запомни(?:те)?|запиши|добавь|сохрани)?[,:]?\s*(?:что\s+)?(?:у\s+(.+?)\s+)?(?:день\s+рождения|др|днюха|днюшка)(?:\s+у)?\s+(.+)$""").find(n) ?: return null
         val rest = sub(text, m.groups[2]!!)
         val parsed = dates.parse(rest, today)
         val date = parsed.spec.date ?: return null
         if (parsed.spec.offset != null) return null
-        val person = (m.groups[1]?.let { sub(text, it) } ?: parsed.remainder).trim().trim(',', '—', '-', ' ')
+        val before = m.groups[1]?.let { sub(text, it) }
+        val person = (if (!before.isNullOrBlank()) before else parsed.remainder)
+            .trim().trim(',', '—', '-', ' ')
             .replace(Regex("""^(?:у|моей|моего|мой|моя)\s+""", RegexOption.IGNORE_CASE), "")
+            // «напоминай каждый год» — это просьба о повторении, а не часть имени.
+            .replace(Regex("""(?iu)\s*\b(?:напоминай|напоминать|напомни|пожалуйста)\b.*$"""), "")
+            .trim().trim(',', '—', '-', ' ')
         if (person.isEmpty() || person.split(' ').size > 4) return null
         return AssistantAction.AddBirthday(person, date.monthValue, date.dayOfMonth)
     }

@@ -173,7 +173,7 @@ class RegressionTest {
         assertEquals("Дом и ЖКХ", assertIs<AssistantAction.CreateExpense>(one("заплатила за квартиру 35000")).category)
         assertIs<AssistantAction.CreateNote>(one("запиши, что мне понравилась идея с автоматическим планировщиком"))
         val list = assertNotNull(p.parse("добавь в список покупок хлеб и масло", now, zone)).actions
-        assertEquals(listOf("хлеб", "масло"), list.map { (it as AssistantAction.AppendNote).content })
+        assertEquals(listOf("хлеб", "масло"), assertIs<AssistantAction.AddToList>(list.single()).items)
         val task = assertIs<AssistantAction.CreateTask>(one("надо не забыть оплатить квартиру до 10 числа"))
         assertEquals("Оплатить квартиру", task.title)
         assertEquals(LocalDate.of(2026, 10, 10), task.dueDate)

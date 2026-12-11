@@ -7,6 +7,7 @@ import ai.nova.core.finance.ReportMode
 import ai.nova.core.model.NoteKind
 import ai.nova.core.model.RecordType
 import ai.nova.core.model.Recurrence
+import ai.nova.core.model.ShoppingItem
 import ai.nova.core.nlp.ExpenseCategories
 import ai.nova.core.nlp.Money
 import ai.nova.core.nlp.RuTokenizer
@@ -118,9 +119,9 @@ fun LocalCommandParser.parseLife(original: String, n: String, now: Instant, zone
         }
         return plan(AssistantAction.QueryNotes(kind))
     }
-    // Что в списке покупок.
+    // Что в списке покупок — это список покупок, а не поиск по заметкам.
     if (Regex("""^(?:что\s+(?:у меня\s+)?(?:в|во)\s+|покажи\s+|открой\s+|какой\s+|мой\s+)?списо?к\w*\s+покупок$""").containsMatchIn(n)) {
-        return plan(AssistantAction.Search("список покупок", emptyList(), setOf(RecordType.NOTE)))
+        return plan(AssistantAction.QueryList(ShoppingItem.DEFAULT_LIST))
     }
     // Долги и накопления — вопросы.
     if (Regex("""^(?:кто\s+(?:мне\s+)?должен|кому\s+я\s+должен|мои\s+долги|покажи\s+долги|долги$)""").containsMatchIn(n)) {
@@ -182,15 +183,19 @@ fun LocalCommandParser.parseLife(original: String, n: String, now: Instant, zone
             AssistantAction.Remember("День рождения $who — ${date.dayOfMonth} ${LocalCommandParser.RU_MONTHS_GEN[date.monthValue - 1]}", "person"),
         ))
     }
-    // Покупки: «купи молоко, яйца и хлеб», «надо купить молоко яйца и хлеб» → в «Список покупок» по пункту.
-    Regex("""^(?:купи|купить|надо купить|нужно купить|не забыть купить|докупи|докупить|закажи)\s+(.+)$""").find(n)?.let { m ->
-        val rest = sub(original, m.groups[1]!!)
+    // Покупки: «купи молоко, яйца и хлеб», «надо купить молоко яйца и хлеб», «запиши купить хлеб»
+    // → в «Покупки» отдельными пунктами. Это не заметка и не задача.
+    Regex("""^(?:(запиши|запомни|добавь|внеси|сохрани|не\s+забудь)\s+)?(?:купи|купить|надо купить|нужно купить|не забыть купить|докупи|докупить|закажи)\s+(.+)$""").find(n)?.let { m ->
+        val recorded = m.groups[1]?.value != null
+        val rest = sub(original, m.groups[2]!!)
         if (!dates.parse(rest, today).spec.isEmpty || amount != null) return@let
+        // «надо купить подарок маме, добавь задачу» — исходная команда важнее перечисления.
+        if (Regex("""^(?:добавь|запиши|внеси|создай|поставь)\s+(?:это\s+)?(?:в\s+)?(?:задач|покупк|список|дела)""").containsMatchIn(n)) return@let
         val items = shoppingItems(rest)
-        if (items.size >= 2) {
-            return AssistantPlan("", items.map {
-                AssistantAction.AppendNote(TargetRef(null, "список покупок", setOf(RecordType.NOTE)), it, titleIfNew = "Список покупок")
-            })
+        // Один пункт без глагола записи («купить корм коту») остаётся задачей: так человек
+        // формулирует дело. «Запиши купить хлеб» — уже просьба внести покупку в список.
+        if (items.isNotEmpty() && (recorded || items.size >= 2)) {
+            return AssistantPlan("", listOf(AssistantAction.AddToList(ShoppingItem.DEFAULT_LIST, items)))
         }
     }
     return null

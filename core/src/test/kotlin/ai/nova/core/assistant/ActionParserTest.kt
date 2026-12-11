@@ -52,6 +52,13 @@ class ActionParserTest {
         assertEquals(5, plan.rejected.size)
     }
 
+    @Test fun purchasesGoToShoppingList() {
+        val plan = parser.parse("""{"reply":"Добавила в покупки","actions":[{"type":"add_to_list","items":["молоко","хлеб"]}]}""")
+        val a = assertIs<AssistantAction.AddToList>(plan.actions.single())
+        assertEquals("Покупки", a.listName)
+        assertEquals(listOf("молоко", "хлеб"), a.items)
+    }
+
     @Test fun handleMappedToId() {
         val plan = parser.parse("""{"actions":[{"type":"append_note","target":"#1","content":"сканирование штрихкодов"}]}""")
         val a = assertIs<AssistantAction.AppendNote>(plan.actions.single())

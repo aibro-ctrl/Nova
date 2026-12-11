@@ -122,14 +122,14 @@ class LocalNluTest {
     }
 
     @Test fun listsAndAppends() {
-        val list = assertIs<AssistantAction.CreateNote>(one("список покупок: молоко, хлеб и сыр"))
-        assertEquals("Список покупок", list.title)
-        assertEquals("• молоко\n• хлеб\n• сыр", list.content)
+        val list = assertIs<AssistantAction.AddToList>(one("список покупок: молоко, хлеб и сыр"))
+        assertEquals(ai.nova.core.model.ShoppingItem.DEFAULT_LIST, list.listName)
+        assertEquals(listOf("молоко", "хлеб", "сыр"), list.items)
         val tasks = plan("список дел: помыть машину, оплатить свет").actions
         assertEquals(2, tasks.size)
-        val add = assertIs<AssistantAction.AppendNote>(one("добавь молоко в список покупок"))
-        assertEquals("молоко", add.content)
-        assertEquals("список покупок", add.target.query)
+        val add = assertIs<AssistantAction.AddToList>(one("добавь молоко в список покупок"))
+        assertEquals(listOf("молоко"), add.items)
+        assertEquals(ai.nova.core.model.ShoppingItem.DEFAULT_LIST, add.listName)
         val toIdea = assertIs<AssistantAction.AppendNote>(one("запиши штрихкоды в идею про склад"))
         assertEquals(setOf(RecordType.IDEA), toIdea.target.types)
         assertEquals("склад", toIdea.target.query)

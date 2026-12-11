@@ -6,6 +6,7 @@ import ai.nova.core.finance.ReportMode
 import ai.nova.core.model.NoteKind
 import ai.nova.core.model.RecordType
 import ai.nova.core.model.Recurrence
+import ai.nova.core.model.ShoppingItem
 import ai.nova.core.nlp.ExpenseCategories
 import ai.nova.core.nlp.Money
 import ai.nova.core.nlp.RuTokenizer
@@ -126,6 +127,15 @@ class ActionParser(
                 val preset = PeriodPreset.fromWire(a.s("period"))
                 if (ids.isEmpty() && preset == null && from == null) throw ValidationException("не указано, какие расходы удалить")
                 AssistantAction.DeleteExpenses(ids, preset, from, to ?: from, a.s("category")?.takeIf { it.isNotBlank() })
+            }
+            "add_to_list", "add_to_shopping", "shopping_list" -> {
+                val fromArray = stringList(a["items"]).map { text(it, 200) }.filter { it.isNotBlank() }
+                val single = listOfNotNull(a.s("item"), a.s("content"))
+                    .map { text(it, 200) }.filter { it.isNotBlank() }
+                val items = (fromArray.ifEmpty { single }).take(50)
+                if (items.isEmpty()) throw ValidationException("пустой список покупок")
+                val list = a.s("list")?.let { text(it, 100) }?.takeIf { it.isNotBlank() } ?: ShoppingItem.DEFAULT_LIST
+                AssistantAction.AddToList(list, items)
             }
             "create_task" -> {
                 val title = cleanTaskTitle(text(a.s("title"), 300))

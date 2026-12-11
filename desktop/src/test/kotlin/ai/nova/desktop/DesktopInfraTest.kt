@@ -111,6 +111,29 @@ class DesktopInfraTest {
         assertTrue(log.contains("строка 59"))
     }
 
+    @Test fun purchasesGoToShoppingAndBirthdayBecomesYearlyReminder() = runBlocking {
+        val c = DesktopContainer(dir)
+        try {
+            val first = c.engine.handle("запиши купить хлеб")
+            assertTrue(first.text.contains("покупк", ignoreCase = true), first.text)
+            assertEquals(listOf("Хлеб"), c.store.shopping.all().map { it.text })
+            assertTrue(c.store.notes.all().isEmpty(), "покупка не должна становиться заметкой")
+
+            c.engine.handle("купи молоко, яйца и хлеб")
+            assertEquals(setOf("Хлеб", "Молоко", "Яйца"), c.store.shopping.all().map { it.text }.toSet())
+            assertTrue(c.store.notes.all().isEmpty())
+
+            val birthday = c.engine.handle("запомни день рождения брата двадцать пятое октября напоминай каждый год")
+            assertTrue(birthday.text.contains("25 октября"), birthday.text)
+            val yearly = c.store.reminders.all().filter { it.recurrence?.frequency == ai.nova.core.model.Recurrence.Frequency.YEARLY }
+            assertEquals(2, yearly.size)
+            assertTrue(yearly.all { it.recurrence?.month == 10 })
+            assertTrue(c.store.notes.all().isEmpty())
+        } finally {
+            c.close()
+        }
+    }
+
     @Test fun quickAddAndReminderTicker() = runBlocking {
         val c = DesktopContainer(dir)
         try {

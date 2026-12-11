@@ -132,7 +132,7 @@ internal suspend fun ActionExecutor.addBirthday(
     val second = reminders.create("Завтра ${title.replaceFirstChar { it.lowercase() }}", dayBefore.nextAfter(now, zone, now), dayBefore, zone.id)
     scheduler.schedule(first); scheduler.schedule(second)
     memories.create("$title — ${date.dayOfMonth} ${MONTHS_GEN[date.monthValue - 1]}", "Даты")
-    changed("Запомнила: $title — ${date.dayOfMonth} ${MONTHS_GEN[date.monthValue - 1]}. Напомню накануне вечером и в сам день.")
+    changed("Записала $title, ${date.dayOfMonth} ${MONTHS_GEN[date.monthValue - 1]}. Напоминать буду каждый год.")
 }
 
 internal suspend fun ActionExecutor.queryBirthdays(
