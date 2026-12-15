@@ -5,17 +5,30 @@ package ai.nova.app.voice
  * Фраза заканчивается на «.», «!», «?» или «…» с пробелом или концом текста; дробные числа и время не рвутся.
  */
 object SpeechChunker {
-    fun flush(buffer: StringBuilder, last: Boolean = false, emit: (String) -> Unit) {
+    /**
+     * [allowFirstClause] — для самого начала потокового ответа: первую длинную фразу можно
+     * начать озвучивать уже на запятой или тире, не дожидаясь точки. Так голос звучит на
+     * секунду-две раньше, а остаток фразы приходит следующим куском.
+     */
+    fun flush(buffer: StringBuilder, last: Boolean = false, allowFirstClause: Boolean = false, emit: (String) -> Unit) {
         var start = 0
+        var clauseUsed = false
         for (i in buffer.indices) {
             val c = buffer[i]
-            if (c != '.' && c != '!' && c != '?' && c != '…') continue
-            val isDecimal = c == '.' && i > 0 && buffer[i - 1].isDigit() && i + 1 < buffer.length && buffer[i + 1].isDigit()
-            if (isDecimal) continue
+            val sentenceEnd = c == '.' || c == '!' || c == '?' || c == '…'
+            val clauseEnd = allowFirstClause && !clauseUsed && (c == ',' || c == ':' || c == ';' || c == '—' || c == '–') &&
+                i + 1 < buffer.length && buffer[i + 1].isWhitespace() &&
+                i - start + 1 >= 24 && buffer.substring(start, i + 1).count { it == ' ' } >= 3
+            if (!sentenceEnd && !clauseEnd) continue
+            if (sentenceEnd) {
+                val isDecimal = c == '.' && i > 0 && buffer[i - 1].isDigit() && i + 1 < buffer.length && buffer[i + 1].isDigit()
+                if (isDecimal) continue
+            }
             val end = i + 1
             if (end < buffer.length && !buffer[end].isWhitespace()) continue
             val sentence = buffer.substring(start, end).trim()
             start = end
+            clauseUsed = true
             if (sentence.any(Char::isLetterOrDigit)) emit(sentence)
         }
         buffer.delete(0, start)

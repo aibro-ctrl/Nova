@@ -177,6 +177,18 @@ class LocalNluTest {
         assertIs<AssistantAction.Search>(one("где рецепт борща"))
     }
 
+    @Test fun conversationalFollowUpsAreNotOwnRecordsSearchOrReminder() {
+        // Реплики диалога о теме должны доходить до модели, а не превращаться в поиск по записям
+        // («ничего не нашла по запросу») или в напоминание из-за «в двух предложениях».
+        for (line in listOf(
+            "А что будет дальше?",
+            "Что стоит запомнить из этого разговора?",
+            "Объясни короче, в двух предложениях.",
+            "Как работает искусственный интеллект?",
+            "Что почитать или посмотреть об этом?",
+        )) assertNull(p.parse(line, now, zone), "фраза ушла в правила: $line → ${p.parse(line, now, zone)}")
+    }
+
     @Test fun timeParsingExtras() {
         val weekend = assertIs<AssistantAction.CreateTask>(one("на выходных надо разобрать шкаф"))
         assertEquals(LocalDate.of(2026, 9, 26), weekend.dueDate)

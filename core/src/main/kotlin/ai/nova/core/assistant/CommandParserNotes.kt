@@ -205,9 +205,16 @@ fun LocalCommandParser.parseSearch(original: String, n: String): AssistantAction
         }
         return AssistantAction.Search(query, emptyList(), types)
     }
-    // Вопросы по своим записям: «что я хотела подарить маме?», «где рецепт борща?»
-    if (original.trim().endsWith("?") || Regex("""^(что|где|когда|кто|какой|какая|какие|какое|есть ли|помнишь ли|напомни мне что|как)\s""").containsMatchIn(n)) {
-        val q = n.replace(Regex("""^(что|где|когда|кто|какой|какая|какие|какое|есть ли|помнишь ли|напомни мне что|как)\s+"""), "")
+    // Вопросы по своим записям: «что я хотела подарить маме?», «где рецепт борща».
+    // Общие вопросы («как работает искусственный интеллект?», «а что будет дальше?») сюда не
+    // попадают: иначе любая фраза с вопросительным словом уходила в поиск по записям и не доходила
+    // до модели, а человек получал «ничего не нашла по запросу».
+    val question = original.trim().endsWith("?")
+    val ownQuestion = Regex("""^(?:что\s+я|что\s+у\s+меня|что\s+мы|где\s+(?:мо[йяеюи]|у\s+меня|лежит|находится|записано)|когда\s+я|кто\s+(?:из\s+моих|мне)|какой\s+у\s+меня|какая\s+у\s+меня|какие\s+у\s+меня|есть\s+ли\s+у\s+меня|помнишь\s+ли|напомни\s+мне\s+что)\b""").containsMatchIn(n)
+    val bareWhere = Regex("""^где\s+""").containsMatchIn(n) && !question
+    val asksAboutMyRecords = Regex("""(?:^|\s)(?:у\s+меня|мо[йяеюи]|мне|меня|наш(?:а|и|е|его|ей|их)?|запис(?:ал|ала|ывал|ывала)|сохранил|говорил|писал)(?:\s|$)""").containsMatchIn(n)
+    if (ownQuestion || bareWhere || (question && asksAboutMyRecords && Regex("""^(что|где|когда|кто|какой|какая|какие|какое|как|есть\s+ли|помнишь\s+ли|напомни\s+мне\s+что)\s""").containsMatchIn(n))) {
+        val q = n.replace(Regex("""^(что|где|когда|кто|какой|какая|какие|какое|как|есть ли|помнишь ли|напомни мне что)\s+"""), "")
         if (q.split(" ").size >= 1 && q.isNotBlank()) return AssistantAction.Search(q, emptyList(), null)
     }
     return null

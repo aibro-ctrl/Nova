@@ -112,14 +112,28 @@ class OfflineLlm(
             // Модель читается с флеша ~1,5 с. Пусть это происходит, пока человек ещё набирает вопрос,
             // а не после нажатия: иначе первый ответ кажется вдвое дольше.
             delay(WARMUP_DELAY_MS)
-            if (_state.value == State.Ready && enabled) {
-                // Под тем же замком, что и ответ: иначе первый вопрос и прогрев загрузят модель дважды.
-                lock.withLock {
-                    withContext(Dispatchers.Default) {
-                        val h = ensureLoaded() ?: return@withContext
+            warmUp(forcePrefill = false)
+        }
+    }
+
+    /**
+     * Заранее загрузить модель и разобрать характер — пока человек говорит или открывает экран.
+     * Модель выгружается после простоя, и без этого следующий голосовой вопрос снова ждал бы
+     * полторы секунды загрузки с флеша. [forcePrefill] нужен перед новой репликой: разговорный
+     * системный промпт уже можно разобрать, даже если модель до этого отвечала.
+     */
+    fun warmUp(forcePrefill: Boolean = true) {
+        if (!enabled || _state.value != State.Ready || LlamaNative.unsupportedReason != null) return
+        scope.launch(Dispatchers.Default) {
+            // Под тем же замком, что и ответ: иначе первый вопрос и прогрев загрузят модель дважды.
+            lock.withLock {
+                withContext(Dispatchers.Default) {
+                    val wasLoaded = handle != 0L
+                    val h = ensureLoaded() ?: return@withContext
+                    if (!wasLoaded && (forcePrefill || !answered)) {
                         // Системную часть промпта разбираем сейчас: первый вопрос начнёт отвечать сразу.
                         runCatching {
-                            val sys = if (answered) "" else systemPrompt()
+                            val sys = cleanSystem(systemPrompt())
                             // Пустая реплика пользователя: шаблон Gemma склеивает характер с первым вопросом,
                             // поэтому такой промпт — начало любого настоящего. Первый вопрос разбирает только себя.
                             if (sys.isNotBlank()) {
@@ -129,8 +143,8 @@ class OfflineLlm(
                         }
                     }
                 }
-                scheduleUnload()
             }
+            scheduleUnload()
         }
     }
 
@@ -397,22 +411,31 @@ class OfflineLlm(
             withContext(Dispatchers.Default) {
                 val h = ensureLoaded() ?: return@withContext null
                 if (cancelled) return@withContext null
-                // Недавний разговор, но не длиннее контекста (2048 токенов): старые реплики отбрасываем,
+                // Недавний разговор, но не длиннее контекста: старые реплики отбрасываем,
                 // а последний вопрос пользователя берём всегда (при необходимости — укороченным).
                 val msgs = ArrayList<String>()
                 // Промпт с материалами длиннее характера: обрезать его нельзя, иначе модель отвечает
                 // по памяти и повторяет свой прошлый ответ. Режем только разговорную часть.
-                msgs += "system"; msgs += clean(system, SYSTEM_CHARS)
-                val last = history.lastOrNull()
+                msgs += "system"; msgs += cleanSystem(system)
+                // Шаблон Gemma требует строгого чередования user/assistant: склеиваем подряд идущие
+                // реплики одной роли и начинаем с человека, иначе модель отвечает ошибкой шаблона.
+                val dialog = LocalChat.normalizeHistory(history)
+                val last = dialog.lastOrNull()
                 // Длинный системный промпт (материалы поиска) уже занял контекст: историю тогда
                 // оставляем символической, иначе ответ некуда генерировать.
                 val room = if (system.length > 2000) SHORT_HISTORY_CHARS else HISTORY_CHARS
                 var budget = room - (last?.content?.length ?: 0).coerceAtMost(LAST_CHARS)
-                val earlier = history.dropLast(1).takeLast(8).reversed().takeWhile { m -> budget -= m.content.length; budget > 0 }.reversed()
-                for (m in earlier + listOfNotNull(last)) {
+                // Двух последних обменов репликами достаточно для «а почему он?» и «продолжай»:
+                // длинная история только удлиняет чтение промпта и заставляет модель повторяться.
+                val earlier = dialog.dropLast(1).takeLast(4).reversed().takeWhile { m -> budget -= m.content.length; budget > 0 }.reversed()
+                // После обрезки история снова должна начинаться с user и чередоваться.
+                for (m in LocalChat.normalizeHistory(earlier + listOfNotNull(last))) {
                     msgs += if (m.role == ChatMessage.Role.ASSISTANT) "assistant" else "user"
                     msgs += clean(m.content).let { if (m === last) it.take(LAST_CHARS) else it }
                 }
+                // Телефон генерирует ~10 токенов/с: длинный лимит лишь разрешает модели «растекаться»,
+                // а короткий ответ укладывается в 1–4 предложения и звучит заметно быстрее.
+                val answerTokens = maxTokens.coerceIn(16, MAX_ANSWER_TOKENS)
                 // Отмена (пользователь ушёл, сработал общий таймаут) должна останавливать генерацию:
                 // иначе модель держит память и очередь следующих вопросов.
                 val job = kotlinx.coroutines.currentCoroutineContext()
@@ -450,7 +473,7 @@ class OfflineLlm(
                     }
                 }
                 val out = try {
-                    runCatching { LlamaNative.generate(h, msgs.toTypedArray(), maxTokens, 0.6f, listener) }
+                    runCatching { LlamaNative.generate(h, msgs.toTypedArray(), answerTokens, 0.6f, listener) }
                         .onFailure { Logger.w(TAG, "Генерация не удалась", it) }.getOrNull()
                 } finally {
                     watchdog.cancel()
@@ -541,6 +564,17 @@ class OfflineLlm(
         buildString { s.forEach { ch -> if (!Character.isSurrogate(ch)) append(ch) } }
             .replace("<|", "< |").replace("|>", "| >").take(max)
 
+    /**
+     * Длинный системный промпт режем с обоих концов: в начале — роль и правила, в конце — характер
+     * и форма ответа. Раньше брали только начало, и на длинном промпте характер терялся.
+     */
+    private fun cleanSystem(s: String): String {
+        if (s.length <= SYSTEM_CHARS) return clean(s, SYSTEM_CHARS)
+        val head = s.take(SYSTEM_CHARS * 2 / 3)
+        val tail = s.takeLast(SYSTEM_CHARS / 3)
+        return clean(head + "\n" + tail, SYSTEM_CHARS)
+    }
+
     companion object {
         private const val TAG = "OfflineLlm"
         private const val FILE = "gemma-3-1b-it-Q4_K_M.gguf"
@@ -568,10 +602,12 @@ class OfflineLlm(
         // на телефоне, где модель прекрасно работает.
         private const val MEMORY_RESERVE = 700_000_000L
         /** Русский текст — примерно 2–3 символа на токен: так промпт и ответ помещаются в контекст. */
-        private const val HISTORY_CHARS = 2400
-        private const val LAST_CHARS = 1200
+        private const val HISTORY_CHARS = 1000
+        private const val LAST_CHARS = 650
         /** Сколько символов занимает системный промпт: знания и материалы в него не влезают короче. */
         private const val SYSTEM_CHARS = 3200
+        /** Максимум токенов на один ответ на телефоне: ~10 ток/с, длинный ответ — это минута ожидания. */
+        private const val MAX_ANSWER_TOKENS = 600
         /** История рядом с материалами: только чтобы модель знала, о чём был вопрос. */
         private const val SHORT_HISTORY_CHARS = 300
         private const val KEY_VERIFIED = "verified"

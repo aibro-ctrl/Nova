@@ -14,6 +14,14 @@ class SpeechChunkerTest {
         assertEquals("Оно", buffer.toString())
     }
 
+    @Test fun longFirstSentenceStartsSpeakingAtClause() {
+        val buffer = StringBuilder("Космос — это огромный мир, который ещё")
+        val out = ArrayList<String>()
+        SpeechChunker.flush(buffer, allowFirstClause = true) { out += it }
+        assertEquals(listOf("Космос — это огромный мир,"), out)
+        assertEquals("который ещё", buffer.toString())
+    }
+
     @Test fun decimalsAndTimesStayWhole() {
         val buffer = StringBuilder("Встреча в 18:30, цена 3.5 рубля. Потом")
         val out = ArrayList<String>()

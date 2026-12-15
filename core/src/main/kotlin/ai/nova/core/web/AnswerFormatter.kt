@@ -334,7 +334,7 @@ object AnswerFormatter {
      * (настоящие ссылки приложение покажет ниже), и повторяющиеся предложения.
      */
     fun tidy(answer: String): String {
-        var text = CitationManager.strip(answer).trim()
+        var text = CitationManager.strip(ai.nova.core.assistant.IntentRouter.stripSearchRequest(answer) ?: "").trim()
         if (text.isEmpty()) return text
         // «Золотце, привет!», «Конечно!», «Давай разберёмся с этим вопросом» — модель тянет время,
         // а человек ждёт ответ. Обращение может стоять перед вступлением, поэтому снимаем по кругу.

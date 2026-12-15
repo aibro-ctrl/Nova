@@ -61,9 +61,11 @@ enum class KeyTrigger(val id: String, val title: String, val hint: String) {
 
 /** Пауза, после которой фраза считается законченной. */
 enum class SpeechPause(val id: String, val title: String, val hint: String, val millis: Long) {
-    SHORT("short", "Короткая", "Быстрый ответ, для коротких команд", 1200),
-    NORMAL("normal", "Обычная", "Можно чуть задуматься посреди фразы", 2000),
-    LONG("long", "Длинная", "Для длинных фраз и неторопливой речи", 3500);
+    // Это пауза после последнего слова перед «Думаю»: раньше обычная была 2 секунды и
+    // ощущалась как зависание. Длинные фразы по-прежнему можно выбрать в настройках.
+    SHORT("short", "Короткая", "Мгновенный ответ, для коротких команд", 600),
+    NORMAL("normal", "Обычная", "Баланс скорости и пауз в речи", 900),
+    LONG("long", "Длинная", "Для длинных фраз и неторопливой речи", 1600);
 
     companion object {
         fun fromId(id: String?) = entries.firstOrNull { it.id == id } ?: NORMAL

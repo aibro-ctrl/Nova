@@ -449,7 +449,7 @@ class AssistantEngine(
         }.getOrDefault(emptyList())
         val history = fromDevice.ifEmpty { context.messages.takeLast(limit) }
         // Модель должна начинать с реплики человека — иначе она отвечает «за ассистента».
-        return history.dropWhile { it.role != ChatMessage.Role.USER }
+        return ai.nova.core.ai.LocalChat.normalizeHistory(history)
     }
 
     /** Встроенная модель, если она скачана и сейчас может отвечать (в фоне Android её душит). */
@@ -483,6 +483,42 @@ class AssistantEngine(
     }
 
     /**
+     * Убирает из начала ответа предложения, которые уже звучали в прошлых ответах Новы.
+     *
+     * Маленькая модель цепляется за собственную историю и повторяет вступление или весь прошлый
+     * ответ. Повтор в начале — шум, который человек уже слышал; если после чистки ничего не осталось,
+     * вызывающий код просит модель ответить иначе.
+     */
+    internal fun stripRepeatedFromHistory(text: String, history: List<ChatMessage>): String {
+        val previous = history.dropLastWhile { it.role == ChatMessage.Role.USER }
+            .filter { it.role == ChatMessage.Role.ASSISTANT }
+            .takeLast(3)
+        if (previous.isEmpty()) return text.trim()
+        fun key(s: String): String = s.lowercase()
+            .replace(Regex("""[^\p{L}\p{N}\s]"""), " ")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+        val whole = key(text)
+        if (whole.length >= 6 && previous.any { key(it.content) == whole }) return ""
+        val seen = HashSet<String>()
+        for (m in previous) {
+            for (part in m.content.split(Regex("""(?<=[.!?…])\s+|\n+"""))) {
+                val k = key(part)
+                if (k.length >= 6) seen += k
+            }
+        }
+        if (seen.isEmpty()) return text.trim()
+        val parts = text.trim().split(Regex("""(?<=[.!?…])\s+|\n+""")).filter { it.isNotBlank() }
+        var start = 0
+        while (start < parts.size) {
+            val k = key(parts[start])
+            if (k.length < 6 || k !in seen) break
+            start++
+        }
+        return parts.drop(start).joinToString(" ").trim()
+    }
+
+    /**
      * Свободный вопрос без облачного AI — офлайн-модель.
      *
      * Сначала короткий ответ по своим знаниям. Если модель сама попросила поиск («ПОИСК: …»), или
@@ -497,7 +533,9 @@ class AssistantEngine(
             "Модель на телефоне без экрана отвечает слишком медленно. Включите экран или спросите в приложении — отвечу сразу.",
             offline = cfg.useAI,
         )
-        val history = (if (cfg.locked) emptyList() else localHistory()) + ChatMessage(ChatMessage.Role.USER, text)
+        val history = ai.nova.core.ai.LocalChat.normalizeHistory(
+            (if (cfg.locked) emptyList() else localHistory()) + ChatMessage(ChatMessage.Role.USER, text),
+        )
         // Модель — мозг: сначала отвечает сама. Материалы из интернета нужны только в режиме проверки.
         val entity = rememberEntity(text)
         // Что именно спросили — до генерации: «какая версия» и «что такое» требуют разных ответов.
@@ -514,12 +552,34 @@ class AssistantEngine(
         }
         turn.clarify?.let { return it }
         val found = turn.found
-        val out = turn.text
-        if (out == null) {
-            // Модель есть, но не запустилась (мало памяти, битый файл): причину — в лог,
-            // а человек получит обычный спокойный ответ, когда остальные пути тоже не помогут.
-            lc.problem?.let { why -> Logger.w(TAG, "Модель на телефоне не запустилась: $why") }
-            return null
+        var out = IntentRouter.stripSearchRequest(turn.text)
+        // Маленькая модель любит повторять свой прошлый ответ (иногда вместе с вступлением).
+        // Убираем повторённые в начале предложения, а если повтор целиком — просим ответить заново.
+        if (!out.isNullOrBlank()) {
+            if (ai.nova.core.web.AnswerFormatter.tidy(out).isBlank()) {
+                out = null
+            } else {
+                val unique = stripRepeatedFromHistory(out, history)
+                out = if (unique.isNotBlank()) unique else null
+            }
+        }
+        if (out.isNullOrBlank()) {
+            // Модель промолчала, написала только «ПОИСК: …», «Конечно!» или повторилась слово в слово:
+            // один короткий повтор без истории и без поиска — иначе человеку нечего показать.
+            if (lc.problem != null) {
+                lc.problem?.let { why -> Logger.w(TAG, "Модель на телефоне не запустилась: $why") }
+            }
+            val retry = askModel(
+                lc, base + "\nОтветь на вопрос по своим знаниям, по существу, другими словами. Не пиши «ПОИСК:» и не повторяй прошлый ответ.",
+                history, text, emptyList(),
+                stream = false, entity = context.topicEntity ?: entity, intent = intent,
+            )
+            val cleaned = retry?.trim()
+                ?.let { IntentRouter.stripSearchRequest(it) }
+                ?.takeIf { ai.nova.core.web.AnswerFormatter.tidy(it).isNotBlank() }
+                ?.let { stripRepeatedFromHistory(it, history) }
+            if (cleaned.isNullOrBlank()) return null
+            out = cleaned
         }
         // «Не поняла вопрос» — это не ответ: пробуем другие пути, а не показываем отказ человеку.
         if (IntentRouter.looksLikeRefusal(out) && !out.contains("\n")) {
@@ -528,16 +588,14 @@ class AssistantEngine(
         }
         // Черновик модели не показываем сразу: сначала проверяем, что он держится на источниках.
         val grounded = ground(out, found, context.topicEntity ?: entity, intent.shape)
-        runCatching {
-            java.io.File("/tmp/nova-debug.log").appendText(
-                "localAnswer out=[$out]\ngrounded=[${grounded.text}]\nsrc=[${grounded.sources.map { it.title }}]\n" +
-                    "found=[${found?.sources?.map { it.title }}]\nshape=[${intent.shape}]\n---\n",
-            )
-        }
+        if (grounded.text.isBlank()) return null
+        val display = ai.nova.core.web.AnswerFormatter.display(
+            grounded.text, grounded.sources, (context.topicEntity ?: entity)?.kind, intent.shape,
+        )
+        val shown = display.ifBlank { out.trim() }
+        if (shown.isBlank()) return null
         return AssistantReply(
-            text = ai.nova.core.web.AnswerFormatter.display(
-                grounded.text, grounded.sources, (context.topicEntity ?: entity)?.kind, intent.shape,
-            ),
+            text = shown,
             spokenText = ai.nova.core.web.AnswerFormatter.spoken(grounded.text, grounded.sources),
             sources = grounded.sources,
             offline = cfg.useAI,
@@ -575,7 +633,13 @@ class AssistantEngine(
     ): TurnAnswer {
         // «А какие у него особенности» ищется по названию предмета, а не по местоимению.
         val subject = if (entity.fromContext && entity.name.isNotBlank()) entity.name else text
-        val research = IntentRouter.wantsResearch(text, cfg, intent)
+        // На телефоне ищем в интернете только по вопросам о мире: разговор, мнение и личные
+        // вопросы не должны превращаться в поиск — это лишние секунды и чужие страницы.
+        val canSearch = !worldOnly || IntentRouter.looksLikeWorldQuestion(text)
+        val explicitSearch = IntentRouter.explicitResearch(text, cfg)
+        // На телефоне не запускаем исследование сети до ответа модели (кроме прямой просьбы):
+        // ответ из своих знаний приходит сразу, а поиск модель запросит сама строкой «ПОИСК: …».
+        val research = canSearch && if (worldOnly) explicitSearch else IntentRouter.wantsResearch(text, cfg, intent)
         // Черновик модели и есть ответ: переписывать его после проверки больше нечем, поэтому
         // говорим сразу, по мере генерации, — иначе человек ждёт молчания в полминуты.
         val mayStream = !research
@@ -612,7 +676,7 @@ class AssistantEngine(
         // без этого уточнения римская статья так и остаётся ответом.
         val asked = IntentRouter.searchRequest(out)
         val better = asked?.let { IntentRouter.searchQuery(it, subject) }
-        if (better != null && (found == null || IntentRouter.anotherTopic(better, subject))) {
+        if (better != null && canSearch && (found == null || IntentRouter.anotherTopic(better, subject))) {
             Logger.i(TAG, "модель попросила поиск: «$better»")
             lookup = look(better)
             clarify(lookup)?.let { return TurnAnswer(null, null, it) }
@@ -623,7 +687,9 @@ class AssistantEngine(
         }
         // «Не знаю» — не ответ: сначала пробуем интернет, и только потом сдаёмся.
         if (out == null || IntentRouter.looksLikeRefusal(out) || IntentRouter.looksUnsure(out)) {
-            val searched = if (found?.sources.isNullOrEmpty()) look(subject) else lookup
+            // На телефоне «не знаю» не повод ждать сеть: если поиск нужен, модель попросит его явно.
+            val skipAutoSearch = worldOnly && !explicitSearch && found?.sources.isNullOrEmpty()
+            val searched = if (!canSearch || skipAutoSearch) lookup else if (found?.sources.isNullOrEmpty()) look(subject) else lookup
             clarify(searched)?.let { return TurnAnswer(null, null, it) }
             if (!searched.research?.sources.isNullOrEmpty()) {
                 found = searched.research
@@ -633,7 +699,7 @@ class AssistantEngine(
         // Просили перечень, а модель рассказала о теме вообще: без пунктов просьба не выполнена.
         // Тогда перечень берём из страниц, а не из памяти модели, — иначе вместо списка легионов
         // приходит рассказ о римской армии.
-        if (intent?.shape == ai.nova.core.nlp.AnswerShape.LIST && out != null &&
+        if (!worldOnly && canSearch && intent?.shape == ai.nova.core.nlp.AnswerShape.LIST && out != null &&
             found?.sources.isNullOrEmpty() && !IntentRouter.hasListItems(out)
         ) {
             Logger.i(TAG, "просили перечень, а пунктов нет — ищу материалы")
@@ -666,7 +732,10 @@ class AssistantEngine(
         // модель цепляется за собственный прошлый ответ из истории и повторяет его слово в слово.
         val messages = if (sources.isEmpty()) history else listOfNotNull(history.lastOrNull())
         return try {
-            lc.reply(system, messages, maxTokens = ANSWER_TOKENS, onChunk = if (stream) dialog.chunkSink else null)
+            // На телефоне каждый токен — это ~0,1 с ожидания: разговорный ответ короче лимита,
+            // а длинный лимит лишь позволяет модели растекаться. Ответ с материалами может быть длиннее.
+            val limit = if (sources.isEmpty()) LOCAL_ANSWER_TOKENS else ANSWER_TOKENS
+            lc.reply(system, messages, maxTokens = limit, onChunk = if (stream) dialog.chunkSink else null)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -902,7 +971,9 @@ class AssistantEngine(
         )
         // История — тот же разговор с Новой, что и на телефоне: после перезапуска «а почему он?»
         // должно пониматься так же. На блокировке историю не отдаём: в ней могут быть личные данные.
-        val history = (if (cfg.locked) emptyList() else localHistory()) + ChatMessage(ChatMessage.Role.USER, text)
+        val history = ai.nova.core.ai.LocalChat.normalizeHistory(
+            (if (cfg.locked) emptyList() else localHistory()) + ChatMessage(ChatMessage.Role.USER, text),
+        )
         // Модель отвечает первой: свои знания — основной источник, интернет — подспорье.
         suspend fun ask(question: String, materials: ai.nova.core.web.ResearchManager.Research?): String? = try {
             val system = withMaterials(base, question, materials, context.topicEntity, intent)
@@ -1824,6 +1895,8 @@ class AssistantEngine(
          * Теперь с запасом: голосовые ответы всё равно короткие, а длинный разбор перестаёт обрезаться.
          */
         internal const val ANSWER_TOKENS = 1_700
+        /** Лимит разговорного ответа встроенной модели: телефон генерирует ~10 токенов/с. */
+        internal const val LOCAL_ANSWER_TOKENS = 500
         /** Сколько источников отдаём модели: энциклопедия плюс страницы поиска. */
         internal const val LOOKUP_SOURCES = 5
         /** Сколько страниц поиска добавляем к энциклопедической статье. */

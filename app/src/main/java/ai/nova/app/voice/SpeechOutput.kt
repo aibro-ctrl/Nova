@@ -34,6 +34,18 @@ class SpeechOutput(
         }
     }
 
+    /**
+     * Заранее загрузить голос, пока человек говорит или только открыл приложение: первая фраза
+     * ответа пойдёт в озвучку сразу, без паузы на загрузку модели синтеза.
+     */
+    suspend fun warmUp() {
+        when (current()) {
+            Engine.NOVA -> runCatching { nova.warmUp() }
+            Engine.SYSTEM -> runCatching { system().checkRussian() }
+            Engine.NONE -> Unit
+        }
+    }
+
     /** Синтезатор телефона проверенный и знает русский. */
     suspend fun systemTrusted(): Boolean {
         val s = system()

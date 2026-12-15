@@ -57,6 +57,24 @@ class TurnStagesTest {
         assertFalse(IntentRouter.wantsResearch("включи свет", cfg))
     }
 
+    @Test fun repeatedPreambleIsStrippedFromModelReply() {
+        val env = TestEnv()
+        val history = listOf(
+            ai.nova.core.ai.ChatMessage(ai.nova.core.ai.ChatMessage.Role.USER, "Расскажи о художниках"),
+            ai.nova.core.ai.ChatMessage(ai.nova.core.ai.ChatMessage.Role.ASSISTANT,
+                "**Ты** – человек, который способен на многое. Леонардо да Винчи писал портреты."),
+            ai.nova.core.ai.ChatMessage(ai.nova.core.ai.ChatMessage.Role.USER, "А что главное?"),
+        )
+        val cleaned = env.engine.stripRepeatedFromHistory(
+            "**Ты** – человек, который способен на многое. Главное — смотреть на свет и композицию.", history,
+        )
+        assertEquals("Главное — смотреть на свет и композицию.", cleaned)
+        // Полный повтор прошлого ответа превращается в пустую строку — движок попросит ответить заново.
+        assertEquals("", env.engine.stripRepeatedFromHistory(
+            "**Ты** – человек, который способен на многое. Леонардо да Винчи писал портреты.", history,
+        ))
+    }
+
     @Test fun listReplyIsRecognised() {
         assertTrue(IntentRouter.hasListItems("1. Первый\n2. Второй"))
         assertFalse(IntentRouter.hasListItems("Просто одна строка"))

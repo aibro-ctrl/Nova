@@ -310,6 +310,7 @@ class VoiceController(
     }
 
     private suspend fun listenWith(provider: SpeechRecognitionProvider, followUp: Boolean, hint: String?, silenceOverride: Long? = null, freeForm: Boolean = false): Heard {
+        val listenStarted = System.currentTimeMillis()
         var result: Heard = Heard.Silence
         var speechDetected = false
         _state.value = VoiceState.Listening(followUp = followUp, hint = hint)
@@ -355,6 +356,7 @@ class VoiceController(
             Logger.w(TAG, "Распознаватель ${provider.id} упал", e)
             result = Heard.Failed("Ошибка распознавания: ${e.message ?: e::class.simpleName}", tryNext = true)
         }
+        if (result is Heard.Text) ai.nova.core.util.Logger.d(TAG, "распознано за ${System.currentTimeMillis() - listenStarted} мс (${provider.id})")
         // Речь была, но системный сервис её не разобрал (частая проблема чужих сервисов на телефонах без Google):
         // в режиме «Авто» сразу пробуем офлайн-распознавание, не считая сервис сломанным.
         // В диктовке так не делаем: офлайн-модель пишет слова неправильно, и вместо записанной фразы
@@ -433,12 +435,14 @@ class VoiceController(
                     watcher?.cancel()
                 }
             } else null
+            var firstChunk = true
             val result = try {
                 withTimeoutOrNull(PROCESS_TIMEOUT_MS) {
                     engine.handle(text, source) { piece ->
                         written.append(piece)
                         raw.append(piece)
-                        SpeechChunker.flush(raw) { sentence ->
+                        SpeechChunker.flush(raw, allowFirstClause = firstChunk) { sentence ->
+                            if (sentence.isNotBlank()) firstChunk = false
                             // Пока модель пишет, вслух идёт её черновик — значит и служебная строка
                             // «ПОИСК: …», и «Золотце, солнышко моё,» попали бы в озвучку.
                             val speech = forSpeaking(sentence)

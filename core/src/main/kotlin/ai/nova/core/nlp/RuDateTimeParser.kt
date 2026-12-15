@@ -403,6 +403,14 @@ class RuDateTimeParser {
                     next in NOT_MINUTE_FOLLOWERS || QUANTITY_WORDS.any { next.startsWith(it) } || next in Money.currencyWords
                 } != true
                 if (!strongPrep && !hadHourWord && !naTime && partOfDay !in PART_OF_DAY) return@run
+                // «в двух предложениях», «в два гис»: слово-числительное перед обычным существительным —
+                // это количество, а не время. Цифры («в 5») и «в пять часов / позвонить» остаются временем.
+                if (strongPrep && tok.text.firstOrNull()?.isLetter() == true && partOfDay != null &&
+                    partOfDay !in PART_OF_DAY && !hadHourWord && minute == 0 &&
+                    !partOfDay.startsWith("час") && !partOfDay.startsWith("мин") && !partOfDay.startsWith("сек") &&
+                    (partOfDay.endsWith("ах") || partOfDay.endsWith("ях") || partOfDay.endsWith("ии") ||
+                        partOfDay == "гис" || partOfDay == "гисе")
+                ) return@run
                 // «до 10 числа» — это дата, а не время
                 if (at(i + count) == "числа" || at(i + count) == "число" || at(i + count) == "го" || at(i + count) == "числу") return@run
                 // «в 5 рублей» — не время.

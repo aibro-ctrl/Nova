@@ -938,11 +938,24 @@ class AppContainer(private val context: Context) {
         ).also { v ->
             // Пока микрофон слушает, музыка приглушается: голос ловится без крика.
             appScope.launch {
+                // Голос и модель прогреваются заранее: к концу фразы человека они уже в памяти.
+                if (settings.settings.value.ttsEnabled) runCatching { speech.warmUp() }
+                var wasListening = false
                 v.state.collect { st ->
-                    if (st is ai.nova.app.voice.VoiceState.Listening) ai.nova.app.media.MusicDucker.request(context, "listen")
-                    else ai.nova.app.media.MusicDucker.release(context, "listen")
+                    val listening = st is ai.nova.app.voice.VoiceState.Listening
+                    if (listening) {
+                        ai.nova.app.media.MusicDucker.request(context, "listen")
+                        if (!wasListening) {
+                            // Пока человек говорит, модель читается с флеша и разбирает характер.
+                            offlineLlm.warmUp(forcePrefill = true)
+                            if (settings.settings.value.ttsEnabled) appScope.launch { runCatching { speech.warmUp() } }
+                        }
+                    } else {
+                        ai.nova.app.media.MusicDucker.release(context, "listen")
+                    }
+                    wasListening = listening
                     // Волна в виджете «дышит», пока Нова слушает, — как орб на главном экране.
-                    ai.nova.app.widget.WidgetRender.wave(context, appScope, st is ai.nova.app.voice.VoiceState.Listening)
+                    ai.nova.app.widget.WidgetRender.wave(context, appScope, listening)
                 }
             }
             val stopWords = ai.nova.app.voice.StopWordWatcher(context, voskEngine, voskModels)

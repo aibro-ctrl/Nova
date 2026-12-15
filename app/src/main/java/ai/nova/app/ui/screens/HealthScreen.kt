@@ -287,7 +287,7 @@ private fun TodayCard(
     ) {
         Column(Modifier.padding(18.dp)) {
             Text("Кольца активности", style = MaterialTheme.typography.titleMedium)
-            RingsBlock(rings, enabled)
+            RingsBlock(rings)
             if (!enabled) {
                 Text(
                     "Здоровье выключено в настройках: включите его, и кольца заполнятся сами.",
@@ -312,7 +312,7 @@ private fun TodayCard(
  * Узко — кольцо сверху, подписи во всю ширину; широко — рядом.
  */
 @Composable
-private fun RingsBlock(rings: ai.nova.core.health.ActivityRings.Rings, enabled: Boolean) {
+private fun RingsBlock(rings: ai.nova.core.health.ActivityRings.Rings) {
     val goals = listOf(
         Triple(ai.nova.core.health.ActivityRings.STEPS_GOAL, rings.steps, MaterialTheme.colorScheme.primary),
         Triple(ai.nova.core.health.ActivityRings.ACTIVE_MINUTES_GOAL, rings.activeMinutes, MaterialTheme.colorScheme.tertiary),
@@ -321,13 +321,13 @@ private fun RingsBlock(rings: ai.nova.core.health.ActivityRings.Rings, enabled: 
     BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 14.dp)) {
         if (maxWidth < 340.dp) {
             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                ActivityRing(rings, enabled, goals)
+                ActivityRing(rings, goals)
                 Spacer(Modifier.height(16.dp))
                 RingLegend(rings, MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.tertiary, MaterialTheme.colorScheme.secondary)
             }
         } else {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                ActivityRing(rings, enabled, goals)
+                ActivityRing(rings, goals)
                 Spacer(Modifier.width(18.dp))
                 Column(Modifier.weight(1f)) {
                     RingLegend(rings, MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.tertiary, MaterialTheme.colorScheme.secondary)
@@ -341,35 +341,28 @@ private fun RingsBlock(rings: ai.nova.core.health.ActivityRings.Rings, enabled: 
 @Composable
 private fun ActivityRing(
     rings: ai.nova.core.health.ActivityRings.Rings,
-    enabled: Boolean,
     goals: List<Triple<Int, Int, Color>>,
 ) {
     val track = MaterialTheme.colorScheme.outlineVariant
-    Box(Modifier.size(126.dp), contentAlignment = Alignment.Center) {
-        Canvas(Modifier.size(126.dp)) {
-            val stroke = RING_STROKE.toPx()
-            val gap = RING_GAP.toPx()
-            goals.forEachIndexed { i, (goal, value, color) ->
-                val inset = stroke / 2 + i * (stroke + gap)
-                val side = size.minDimension - inset * 2
-                if (side <= 0f) return@forEachIndexed
-                val topLeft = Offset((size.width - side) / 2f, (size.height - side) / 2f)
-                val arcSize = Size(side, side)
-                drawArc(track, -90f, 360f, false, style = Stroke(stroke), topLeft = topLeft, size = arcSize)
-                val progress = rings.progress(value, goal)
-                if (progress > 0f) {
-                    drawArc(
-                        color, -90f, 360f * progress, false,
-                        style = Stroke(stroke, cap = androidx.compose.ui.graphics.StrokeCap.Round),
-                        topLeft = topLeft, size = arcSize,
-                    )
-                }
+    Canvas(Modifier.size(126.dp)) {
+        val stroke = RING_STROKE.toPx()
+        val gap = RING_GAP.toPx()
+        goals.forEachIndexed { i, (goal, value, color) ->
+            val inset = stroke / 2 + i * (stroke + gap)
+            val side = size.minDimension - inset * 2
+            if (side <= 0f) return@forEachIndexed
+            val topLeft = Offset((size.width - side) / 2f, (size.height - side) / 2f)
+            val arcSize = Size(side, side)
+            drawArc(track, -90f, 360f, false, style = Stroke(stroke), topLeft = topLeft, size = arcSize)
+            val progress = rings.progress(value, goal)
+            if (progress > 0f) {
+                drawArc(
+                    color, -90f, 360f * progress, false,
+                    style = Stroke(stroke, cap = androidx.compose.ui.graphics.StrokeCap.Round),
+                    topLeft = topLeft, size = arcSize,
+                )
             }
         }
-        Text(
-            if (enabled) RuFormat.count(rings.steps, "шаг", "шага", "шагов") else "—",
-            style = captionStyle(),
-        )
     }
 }
 
@@ -632,7 +625,7 @@ private fun DayCard(day: HealthDay, today: LocalDate, title: String, enabled: Bo
                 )
                 return@Column
             }
-            RingsBlock(day.rings, enabled)
+            RingsBlock(day.rings)
             Column(Modifier.padding(top = 16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Metric("Сон", day.sleepHours?.let { "${fmt(it)} ч" } ?: "—")
                 Metric("Пульс", day.pulse?.let { "$it уд/мин" } ?: "—")

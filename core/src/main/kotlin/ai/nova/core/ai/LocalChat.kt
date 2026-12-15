@@ -41,6 +41,28 @@ interface LocalChat {
         reply(system, listOf(ChatMessage(ChatMessage.Role.USER, phrase)), maxTokens = 64)
 
     companion object {
+        /**
+         * Приводит историю к виду, который принимают разговорные шаблоны: роли чередуются,
+         * первые сообщения — от человека, пустые реплики выброшены. Подряд идущие реплики одной роли
+         * склеиваем: иначе после пустого ответа, сводки или упавшей команды модель получала
+         * «user, user» и отвечала ошибкой шаблона вместо ответа.
+         */
+        fun normalizeHistory(history: List<ChatMessage>): List<ChatMessage> {
+            val merged = ArrayList<ChatMessage>()
+            for (m in history) {
+                val content = m.content.trim()
+                if (content.isEmpty()) continue
+                val last = merged.lastOrNull()
+                if (last != null && last.role == m.role) {
+                    merged[merged.lastIndex] = ChatMessage(last.role, last.content.trimEnd() + "\n" + content)
+                } else {
+                    merged += ChatMessage(m.role, content)
+                }
+            }
+            while (merged.isNotEmpty() && merged.first().role != ChatMessage.Role.USER) merged.removeAt(0)
+            return merged
+        }
+
         /** Реплика — вопрос или просьба к собеседнику, а не команда и не заметка. */
         fun looksLikeChat(text: String): Boolean {
             val t = text.trim().lowercase().replace('ё', 'е')

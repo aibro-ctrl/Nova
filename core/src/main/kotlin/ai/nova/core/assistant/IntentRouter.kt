@@ -37,9 +37,38 @@ fun wantsResearch(
     return RESEARCH_HINT.containsMatchIn(t) || FRESH_FACTS.containsMatchIn(t) || stale
 }
 
+/**
+ * Служебные пометки поиска в ответе модели, в том числе жирным шрифтом:
+ * «**Поиск:** "запрос"», «**Поиск: анализ данных.**». Маленькая модель рисует их как подзаголовки,
+ * а человеку они не нужны: это не часть ответа.
+ */
+private val MARKDOWN_SEARCH = Regex(
+    """(?iu)\*{1,2}\s*(?:поиск|search)\s*[:：]\s*[^*\n]{0,140}?\*{1,2}\s*(?:["«“][^"»”\n]{2,140}["»”]\s*)?""",
+)
+
+/** Служебная строка поиска целиком — до конца строки, чтобы обрывок запроса не попал в ответ. */
+private val SEARCH_TAIL = Regex("""(?iu)(?:^|[ \t])\[?\*{0,2}(?:поиск|search)\*{0,2}\s*[:：][^\n]*""")
+
+/**
+ * Человек прямо попросил искать: «поищи в интернете», «исследуй» или включён режим проверки.
+ * Встроенная модель на телефоне отвечает сама, и поиск до ответа запускаем только по такой просьбе —
+ * иначе каждый вопрос о мире начинался бы с ожидания сети.
+ */
+fun explicitResearch(text: String, cfg: AssistantSettings): Boolean {
+    if (cfg.webMode == ai.nova.core.web.WebMode.OFF) return false
+    if (cfg.webMode == ai.nova.core.web.WebMode.RESEARCH) return true
+    return RESEARCH_HINT.containsMatchIn(RuTokenizer.normalize(text))
+}
+
 /** Ответ без служебной строки «ПОИСК: …»: если кроме неё ничего нет — null, ответа нет. */
 fun stripSearchRequest(answer: String?): String? =
-    answer?.let { SEARCH_REQUEST.replace(it, " ") }?.replace(Regex("""\s{2,}"""), " ")?.trim()?.takeIf { it.isNotEmpty() }
+    answer?.let {
+        val cleaned = SEARCH_TAIL.replace(MARKDOWN_SEARCH.replace(it, " "), " ")
+        cleaned.replace(Regex("""[ \t]+([,.;:!?])"""), "$1")
+            .replace(Regex("""[ \t]{2,}"""), " ")
+            .trim()
+            .takeIf { s -> s.isNotEmpty() }
+    }
 
 /** Модель просит поиск строкой «ПОИСК: запрос» — это её собственное решение, а не список слов. */
 fun searchRequest(answer: String?): String? {
