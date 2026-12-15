@@ -29,7 +29,7 @@ class WeatherAdviceTest {
 
     @Test fun hardFrostAdvisesToDressWarmer() {
         val text = WeatherAdvice.forDay(day(3, -30.0, -24.0, 20))
-        assertTrue(text.contains("сильный мороз"), text)
+        assertTrue(text.lowercase().contains("сильный мороз"), text)
         assertTrue(text.contains("теплее") || text.contains("пуховик"), text)
         assertFalse(text.contains("зонт"), text)
     }
@@ -48,6 +48,18 @@ class WeatherAdviceTest {
 
     @Test fun clearWarmDayNeedsNoAdvice() {
         assertTrue(WeatherAdvice.forDay(day(0, 12.0, 19.0, 0)).isEmpty())
+    }
+
+    @Test fun adviceVariesBetweenDays() {
+        val texts = (0..9).map { offset ->
+            WeatherAdvice.forDay(day(71, -18.0, -12.0, 90).copy(date = day.plusDays(offset.toLong())))
+        }
+        assertTrue(texts.toSet().size >= 2, "советы не должны быть одинаковыми каждый день: $texts")
+        texts.forEach {
+            assertTrue(it.lowercase().contains("мороз"), it)
+            assertTrue(it.lowercase().contains("перчатк"), it)
+            noUmbrella(it)
+        }
     }
 
     @Test fun answerToUmbrellaQuestionInFrostSaysNo() {
