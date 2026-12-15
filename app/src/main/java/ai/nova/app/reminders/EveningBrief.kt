@@ -45,7 +45,10 @@ object EveningBrief {
             val health = ai.nova.core.health.BriefBlocks.on(c.settings.current().briefBlocks, ai.nova.core.health.BriefBlocks.HEALTH)
             val text = if (health) summary + "\nСкажите «как прошёл день», чтобы записать настроение." else summary
             // Сводка целиком: приветствие по имени, история общения и озвучка — не только первая строка в пуше.
-            SummaryDelivery.deliver(applicationContext, c, Notifications.EVENING_ID, title = "Итоги дня", text = text)
+            SummaryDelivery.deliverOnce(
+                applicationContext, c, Notifications.EVENING_ID, title = "Итоги дня", text = text,
+                onceKey = "evening", periodKey = c.time.today().toString(),
+            )
             return Result.success()
         }
     }

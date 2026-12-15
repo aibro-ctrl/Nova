@@ -51,12 +51,14 @@ object HealthNudge {
             }
             // Больше одной подсказки в пуш не кладём: вечером человеку хватит одного действия.
             val nudge = HealthNudges.of(entries, now, c.time.zone()).firstOrNull() ?: return Result.success()
-            SummaryDelivery.deliver(
+            SummaryDelivery.deliverOnce(
                 applicationContext,
                 c,
                 Notifications.HEALTH_ID,
                 title = "По здоровью",
                 text = nudge.text,
+                onceKey = "health",
+                periodKey = c.time.today().toString(),
             )
             return Result.success()
         }

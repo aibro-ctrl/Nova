@@ -77,7 +77,10 @@ object MorningBrief {
             if (!c.settings.current().morningBrief) return Result.success()
             val text = text(applicationContext) ?: return Result.success()
             // Сводка целиком: приветствие по имени, история общения и озвучка — не только первая строка в пуше.
-            SummaryDelivery.deliver(applicationContext, c, NOTIFICATION_ID, title = "План на сегодня", text = text)
+            SummaryDelivery.deliverOnce(
+                applicationContext, c, NOTIFICATION_ID, title = "План на сегодня", text = text,
+                onceKey = "morning", periodKey = c.time.today().toString(),
+            )
             return Result.success()
         }
     }

@@ -21,6 +21,8 @@ import java.time.LocalTime
  */
 object SummaryDelivery {
     private const val TAG = "SummaryDelivery"
+    private const val PREFS = "nova_summary_delivery"
+    private val claimLock = Any()
 
     /** Сколько ждать синтезатор: сводка длинная, обрываем только совсем зависшую озвучку. */
     private const val SPEAK_TIMEOUT_MS = 5 * 60 * 1000L
@@ -36,6 +38,35 @@ object SummaryDelivery {
         val body = text.trim()
         if (body.isEmpty()) return body
         return greeting(c, hour) + "\n" + body
+    }
+
+    /**
+     * Доставляет сводку не чаще одного раза за период [periodKey] (обычно дата).
+     *
+     * WorkManager может остановить Worker и перезапустить его: если первая попытка уже успела
+     * записать сводку в историю и показать уведомление, перезапуск дублировал её. Отметку ставим
+     * до доставки и не снимаем при отмене — лучше пропустить повтор, чем снова разослать спам.
+     */
+    suspend fun deliverOnce(
+        context: Context,
+        c: AppContainer,
+        notificationId: Int,
+        title: String,
+        text: String,
+        onceKey: String,
+        periodKey: String,
+    ): String? {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val key = "sent_$onceKey"
+        val claimed = synchronized(claimLock) {
+            if (prefs.getString(key, null) == periodKey) false
+            else prefs.edit().putString(key, periodKey).commit()
+        }
+        if (!claimed) {
+            Logger.i(TAG, "Сводка $onceKey за $periodKey уже доставлена — пропускаю повтор")
+            return null
+        }
+        return deliver(context, c, notificationId, title, text)
     }
 
     /**

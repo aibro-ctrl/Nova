@@ -167,6 +167,15 @@ class ReminderReceiver : BroadcastReceiver() {
                         return
                     }
                     c.store.reminders.markFired(id, now)?.let { if (it.active) c.reminderScheduler.schedule(it) }
+                    // Старые версии могли оставить несколько расписаний с одной фразой: сценарий
+                    // запускался несколько раз подряд. Оставляем одно — то, что сейчас сработало.
+                    val routineKey = Routine.normalize(reminder.text.removePrefix(Routine.SCHEDULE_PREFIX))
+                    c.store.reminders.active()
+                        .filter {
+                            it.id != reminder.id && it.text.startsWith(Routine.SCHEDULE_PREFIX) &&
+                                Routine.normalize(it.text.removePrefix(Routine.SCHEDULE_PREFIX)) == routineKey
+                        }
+                        .forEach { c.store.reminders.delete(it.id); c.reminderScheduler.cancel(it.id) }
                     // Телефон был выключен и проснулся через несколько часов — утреннее радио в полдень не нужно,
                     // но и молчать нельзя: человек ждал сценарий и должен узнать, почему его нет.
                     if (late > ROUTINE_LATE_LIMIT) return@withLock Fired(routine = reminder.text, skippedLate = late)

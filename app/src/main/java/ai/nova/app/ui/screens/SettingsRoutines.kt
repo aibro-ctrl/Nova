@@ -1,12 +1,25 @@
 package ai.nova.app.ui.screens
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import java.time.DayOfWeek
+import java.time.LocalTime
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.AlertDialog
@@ -205,7 +218,7 @@ internal fun RoutinesSection(c: AppContainer) {
     val schedules = reminders.filter { it.active && it.text.startsWith(ai.nova.core.model.Routine.SCHEDULE_PREFIX) }
         .associate { r ->
             ai.nova.core.model.Routine.normalize(r.text.removePrefix(ai.nova.core.model.Routine.SCHEDULE_PREFIX)) to
-                (r.recurrence?.time ?: r.triggerAt.atZone(java.time.ZoneId.of(r.timeZone)).toLocalTime())
+                RoutineSchedule.from(r)
         }
     var editing by remember { mutableStateOf<ai.nova.core.model.Routine?>(null) }
     var creating by remember { mutableStateOf(false) }
@@ -218,10 +231,10 @@ internal fun RoutinesSection(c: AppContainer) {
         }
         routines.forEachIndexed { i, r ->
             if (i > 0) GroupDivider()
-            val at = schedules[ai.nova.core.model.Routine.normalize(r.trigger)]
+            val schedule = schedules[ai.nova.core.model.Routine.normalize(r.trigger)]
             RowItem(
                 title = "«${r.trigger}»",
-                subtitle = (if (at != null) "каждый день в ${ai.nova.app.reminders.BriefTimes.label(at)} · " else "") +
+                subtitle = (if (schedule != null) "${schedule.label()} · " else "") +
                     r.commands.joinToString(" · "),
                 maxSubtitleLines = 3,
                 chevron = true, onClick = { editing = r },
@@ -297,14 +310,16 @@ internal fun RoutineEditorDialog(c: AppContainer, editing: ai.nova.core.model.Ro
     }
     var newExtra by remember { mutableStateOf("") }
     var scheduled by remember { mutableStateOf(false) }
-    var at by remember { mutableStateOf(java.time.LocalTime.of(8, 0)) }
+    var at by remember { mutableStateOf(LocalTime.of(8, 0)) }
+    var days by remember { mutableStateOf(RoutineSchedule.ALL) }
     // Расписание хранится напоминанием, поэтому читаем его из базы, а не из сценария.
     androidx.compose.runtime.LaunchedEffect(editing?.trigger) {
         val existing = routineSchedule(c, editing?.trigger)
-        if (existing != null) { scheduled = true; at = existing }
+        if (existing != null) { scheduled = true; at = existing.time; days = existing.days }
     }
     val commands = ai.nova.core.assistant.RoutineBlocks.compose(original, selected, extras)
-    val canSave = trigger.isNotBlank() && commands.isNotEmpty()
+    val chosen = RoutineSchedule(at, days)
+    val canSave = trigger.isNotBlank() && commands.isNotEmpty() && (!scheduled || days.isNotEmpty())
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -346,14 +361,14 @@ internal fun RoutineEditorDialog(c: AppContainer, editing: ai.nova.core.model.Ro
                 GroupDivider()
                 SwitchItem(
                     "Запускать по расписанию",
-                    if (scheduled) "Каждый день в ${ai.nova.app.reminders.BriefTimes.label(at)} — сама, голосом, как сводка" else "Пока только по фразе",
+                    if (scheduled) "${chosen.label()} — сама, голосом, как сводка" else "Пока только по фразе",
                     scheduled,
                 ) { scheduled = it }
                 if (scheduled) {
                     var picking by remember { mutableStateOf(false) }
                     RowItem(
                         title = "Время запуска",
-                        subtitle = ai.nova.app.reminders.BriefTimes.label(at) + " · каждый день",
+                        subtitle = ai.nova.app.reminders.BriefTimes.label(at),
                         trailing = { TextButton(onClick = { picking = true }) { Text("Изменить") } },
                     )
                     if (picking) {
@@ -364,8 +379,17 @@ internal fun RoutineEditorDialog(c: AppContainer, editing: ai.nova.core.model.Ro
                             onDismiss = { picking = false },
                         ) { picked -> at = picked; picking = false }
                     }
+                    RoutineDayPicker(days) { days = it }
+                    if (days.isEmpty()) {
+                        Text(
+                            "Выберите хотя бы один день недели.",
+                            style = captionStyle(),
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        )
+                    }
                     Text(
-                        "Повторяю каждый день. Результат прозвучит целиком и останется в истории общения — " +
+                        "Повторяю: ${chosen.label()}. Результат прозвучит целиком и останется в истории общения — " +
                             "в списке напоминаний сценария не будет.",
                         style = captionStyle(),
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -393,7 +417,7 @@ internal fun RoutineEditorDialog(c: AppContainer, editing: ai.nova.core.model.Ro
                             c.store.routines.delete(old.id)
                             retargetScheduledReminder(c, old.trigger, saved.trigger)
                         }
-                        setRoutineSchedule(c, saved.trigger, if (scheduled) at else null)
+                        setRoutineSchedule(c, saved.trigger, if (scheduled) chosen else null)
                         onDismiss()
                     }
                 },
@@ -416,23 +440,118 @@ internal fun RoutineEditorDialog(c: AppContainer, editing: ai.nova.core.model.Ro
     )
 }
 
+/**
+ * Расписание сценария: время и дни недели. Пустой набор дней в UI не сохраняется;
+ * все семь дней — это привычное «каждый день», остальные — еженедельное правило.
+ */
+internal data class RoutineSchedule(val time: LocalTime, val days: Set<DayOfWeek>) {
+    /** Правило для напоминания: DAILY, если выбраны все дни, иначе WEEKLY с днями. */
+    val rule: ai.nova.core.model.Recurrence
+        get() = if (days.size == 7) {
+            ai.nova.core.model.Recurrence(ai.nova.core.model.Recurrence.Frequency.DAILY, time = time)
+        } else {
+            ai.nova.core.model.Recurrence(
+                ai.nova.core.model.Recurrence.Frequency.WEEKLY,
+                daysOfWeek = days,
+                time = time,
+            )
+        }
+
+    /** «каждый день в 08:00», «по будням в 06:00», «Пн, Ср, Пт в 07:30». */
+    fun label(): String {
+        val t = "%02d:%02d".format(time.hour, time.minute)
+        if (days.isEmpty()) return "дни не выбраны"
+        val daysText = when (days) {
+            ALL -> "каждый день"
+            WEEKDAYS -> "по будням"
+            WEEKEND -> "по выходным"
+            else -> days.sorted().joinToString(", ") { short(it) }
+        }
+        return "$daysText в $t"
+    }
+
+    companion object {
+        val ALL: Set<DayOfWeek> = DayOfWeek.entries.toSet()
+        val WEEKDAYS: Set<DayOfWeek> = setOf(
+            DayOfWeek.MONDAY, DayOfWeek.TUESDAY, DayOfWeek.WEDNESDAY, DayOfWeek.THURSDAY, DayOfWeek.FRIDAY,
+        )
+        val WEEKEND: Set<DayOfWeek> = setOf(DayOfWeek.SATURDAY, DayOfWeek.SUNDAY)
+
+        private val SHORT = mapOf(
+            DayOfWeek.MONDAY to "Пн", DayOfWeek.TUESDAY to "Вт", DayOfWeek.WEDNESDAY to "Ср",
+            DayOfWeek.THURSDAY to "Чт", DayOfWeek.FRIDAY to "Пт", DayOfWeek.SATURDAY to "Сб", DayOfWeek.SUNDAY to "Вс",
+        )
+
+        fun short(day: DayOfWeek): String = SHORT.getValue(day)
+
+        /** Читает сохранённое напоминание, включая старые ежедневные расписания. */
+        fun from(reminder: ai.nova.core.model.Reminder): RoutineSchedule {
+            val zone = runCatching { java.time.ZoneId.of(reminder.timeZone) }.getOrDefault(java.time.ZoneId.systemDefault())
+            val at = reminder.triggerAt.atZone(zone)
+            val rule = reminder.recurrence
+            val time = rule?.time ?: at.toLocalTime()
+            val days = when (rule?.frequency) {
+                ai.nova.core.model.Recurrence.Frequency.WEEKLY ->
+                    rule.daysOfWeek.ifEmpty { setOf(at.dayOfWeek) }
+                else -> ALL
+            }
+            return RoutineSchedule(time, days)
+        }
+    }
+}
+
+/** Семь переключателей дней недели и быстрые наборы «Будни / Выходные / Все». */
+@Composable
+private fun RoutineDayPicker(days: Set<DayOfWeek>, onChange: (Set<DayOfWeek>) -> Unit) {
+    Text(
+        "Дни недели", style = MaterialTheme.typography.titleSmall,
+        modifier = Modifier.padding(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 4.dp),
+    )
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        DayOfWeek.entries.forEach { day ->
+            val on = day in days
+            Box(
+                Modifier.weight(1f).aspectRatio(1f).clip(CircleShape)
+                    .background(if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh)
+                    .border(1.dp, if (on) Color.Transparent else MaterialTheme.colorScheme.outlineVariant, CircleShape)
+                    .clickable { onChange(if (on) days - day else days + day) },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    RoutineSchedule.short(day),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (on) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                )
+            }
+        }
+    }
+    Row(Modifier.padding(horizontal = 4.dp)) {
+        TextButton(onClick = { onChange(RoutineSchedule.WEEKDAYS) }) { Text("Будни") }
+        TextButton(onClick = { onChange(RoutineSchedule.WEEKEND) }) { Text("Выходные") }
+        TextButton(onClick = { onChange(RoutineSchedule.ALL) }) { Text("Все") }
+    }
+}
+
 /** Когда сценарий запускается сам, или null — только по фразе. */
-private suspend fun routineSchedule(c: AppContainer, trigger: String?): java.time.LocalTime? {
+private suspend fun routineSchedule(c: AppContainer, trigger: String?): RoutineSchedule? {
     if (trigger.isNullOrBlank()) return null
     val reminder = c.scheduleReminders(trigger).firstOrNull { it.active } ?: return null
-    return reminder.recurrence?.time ?: reminder.triggerAt.atZone(java.time.ZoneId.of(reminder.timeZone)).toLocalTime()
+    return RoutineSchedule.from(reminder)
 }
 
 /**
- * Расписание сценария — ежедневное напоминание «Сценарий: фраза»: его срабатывание и запускает сценарий.
- * Старое время снимаем, чтобы сценарий не сработал дважды; без времени — снимаем расписание совсем.
+ * Расписание сценария — напоминание «Сценарий: фраза»: его срабатывание и запускает сценарий.
+ * Старое расписание снимаем, чтобы сценарий не сработал дважды; без расписания — снимаем совсем.
  */
-private suspend fun setRoutineSchedule(c: AppContainer, trigger: String, at: java.time.LocalTime?) {
+private suspend fun setRoutineSchedule(c: AppContainer, trigger: String, schedule: RoutineSchedule?) {
     c.scheduleReminders(trigger)
         .forEach { c.store.reminders.delete(it.id); c.reminderScheduler.cancel(it.id) }
-    if (at == null) return
+    if (schedule == null || schedule.days.isEmpty()) return
     val zone = c.time.zone()
-    val rule = ai.nova.core.model.Recurrence(ai.nova.core.model.Recurrence.Frequency.DAILY, time = at)
+    val rule = schedule.rule
     val text = ai.nova.core.model.Routine.SCHEDULE_PREFIX + trigger
     val reminder = c.store.reminders.create(text, rule.nextAfter(c.time.now(), zone), rule, zone.id)
     c.reminderScheduler.schedule(reminder)

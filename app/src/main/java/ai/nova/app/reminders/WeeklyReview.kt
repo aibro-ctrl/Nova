@@ -43,7 +43,10 @@ object WeeklyReview {
             c.awaitReady()
             val text = c.engine.weeklySummary().removePrefix("Итоги недели. ")
             // Сводка целиком: приветствие по имени, история общения и озвучка — не только первая строка в пуше.
-            SummaryDelivery.deliver(applicationContext, c, Notifications.WEEKLY_ID, title = "Итоги недели", text = text)
+            SummaryDelivery.deliverOnce(
+                applicationContext, c, Notifications.WEEKLY_ID, title = "Итоги недели", text = text,
+                onceKey = "weekly", periodKey = c.time.today().toString(),
+            )
             return Result.success()
         }
     }

@@ -323,7 +323,11 @@ class ActionExecutor(
                 val rule = action.schedule
                 if (rule != null) {
                     val text = ai.nova.core.model.Routine.SCHEDULE_PREFIX + r.trigger
-                    reminders.all().filter { it.text.equals(text, true) }.forEach { reminders.delete(it.id); scheduler.cancel(it.id) }
+                    val key = ai.nova.core.model.Routine.normalize(r.trigger)
+                    reminders.all().filter {
+                        it.text.startsWith(ai.nova.core.model.Routine.SCHEDULE_PREFIX) &&
+                            ai.nova.core.model.Routine.normalize(it.text.removePrefix(ai.nova.core.model.Routine.SCHEDULE_PREFIX)) == key
+                    }.forEach { reminders.delete(it.id); scheduler.cancel(it.id) }
                     val rem = reminders.create(text, rule.nextAfter(now, zone, now), rule, zone.id)
                     scheduler.schedule(rem)
                     return changed(
@@ -361,8 +365,11 @@ class ActionExecutor(
                     ?: if (partial.size > 1) return error("Таких сценариев несколько: ${partial.joinToString(", ") { RuFormat.quote(it.trigger) }}. Назовите точнее.")
                     else return error("Не нашла сценарий ${RuFormat.quote(action.trigger)}.")
                 repo.delete(r.id)
-                val scheduled = ai.nova.core.model.Routine.SCHEDULE_PREFIX + r.trigger
-                reminders.all().filter { it.text.equals(scheduled, true) }.forEach { reminders.delete(it.id); scheduler.cancel(it.id) }
+                val scheduledKey = ai.nova.core.model.Routine.normalize(r.trigger)
+                reminders.all().filter {
+                    it.text.startsWith(ai.nova.core.model.Routine.SCHEDULE_PREFIX) &&
+                        ai.nova.core.model.Routine.normalize(it.text.removePrefix(ai.nova.core.model.Routine.SCHEDULE_PREFIX)) == scheduledKey
+                }.forEach { reminders.delete(it.id); scheduler.cancel(it.id) }
                 changed("Удалила сценарий ${RuFormat.quote(r.trigger)}.")
             }
 
