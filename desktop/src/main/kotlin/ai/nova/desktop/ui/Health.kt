@@ -135,29 +135,23 @@ fun HealthScreen(c: DesktopContainer, receiverCode: String?, lastReceived: Strin
                         Panel {
                             SectionLabel("Сегодня")
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Box(Modifier.size(110.dp), contentAlignment = Alignment.Center) {
+                                Canvas(Modifier.size(110.dp)) {
                                     val goal = ActivityRings.STEPS_GOAL.toFloat()
                                     val progress = (stepsToday / goal).coerceIn(0f, 1f)
-                                    Canvas(Modifier.size(110.dp)) {
-                                        val stroke = 10.dp.toPx()
+                                    val stroke = 10.dp.toPx()
+                                    drawArc(
+                                        color = p.outline, startAngle = -90f, sweepAngle = 360f, useCenter = false,
+                                        style = Stroke(width = stroke),
+                                        topLeft = Offset(stroke / 2, stroke / 2),
+                                        size = Size(size.width - stroke, size.height - stroke),
+                                    )
+                                    if (progress > 0f) {
                                         drawArc(
-                                            color = p.outline, startAngle = -90f, sweepAngle = 360f, useCenter = false,
-                                            style = Stroke(width = stroke),
+                                            color = p.accent, startAngle = -90f, sweepAngle = 360f * progress, useCenter = false,
+                                            style = Stroke(width = stroke, cap = StrokeCap.Round),
                                             topLeft = Offset(stroke / 2, stroke / 2),
                                             size = Size(size.width - stroke, size.height - stroke),
                                         )
-                                        if (progress > 0f) {
-                                            drawArc(
-                                                color = p.accent, startAngle = -90f, sweepAngle = 360f * progress, useCenter = false,
-                                                style = Stroke(width = stroke, cap = StrokeCap.Round),
-                                                topLeft = Offset(stroke / 2, stroke / 2),
-                                                size = Size(size.width - stroke, size.height - stroke),
-                                            )
-                                        }
-                                    }
-                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                        Text("$stepsToday", style = MaterialTheme.typography.titleLarge)
-                                        Text("шагов", style = MaterialTheme.typography.labelSmall)
                                     }
                                 }
                                 Column(Modifier.weight(1f).padding(start = 18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {

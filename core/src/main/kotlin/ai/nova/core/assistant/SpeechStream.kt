@@ -12,8 +12,30 @@ object SpeechStream {
 
     /** Больше этого — фразу режем дальше: синтезатор на длинном куске отвечает слишком поздно. */
     private const val MAX_CHARS = 220
+    /** Первую фразу короче этого не дробим: короткая вводная часть не стоит разрыва интонации. */
+    private const val FIRST_CLAUSE_AFTER = 80
+    /** Самая короткая вводная часть, которую уже можно произнести отдельно. */
+    private const val FIRST_CLAUSE_MIN = 24
 
-    fun sentences(text: String): List<String> {
+    /**
+     * [allowFirstClause] — не ждать точки в длинной первой фразе: начать озвучку уже на запятой
+     * или тире. На компьютере ответ приходит целиком, но синтез длинного куска всё равно
+     * задерживает первые слова, а короткая вводная часть звучит на секунду раньше.
+     */
+    fun sentences(text: String, allowFirstClause: Boolean = false): List<String> {
+        val parts = splitSentences(text)
+        if (!allowFirstClause || parts.isEmpty()) return parts
+        val first = parts.first()
+        if (first.length <= FIRST_CLAUSE_AFTER) return parts
+        val cut = firstClauseEnd(first)
+        if (cut <= 0) return parts
+        val head = first.take(cut + 1).trim()
+        val tail = first.substring(cut + 1).trim()
+        if (head.isEmpty() || tail.isEmpty()) return parts
+        return listOf(head, tail) + parts.drop(1)
+    }
+
+    private fun splitSentences(text: String): List<String> {
         val out = ArrayList<String>()
         val buffer = StringBuilder()
         var i = 0
@@ -32,6 +54,18 @@ object SpeechStream {
         }
         flush(buffer, out)
         return out
+    }
+
+    /** Индекс запятой или тире, где кончается осмысленная вводная часть длинной фразы. */
+    private fun firstClauseEnd(text: String): Int {
+        for (i in text.indices) {
+            val c = text[i]
+            if (c != ',' && c != ':' && c != ';' && c != '—' && c != '–') continue
+            if (i + 1 >= text.length || !text[i + 1].isWhitespace()) continue
+            val head = text.substring(0, i + 1)
+            if (head.length >= FIRST_CLAUSE_MIN && head.count { it == ' ' } >= 3) return i
+        }
+        return -1
     }
 
     private fun flush(buffer: StringBuilder, out: MutableList<String>) {

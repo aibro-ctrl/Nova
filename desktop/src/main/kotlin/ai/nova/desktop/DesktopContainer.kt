@@ -379,6 +379,27 @@ class DesktopContainer(val dataDir: File = defaultDataDir()) {
         }
     }
 
+    /**
+     * Поднять локальную модель заранее — пока человек говорит или только нажал микрофон.
+     * Запуск сервера и чтение файла с диска занимают несколько секунд; без прогрева они целиком
+     * попадают в «Думаю», а с ним ответ начинается почти сразу после конца фразы.
+     */
+    fun warmLocalModel() {
+        if (cloudActive() || !localModelCanRun()) return
+        val cfg = assistantSettings()
+        val system = ai.nova.core.ai.LocalChat.systemPrompt(
+            cfg.assistantName, cfg.userName, cfg.persona.personality.localPrompt, null, cfg.gender,
+        )
+        scope.launch {
+            runCatching {
+                if (!llm.ready) ensureLocalStarted()
+                // Сервер уже поднят, но после простоя его кэш пуст: короткий прогрев возвращает
+                // разбор системного промпта, и первый ответ снова начинается без паузы.
+                llm.warmUp(system)
+            }
+        }
+    }
+
     private val engineLocalChat: ai.nova.core.ai.LocalChat by lazy {
         object : ai.nova.core.ai.LocalChat {
             override val available: Boolean get() = !cloudActive() && (llm.chat.available || localModelCanRun())

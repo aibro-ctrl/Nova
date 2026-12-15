@@ -188,6 +188,8 @@ class VoiceController(private val c: DesktopContainer) {
         if (c.dictation.state.value is Dictation.State.Done) c.dictation.toggle()
         if (c.meeting.active) c.meeting.stopAndSave()
         syncDevices()
+        // Модель греется, пока человек говорит: к концу фразы сервер уже отвечает.
+        c.warmLocalModel()
         interrupted = false
         errorJob?.cancel()
         // Ожидание по имени могло держать микрофон. Отпускаем его, иначе захват не откроется
@@ -290,7 +292,7 @@ class VoiceController(private val c: DesktopContainer) {
         val stopWatcher = startStopWatcher()
         try {
             withContext(Dispatchers.IO) {
-                for (phrase in ai.nova.core.assistant.SpeechStream.sentences(full)) {
+                for (phrase in ai.nova.core.assistant.SpeechStream.sentences(full, allowFirstClause = true)) {
                     // Прервали на середине ответа — дальше не читаем.
                     if (interrupted) break
                     say(phrase)

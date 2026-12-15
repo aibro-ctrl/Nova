@@ -130,7 +130,7 @@ class SpeechInput(private val dataDir: File) {
     fun stop() { stopRequested = true }
 
     /**
-     * Слушает одну фразу: заканчивает после паузы 1,2 с (если уже говорили), через 8 с тишины или по [stop].
+     * Слушает одну фразу: заканчивает после паузы 0,9 с (если уже говорили), через 8 с тишины или по [stop].
      * [onPartial] — текст по ходу и уровень громкости 0…1. Возвращает распознанный текст (может быть пустым).
      */
     fun listen(onPartial: (String, Float) -> Unit): String = synchronized(captureLock) { listenLocked(onPartial) }
@@ -332,7 +332,8 @@ class SpeechInput(private val dataDir: File) {
         private const val WAKE_QUIET_LEVEL = 250f
         /** Сколько ещё кормить распознаватель после последнего громкого куска (хвост слова). */
         private const val WAKE_HANGOVER_MS = 800
-        private const val END_SILENCE_MS = 1200
+        /** Пауза после последнего слова: короткая, чтобы ответ начинался без ощущения «задумалась». */
+        private const val END_SILENCE_MS = 900
         /** Сколько ждём первых слов: человек нажал сочетание и может собраться с мыслями. */
         private const val NO_SPEECH_MS = 10_000
         private const val MAX_MS = 30_000

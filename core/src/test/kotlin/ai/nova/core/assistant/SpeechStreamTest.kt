@@ -30,6 +30,21 @@ class SpeechStreamTest {
         assertTrue(parts.joinToString(" ").contains("дело номер 40"), "ничего не потерялось")
     }
 
+    @Test fun firstLongSentenceStartsSpeakingAtClause() {
+        val text = "Космос — это огромный мир, который состоит из множества галактик, звёзд, планет и туманностей."
+        val parts = SpeechStream.sentences(text, allowFirstClause = true)
+        assertEquals("Космос — это огромный мир,", parts.first())
+        assertEquals(text, parts.joinToString(" "))
+    }
+
+    @Test fun shortFirstSentenceIsNotSplitAtClause() {
+        val text = "Привет, как дела? Отлично."
+        assertEquals(
+            listOf("Привет, как дела?", "Отлично."),
+            SpeechStream.sentences(text, allowFirstClause = true),
+        )
+    }
+
     @Test fun emptyTextGivesNoChunks() {
         assertTrue(SpeechStream.sentences("").isEmpty())
         assertTrue(SpeechStream.sentences("   ").isEmpty())

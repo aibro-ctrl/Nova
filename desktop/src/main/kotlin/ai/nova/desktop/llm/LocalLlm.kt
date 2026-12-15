@@ -322,6 +322,27 @@ class LocalLlm(private val root: File) {
         }.onFailure { Logger.w("LocalLlm", "Не получилось остановить llama-server", it) }
     }
 
+    /**
+     * Прогреть сервер перед первым вопросом: тот же системный промпт уже разобран llama.cpp,
+     * и настоящий ответ начинает печататься без паузы на чтение характера и правил.
+     * Вызывается, пока человек говорит; ошибки прогрева на ответ не влияют.
+     */
+    suspend fun warmUp(system: String) {
+        if (!ready) return
+        val p = provider() ?: return
+        runCatching {
+            p.complete(
+                AIRequest(
+                    system = clean(system, SYSTEM_CHARS),
+                    messages = listOf(ChatMessage(ChatMessage.Role.USER, "Привет")),
+                    jsonMode = false,
+                    maxTokens = 8,
+                ),
+            )
+            lastUsed = System.currentTimeMillis()
+        }.onFailure { Logger.w("LocalLlm", "Прогрев модели не удался", it) }
+    }
+
     /** Провайдер для готового локального сервера; null — модель не запущена. */
     fun provider(): AIProvider? {
         val st = _state.value as? State.Ready ?: return null
@@ -351,11 +372,14 @@ class LocalLlm(private val root: File) {
             // Любой запрос продлевает жизнь сервера: пока модель нужна, память не освобождаем.
             lastUsed = System.currentTimeMillis()
             val system = trimSystem(request.system)
-            val last = request.messages.lastOrNull()
+            val dialog = LocalChat.normalizeHistory(request.messages)
+            val last = dialog.lastOrNull()
             var budget = HISTORY_CHARS - (last?.content?.length ?: 0).coerceAtMost(LAST_CHARS)
-            val earlier = request.messages.dropLast(1).takeLast(8).reversed()
+            // Двух последних обменов достаточно для «а почему он?» и «продолжай»:
+            // длинная история удлиняет чтение промпта и заставляет модель повторяться.
+            val earlier = dialog.dropLast(1).takeLast(4).reversed()
                 .takeWhile { m -> budget -= m.content.length; budget > 0 }.reversed()
-            val messages = (earlier + listOfNotNull(last)).map { m ->
+            val messages = LocalChat.normalizeHistory(earlier + listOfNotNull(last)).map { m ->
                 ChatMessage(m.role, clean(m.content, if (m === last) LAST_CHARS else EARLIER_CHARS))
             }
             return base.complete(request.copy(system = system, messages = messages))
@@ -383,15 +407,18 @@ class LocalLlm(private val root: File) {
             // тысячи токенов, и один ответ на процессоре занимает десятки секунд.
             val trimmedSystem = clean(system, SYSTEM_CHARS)
             val room = if (trimmedSystem.length > 2000) SHORT_HISTORY_CHARS else HISTORY_CHARS
-            val last = history.lastOrNull()
+            // Шаблон Gemma требует строгого чередования user/assistant: склеиваем подряд идущие
+            // реплики одной роли и начинаем с человека, иначе модель отвечает ошибкой шаблона.
+            val dialog = LocalChat.normalizeHistory(history)
+            val last = dialog.lastOrNull()
             var budget = room - (last?.content?.length ?: 0).coerceAtMost(LAST_CHARS)
-            val earlier = history.dropLast(1).takeLast(8).reversed()
+            val earlier = dialog.dropLast(1).takeLast(4).reversed()
                 .takeWhile { m -> budget -= m.content.length; budget > 0 }.reversed()
-            val messages = (earlier + listOfNotNull(last)).map { m ->
+            val messages = LocalChat.normalizeHistory(earlier + listOfNotNull(last)).map { m ->
                 ChatMessage(m.role, clean(m.content, if (m === last) LAST_CHARS else EARLIER_CHARS))
             }
             val text = p.complete(
-                AIRequest(system = trimmedSystem, messages = messages, jsonMode = false, maxTokens = maxTokens.coerceIn(16, 900)),
+                AIRequest(system = trimmedSystem, messages = messages, jsonMode = false, maxTokens = maxTokens.coerceIn(16, MAX_ANSWER_TOKENS)),
             ).text.trim()
             if (text.isEmpty()) return null
             onChunk?.invoke(text)
@@ -401,10 +428,12 @@ class LocalLlm(private val root: File) {
 
     private companion object {
         const val SYSTEM_CHARS = 3200
-        const val HISTORY_CHARS = 2400
-        const val LAST_CHARS = 1200
+        const val HISTORY_CHARS = 1000
+        const val LAST_CHARS = 650
         const val EARLIER_CHARS = 2000
         const val SHORT_HISTORY_CHARS = 300
+        /** Лимит ответа как на телефоне: длинная генерация на процессоре — это секунды ожидания. */
+        const val MAX_ANSWER_TOKENS = 600
 
         /** Простой, после которого сервер выгружается и возвращает ~1 ГБ памяти системе. */
         const val IDLE_STOP_MS = 3 * 60_000L
