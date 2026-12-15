@@ -108,6 +108,15 @@ class SyncEngine(
         } catch (e: Exception) {
             Logger.w(TAG, "Не удалось почистить заметки", e)
         }
+        // Строки здоровья со старым id вида «day-steps-…» сервер не принимал (uuid-колонка):
+        // переименовываем их до отправки, чтобы они доехали до облака, а не копились ошибками.
+        try {
+            local.repairHealthIds()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Logger.w(TAG, "Не удалось исправить id записей здоровья", e)
+        }
         var pulled = 0
         var pushed = 0
         var conflicts = 0

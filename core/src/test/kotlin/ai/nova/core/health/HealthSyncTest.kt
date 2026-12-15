@@ -188,6 +188,61 @@ class HealthSyncTest {
         assertEquals(1, phone.habits.since(from, Vitals.STEPS).size)
     }
 
+    @Test fun dailyHealthIdsAreValidUuids() = runTest {
+        val store = device()
+        val from = time.today().atStartOfDay(time.zone()).toInstant()
+        val entry = store.habits.putDay(Vitals.STEPS, "счётчик телефона", 4_200.0, from, time.now())!!
+        assertTrue(Ids.isValid(entry.id), "дневной показатель должен иметь id в формате uuid: ${entry.id}")
+    }
+
+    @Test fun legacyDayIdsAreRepairedAndSynced() = runTest {
+        val server = FakeSupabase()
+        val phone = device()
+        val pc = device()
+        val day = time.today()
+        val from = day.atStartOfDay(time.zone()).toInstant()
+        // Так выглядел id дневных шагов в ранней сборке: сервер отвечал на него ошибкой синтаксиса uuid.
+        phone.db.habitLogQueries.upsert(
+            HabitRow("day-steps-34acf820b90d6c3bcb79ee89", Vitals.STEPS, "счётчик телефона", 3_210.0, from.toEpochMilli(), time.now().toEpochMilli(), 0, 1, null),
+        )
+
+        val report = SyncEngine(phone, server.remoteFor("user-a"), userId = { "user-a" }).sync()
+        assertTrue(report.ok, "синхронизация прошла: ${report.error}")
+        val local = phone.habits.since(from, Vitals.STEPS).single()
+        assertTrue(Ids.isValid(local.id), "старый id заменён на uuid: ${local.id}")
+
+        SyncEngine(pc, server.remoteFor("user-a"), userId = { "user-a" }).sync()
+        val arrived = pc.habits.since(from, Vitals.STEPS).single()
+        assertEquals(local.id, arrived.id, "на компьютере тот же постоянный id")
+        assertEquals(3_210.0, arrived.amount)
+    }
+
+    @Test fun legacyDuplicateIsMergedWithNewDailyRow() = runTest {
+        val store = device()
+        val day = time.today()
+        val from = day.atStartOfDay(time.zone()).toInstant()
+        val current = store.habits.putDay(Vitals.STEPS, "счётчик телефона", 5_000.0, from, time.now())!!
+        // Старая строка за тот же день оказалась новее — после починки она должна занять правильный id.
+        store.db.habitLogQueries.upsert(
+            HabitRow("day-steps-f927553427f1364065c82", Vitals.STEPS, "часы", 6_100.0, from.toEpochMilli(), time.now().toEpochMilli() + 1_000, 0, 1, null),
+        )
+        assertEquals(1, store.repairHealthIds())
+        val entries = store.habits.since(from, Vitals.STEPS)
+        assertEquals(1, entries.size, "дубль за день схлопнут в одну запись")
+        assertEquals(current.id, entries.single().id)
+        assertEquals(6_100.0, entries.single().amount)
+    }
+
+    @Test fun legacyDeletedDayIdIsDropped() = runTest {
+        val store = device()
+        val from = time.today().atStartOfDay(time.zone()).toInstant()
+        store.db.habitLogQueries.upsert(
+            HabitRow("day-steps-deadbeef", Vitals.STEPS, "часы", 1_000.0, from.toEpochMilli(), time.now().toEpochMilli(), 1, 1, null),
+        )
+        assertEquals(1, store.repairHealthIds())
+        assertTrue(store.db.habitLogQueries.selectEvery().executeAsList().isEmpty(), "надгробие со старым id удалено")
+    }
+
     /** Тихая отправка по сети: компьютер не должен получать одну и ту же сводку каждый раз. */
     @Test fun fingerprintChangesOnlyWhenDataChanges() {
         val day = time.today().atStartOfDay(time.zone()).toInstant()

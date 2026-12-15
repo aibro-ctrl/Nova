@@ -1004,6 +1004,8 @@ class AppContainer(private val context: Context) {
                 s.changes.addListener { if (auth.state.value is AuthState.SignedIn) syncScheduler.requestSoon() }
                 // Строки здоровья, попавшие в заметки старыми сборками, убираем сразу: они не записи человека.
                 runCatching { s.purgeForeignRows() }
+                // Старые id вида «day-steps-…» сервер не принимал — чиним сразу при запуске.
+                runCatching { s.repairHealthIds() }
                 // Таблица включена — правки уезжают туда сами, не дожидаясь ручной кнопки.
                 s.changes.addListener { if (settings.settings.value.sheetsAutoSync) sheetsScheduler.requestSoon() }
                 // Напоминание создали, изменили, отменили или оно сработало — приводим календарь в соответствие.

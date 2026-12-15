@@ -28,6 +28,9 @@ SELECT * FROM habit_log WHERE kind = ? AND at >= ? AND deleted = 0 ORDER BY at A
 selectById:
 SELECT * FROM habit_log WHERE id = ?;
 
+deleteById:
+DELETE FROM habit_log WHERE id = :id;
+
 selectDirty:
 SELECT * FROM habit_log WHERE dirty = 1;
 

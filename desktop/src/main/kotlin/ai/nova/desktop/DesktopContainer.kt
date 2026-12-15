@@ -888,6 +888,8 @@ class DesktopContainer(val dataDir: File = defaultDataDir()) {
     init {
         // Строки здоровья, осевшие в заметках от старых сборок, убираем при запуске — до первой синхронизации.
         scope.launch { runCatching { store.purgeForeignRows() } }
+        // Старые id вида «day-steps-…» сервер не принимал — чиним сразу при запуске.
+        scope.launch { runCatching { store.repairHealthIds() } }
         // Профиль добираем из памяти один раз: дальше он живёт в настройках.
         adoptProfileFromMemory()
 

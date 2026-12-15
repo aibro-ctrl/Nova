@@ -53,6 +53,12 @@ class LocalStore(
      */
     suspend fun purgeForeignRows(): Int = notes.purgeForeignRows()
 
+    /**
+     * Переименовывает строки здоровья с недопустимым id (например, «day-steps-…» из ранней сборки)
+     * в постоянные uuid — иначе сервер отклоняет их при синхронизации. Вызывается при запуске и перед обменом.
+     */
+    suspend fun repairHealthIds(): Int = habits.repairInvalidIds()
+
     suspend fun cursor(table: String): String? = withContext(dispatcher) { db.syncStateQueries.selectCursor(table).executeAsOneOrNull() }
     suspend fun setCursor(table: String, value: String) = withContext(dispatcher) { db.syncStateQueries.upsertCursor(table, value); Unit }
 

@@ -21,7 +21,6 @@ import ai.nova.core.util.TimeSource
 import ai.nova.core.util.UpdateStamp
 import kotlinx.serialization.json.JsonObject
 import kotlinx.coroutines.CoroutineDispatcher
-import java.security.MessageDigest
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
@@ -105,11 +104,41 @@ class HabitStore(
     }
 
     /** Стабильный id дневного показателя: один и тот же на всех устройствах и после выхода из аккаунта. */
-    private fun dailyId(kind: String, day: LocalDate): String {
-        val raw = "$kind|${day.toEpochDay()}"
-        val digest = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray())
-            .joinToString("") { "%02x".format(it) }.take(24)
-        return "day-$kind-$digest"
+    private fun dailyId(kind: String, day: LocalDate): String = Ids.stableId("day-$kind-${day.toEpochDay()}")
+
+    /**
+     * Лечит id, созданные ранней сборкой: она делала дневным показателям id вида «day-steps-…»,
+     * а сервер ждёт uuid и отклонял такие строки с ошибкой синтаксиса. Переименовываем их в
+     * постоянный uuid по виду и дню — тогда запись уезжает в облако и не спорит с новой за тот же день.
+     * Недопустимые надгробия просто удаляем: на сервер они всё равно не попадали.
+     */
+    suspend fun repairInvalidIds(): Int = io {
+        var fixed = 0
+        db.transaction {
+            val rows = q.selectEvery().executeAsList()
+            for (row in rows) {
+                if (Ids.isValid(row.id)) continue
+                if (row.deleted == 1L) {
+                    q.deleteById(row.id)
+                    fixed++
+                    continue
+                }
+                val target = if (row.kind in DAILY_SNAPSHOTS) {
+                    dailyId(row.kind, LocalDate.ofInstant(Instant.ofEpochMilli(row.at), zone()))
+                } else {
+                    Ids.newId()
+                }
+                val existing = q.selectById(target).executeAsOneOrNull()
+                // Если на правильном id уже есть более свежая запись, старая лишь дубль — убираем её.
+                if (existing == null || row.updated_at > existing.updated_at) {
+                    q.upsert(row.copy(id = target, dirty = 1))
+                }
+                q.deleteById(row.id)
+                fixed++
+            }
+        }
+        if (fixed > 0) changed()
+        fixed
     }
 
     private fun insertDaily(kind: String, name: String, amount: Double, day: LocalDate, at: Instant): HabitEntry {
