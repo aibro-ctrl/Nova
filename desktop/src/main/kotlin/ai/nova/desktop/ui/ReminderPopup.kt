@@ -65,15 +65,15 @@ fun ReminderPopups(c: DesktopContainer, dark: Boolean, accent: Accent, onOpen: (
         state = state,
         title = "Напоминание",
         undecorated = true,
-        // Без прозрачности: на части видеокарт Windows прозрачные окна не рисуются — напоминание должно быть видно всегда.
-        transparent = false,
+        // Прозрачный фон: видна только карточка напоминания, без тёмного прямоугольника-окна вокруг неё.
+        transparent = true,
         resizable = false,
         focusable = false,
         alwaysOnTop = true,
     ) {
         NovaTheme(dark, accent) {
             Column(
-                Modifier.fillMaxSize().background(palette.background).border(1.dp, palette.accent.copy(alpha = 0.6f)).padding(horizontal = 12.dp, vertical = 10.dp),
+                Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.Bottom),
             ) {
                 alerts.forEach { a -> AlertCard(c, a, onOpen) }

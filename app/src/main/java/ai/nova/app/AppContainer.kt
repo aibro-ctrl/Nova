@@ -46,6 +46,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * Ручное внедрение зависимостей: один объект собирает все слои.
@@ -188,20 +190,44 @@ class AppContainer(private val context: Context) {
     /** Выполнить команды, пришедшие с других устройств. Возвращает число выполненных. */
     suspend fun runPhoneCommands(): Int {
         if (auth.userId == null) return 0
-        var done = 0
-        for (command in phoneCommands.pending()) {
-            if (command.isRing) {
-                ai.nova.app.media.RingService.start(
-                    context,
-                    "Я здесь!",
-                    listOf(command.note.ifBlank { "Нова ищет телефон" }, "Коснитесь, чтобы остановить.").joinToString(". "),
-                    loud = true,
-                    flash = true,
-                )
+        return phoneCommandsMutex.withLock {
+            var done = 0
+            val handled = handledPhoneCommands()
+            for (command in phoneCommands.pending()) {
+                // Локальная отметка: если сервер не принял подтверждение (нет сети или старая отметка
+                // времени), телефон не должен звонить по той же команде на каждой синхронизации.
+                if (command.isRing && command.id !in handled) {
+                    val started = ai.nova.app.media.RingService.start(
+                        context,
+                        "Я здесь!",
+                        listOf(command.note.ifBlank { "Нова ищет телефон" }, "Коснитесь, чтобы остановить.").joinToString(". "),
+                        loud = true,
+                        flash = true,
+                    )
+                    if (started) {
+                        markPhoneCommandHandled(command.id)
+                        handled += command.id
+                    }
+                }
+                if (phoneCommands.consume(command)) done++
             }
-            if (phoneCommands.consume(command.id)) done++
+            done
         }
-        return done
+    }
+
+    private val phoneCommandsMutex = Mutex()
+
+    private fun phoneCommandPrefs() = context.getSharedPreferences("nova_phone_commands", Context.MODE_PRIVATE)
+
+    private fun handledPhoneCommands(): MutableSet<String> =
+        phoneCommandPrefs().getString(KEY_HANDLED_PHONE_COMMANDS, "").orEmpty()
+            .split('\n').filter { it.isNotBlank() }.toMutableSet()
+
+    private fun markPhoneCommandHandled(id: String) {
+        val ids = handledPhoneCommands()
+        ids += id
+        while (ids.size > KEEP_HANDLED_PHONE_COMMANDS) ids.remove(ids.first())
+        phoneCommandPrefs().edit().putString(KEY_HANDLED_PHONE_COMMANDS, ids.joinToString("\n")).apply()
     }
 
     /** Постоянный id телефона и понятное имя — так устройство видно в списке на других устройствах. */
@@ -1162,5 +1188,7 @@ class AppContainer(private val context: Context) {
          */
         const val DEFAULT_SUPABASE_URL = "https://fbhutxorvpllghxyzacl.supabase.co"
         const val DEFAULT_SUPABASE_ANON_KEY = "sb_publishable_kWlu1Ji0A4srVL9uh9_F7Q_tTpxqiIS"
+        const val KEY_HANDLED_PHONE_COMMANDS = "handled"
+        const val KEEP_HANDLED_PHONE_COMMANDS = 100
     }
 }
