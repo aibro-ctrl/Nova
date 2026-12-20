@@ -78,6 +78,11 @@ def metadata(sample_rate: int) -> bytes:
 
 
 def main() -> None:
+    # В Windows-консоли GitHub Actions stdout может быть в cp1251/cp1252, и символы вроде «…»
+    # роняют печать с UnicodeEncodeError. Явно переводим вывод в UTF-8.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
     if len(sys.argv) < 2:
         raise SystemExit("usage: prepare-nova-voice.py <target-dir>")
     target = sys.argv[1]

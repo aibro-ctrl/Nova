@@ -17,7 +17,11 @@ if (-not (Test-Path "$common/vosk-model-ru/am/final.mdl")) {
 $voice = "alena"
 $target = "$common/nova-voice/$voice"
 if (-not (Test-Path "$target/model.onnx") -or -not (Test-Path "$target/tokens.txt")) {
-  python scripts/prepare-nova-voice.py "$target"
+  $env:PYTHONIOENCODING = "utf-8"
+  $py = Get-Command python -ErrorAction SilentlyContinue
+  if (-not $py) { $py = Get-Command py -ErrorAction SilentlyContinue }
+  if (-not $py) { throw "Не найден Python для подготовки голоса $voice" }
+  & $py.Source scripts/prepare-nova-voice.py "$target"
   if ($LASTEXITCODE -ne 0) { throw "Не удалось подготовить голос $voice" }
 }
 Get-ChildItem -Recurse "$target" -Depth 1 | Select-Object -First 10 | ForEach-Object { $_.FullName }
