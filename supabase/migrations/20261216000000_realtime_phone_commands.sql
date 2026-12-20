@@ -17,6 +17,10 @@ alter table public.phone_commands
 
 do $$
 begin
+  -- В настоящем Supabase публикация уже есть; на голом PostgreSQL в CI создаём её сами.
+  if not exists (select 1 from pg_publication where pubname = 'supabase_realtime') then
+    create publication supabase_realtime;
+  end if;
   if not exists (
     select 1
       from pg_publication_tables

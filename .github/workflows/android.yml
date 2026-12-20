@@ -52,6 +52,9 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
       - uses: gradle/actions/setup-gradle@v4
       # Модель распознавания и русский «Голос Нова» вшиваются в установщик: работают сразу, без скачивания.
       - name: Speech model and voice for Windows
