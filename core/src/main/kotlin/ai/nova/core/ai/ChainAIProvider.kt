@@ -36,6 +36,10 @@ class ChainAIProvider(val providers: List<AIProvider>) : AIProvider {
                     return provider.complete(request).also { lastUsed = provider }
                 } catch (e: CancellationException) {
                     throw e
+                } catch (e: AIException.Timeout) {
+                    // Запрос мог уже дойти до провайдера и быть оплачен: не повторяем его
+                    // ни здесь, ни у следующего провайдера — иначе один сбой стоит как два.
+                    throw e
                 } catch (e: AIException) {
                     // Кратковременный сбой (сеть моргнула, сервис перегружен, лимит) — одна повторная попытка.
                     val transient = e is AIException.Network || e is AIException.RateLimited || (e is AIException.Server && e.code >= 500)

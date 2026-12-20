@@ -18,6 +18,7 @@ class RuGenderTest {
     @Test
     fun `мужское имя даёт мужской род`() {
         assertEquals(Gender.MASCULINE, Gender.of("Джарвис"))
+        assertEquals(Gender.MASCULINE, Gender.of("Соло"))
         assertEquals(Gender.MASCULINE, Gender.of("Максим"))
         assertEquals(Gender.MASCULINE, Gender.of("Игорь"))
         assertEquals(Gender.MASCULINE, Gender.of("Андрей"))
@@ -42,6 +43,10 @@ class RuGenderTest {
         assertEquals(Gender.FEMININE, Gender.ofAssistant(""))
         assertEquals(Gender.FEMININE, Gender.ofAssistant("Саша"))
         assertEquals(Gender.MASCULINE, Gender.ofAssistant("Джарвис"))
+        assertEquals(Gender.MASCULINE, Gender.ofAssistant("Соло"))
+        // Пресет главнее изменённого имени: «Нова» с любым именем остаётся женской, «Соло» — мужской.
+        assertEquals(Gender.FEMININE, Gender.ofAssistant("Александр", "female"))
+        assertEquals(Gender.MASCULINE, Gender.ofAssistant("Ася", "male"))
     }
 
     @Test

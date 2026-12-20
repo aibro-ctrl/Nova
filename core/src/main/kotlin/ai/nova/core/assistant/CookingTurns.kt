@@ -45,10 +45,12 @@ internal suspend fun AssistantEngine.cookingTurn(text: String, cfg: AssistantSet
         ai.nova.core.skills.Cuisine.ask(text)?.let { ask ->
             val found = findRecipe(ask.dish)
             if (found != null) return recipeCard(found, cfg)
-            if (ask.strong) {
+            // «Рецепт вафель» и «найди рецепт вафель» — явная просьба о рецепте, даже если он не нашёлся:
+            // говорим об этом сами, а не открываем браузер и не отвечаем «не умею».
+            if (ask.strong || text.contains("рецепт", ignoreCase = true)) {
                 return AssistantReply(
-                    "Рецепта «${ask.dish}» нет ни в заметках, ни в моей книге рецептов. Скажите «найди рецепт ${ask.dish}» — поищу в интернете, " +
-                        "или продиктуйте его заметкой: «запиши заметку рецепт ${ask.dish}: ингредиенты — …, сначала …, потом …».",
+                    "Не нашла рецепт «${ask.dish}» ни в заметках, ни в интернете. Попробуйте назвать блюдо иначе " +
+                        "или продиктуйте рецепт заметкой: «запиши заметку рецепт ${ask.dish}: ингредиенты — …, сначала …, потом …».",
                 )
             }
         }

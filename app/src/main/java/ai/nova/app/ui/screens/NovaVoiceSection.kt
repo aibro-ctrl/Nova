@@ -29,17 +29,14 @@ import ai.nova.app.ui.components.NovaField
 import ai.nova.app.ui.components.RowItem
 import ai.nova.app.ui.components.SectionLabel
 import ai.nova.app.voice.AppRestart
-import ai.nova.app.voice.NovaVoice
 import ai.nova.app.voice.NovaVoiceModels
-import ai.nova.app.voice.VoiceFamily
-import ai.nova.core.nlp.Gender
 import ai.nova.core.voice.Stress
 import kotlinx.coroutines.launch
 import ai.nova.app.ui.components.captionStyle
 
 /**
  * «Кто говорит»: встроенный «Голос Нова» (одинаково по-русски на любом телефоне)
- * или синтезатор телефона. Встроенные голоса скачиваются один раз (~65 МБ каждый).
+ * или синтезатор телефона. Встроенные голоса скачиваются один раз (~65 МБ модель + общий словарь ~10 МБ).
  */
 @Composable
 fun NovaVoiceSection(c: AppContainer) {
@@ -63,7 +60,7 @@ fun NovaVoiceSection(c: AppContainer) {
     }
 
     // Род имени ассистента решает, какие голоса предлагать: мужское имя — мужские голоса, женское — женские.
-    val gender = Gender.ofAssistant(s.assistantName)
+    val gender = s.assistantGenderValue
     val voices = c.novaVoiceModels.forGender(gender)
 
     /** Выбор голоса: скачать, озвучить образец, а если его словарь не загрузить в этот процесс — предложить перезапуск. */
@@ -124,26 +121,25 @@ fun NovaVoiceSection(c: AppContainer) {
     SectionLabel("Голоса")
     Group { VoiceRows(voices) }
     Hint(
-        "Голоса подбираются под имя ассистента: имя «Нова» или любое женское — женские голоса, мужское имя — мужские. " +
-            "Чтобы список изменился, поменяйте имя выше.",
+        if (gender.isMasculine) "Для пресета «Соло» — только мужские голоса. Своё имя род голосов не меняет."
+        else "Для пресета «Нова» — только женские голоса. Своё имя род голосов не меняет.",
     )
     Hint("Модели любительские, тембры разные — послушайте несколько.")
     // Голос другого рода может звучать, пока подходящий не скачан — об этом честно говорим.
     val actual = c.novaVoiceModels.voice(c.novaVoiceModels.effectiveFor(s.novaVoice, gender))
     if (c.novaVoiceModels.isReady(actual.id) && !c.novaVoiceModels.matches(actual.id, gender)) {
         Hint(
-            "Сейчас звучит «${actual.title}» — ${actual.gender.label} голос при имени «${s.assistantName}». " +
+            "Сейчас звучит «${actual.title}» — ${actual.gender.label} голос, хотя выбран другой пресет. " +
                 "Скачайте голос нужного рода выше, и он заменит его сам.",
         )
     }
     Hint(
         "Голоса скачиваются один раз и проверяются по контрольной сумме, после чего работают без интернета: " +
-            "текст ответов никуда не отправляется. Лицензии: Apache-2.0, Денис и Дмитрий — CC0, Ирина — датасет RHVoice, " +
-            "Руслан — только некоммерческое использование.",
+            "текст ответов никуда не отправляется. Все голоса — Apache-2.0 (rraaww/ru_piper и mitrokun/espeak-ng-data).",
     )
 
-    // Свои ударения видны, когда говорит голос, который их понимает: остальным знак ударения мешает.
-    if (NovaVoice.processFamily == VoiceFamily.NOVA || (NovaVoice.processFamily == null && actual.family == VoiceFamily.NOVA)) {
+    // Все голоса Нова понимают ударения: словарь у них общий.
+    run {
         SectionLabel("Свои ударения")
         var stress by remember(s.speechStress) { mutableStateOf(s.speechStress) }
         Group {

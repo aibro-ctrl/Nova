@@ -67,7 +67,10 @@ data class RecipeIngredient(
                 // «500 г — мясо»: количество слева, название справа.
                 if (head != null) return head.copy(name = tail.ifBlank { head.name })
                 val right = tailAmount(tail)
-                return RecipeIngredient(left, right?.quantity, right?.unit, right?.note)
+                // «соль, перец — по вкусу», «масло — для жарки», «соль — щепотка»: справа не количество,
+                // а уточнение. Раньше оно терялось, и в карточке оставалось просто «соль, перец».
+                val note = right?.note ?: tail.trim().trim('(', ')').takeIf { it.isNotBlank() && !it.any { c -> c.isDigit() } }
+                return RecipeIngredient(left, right?.quantity, right?.unit, note)
             }
             return measureFirst(raw) ?: plain(raw)
         }

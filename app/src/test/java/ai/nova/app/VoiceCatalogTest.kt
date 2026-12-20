@@ -7,28 +7,41 @@ import ai.nova.core.voice.Stress
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
-import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * Каталог голосов: словарь произношения — часть пакета голоса, версии закреплены, а по ключу процесса
- * видно, когда нужен перезапуск.
+ * Каталог голосов: у всех один новый словарь произношения, версии закреплены, а по ключу процесса
+ * видно, когда нужен перезапуск. Старого классического словаря Piper в каталоге больше нет.
  */
 class VoiceCatalogTest {
 
     private val pinned = Regex("""(resolve|/espeak-ng-data)/[0-9a-f]{7,40}/|/espeak-ng-data/[0-9a-f]{40}/""")
 
     @Test
-    fun `у новых голосов свой словарь, у классических его нет`() {
+    fun `все голоса на новом словаре с ударениями`() {
         for (v in NovaVoiceModels.VOICES) {
-            when (v.family) {
-                VoiceFamily.NOVA -> {
-                    assertEquals(NovaVoiceModels.NOVA_DICT_V1, v.dict, "голос ${v.id}: словарь должен быть закреплён за голосом")
-                    assertTrue(v.dict!!.files.isNotEmpty(), "голос ${v.id}: пустой словарь")
-                }
-                VoiceFamily.PIPER -> assertNull(v.dict, "голос ${v.id}: словарь лежит в архиве")
-            }
+            assertEquals(VoiceFamily.NOVA, v.family, "голос ${v.id}")
+            assertEquals(NovaVoiceModels.NOVA_DICT_V1, v.dict, "голос ${v.id}: словарь должен быть закреплён за голосом")
+            assertTrue(v.dict!!.files.isNotEmpty(), "голос ${v.id}: пустой словарь")
         }
+    }
+
+    @Test
+    fun `старые голоса убраны, а Катя осталась`() {
+        val ids = NovaVoiceModels.VOICES.map { it.id }.toSet()
+        assertTrue("katya" in ids, "Катя должна остаться в каталоге")
+        for (old in listOf("irina", "denis", "dmitri", "ruslan")) {
+            assertTrue(old !in ids, "старого голоса $old не должно быть в каталоге")
+        }
+    }
+
+    @Test
+    fun `добавлены новые голоса для нового словаря`() {
+        val ids = NovaVoiceModels.VOICES.map { it.id }.toSet()
+        assertTrue(ids.containsAll(listOf("maria", "natalya", "pavel", "maksim", "ivan")), ids.toString())
+        assertTrue("anton" !in ids, "Антон убран как неудачный голос")
+        assertEquals("pavel", NovaVoiceModels.defaultIdFor(ai.nova.core.nlp.Gender.MASCULINE))
+        assertEquals(NovaVoiceModels.DEFAULT, NovaVoiceModels.defaultIdFor(ai.nova.core.nlp.Gender.FEMININE))
     }
 
     @Test
@@ -62,15 +75,13 @@ class VoiceCatalogTest {
     }
 
     @Test
-    fun `ключ процесса различает семейство и версию словаря`() {
-        val nova = NovaVoiceModels.VOICES.filter { it.family == VoiceFamily.NOVA }
-        val piper = NovaVoiceModels.VOICES.filter { it.family == VoiceFamily.PIPER }
-        assertTrue(nova.map { it.catalogKey }.distinct().size == 1, "голоса на одном словаре — один процесс")
-        assertTrue(piper.all { it.catalogKey == VoiceProcessKey.PIPER }, "классические голоса делят свой словарь")
-        assertNotEquals(nova.first().catalogKey, piper.first().catalogKey, "разные семейства — нужен перезапуск")
+    fun `ключ процесса различает версию словаря`() {
+        val keys = NovaVoiceModels.VOICES.map { it.catalogKey }.distinct()
+        assertEquals(1, keys.size, "все голоса на одном словаре — один процесс")
+        assertEquals(VoiceProcessKey(VoiceFamily.NOVA, NovaVoiceModels.NOVA_DICT_VERSION), keys.single())
         val next = VoiceProcessKey(VoiceFamily.NOVA, "v2")
-        assertNotEquals(nova.first().catalogKey, next, "другая версия словаря — тоже перезапуск")
-        assertNotEquals(VoiceProcessKey(VoiceFamily.NOVA, null), nova.first().catalogKey, "голос без словаря не равен голосу со словарём")
+        assertNotEquals(keys.single(), next, "другая версия словаря — тоже перезапуск")
+        assertNotEquals(VoiceProcessKey(VoiceFamily.NOVA, null), keys.single(), "голос без словаря не равен голосу со словарём")
     }
 
     @Test

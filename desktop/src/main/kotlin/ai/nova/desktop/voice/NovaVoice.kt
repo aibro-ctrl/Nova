@@ -24,7 +24,6 @@ import java.net.URL
 import java.security.MessageDigest
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.TimeUnit
-import java.util.zip.ZipInputStream
 import javax.sound.sampled.AudioFormat
 import javax.sound.sampled.SourceDataLine
 
@@ -32,14 +31,13 @@ import javax.sound.sampled.SourceDataLine
  * «Голос Нова» на компьютере — тот же офлайн-синтез русской речи, что на телефоне (sherpa-onnx + Piper VITS).
  * Не зависит от голосов Windows: русский звучит по-русски, даже если в системе только английские голоса.
  *
- * Два поколения голосов. Классические ([Family.PIPER]) приходят одним архивом из служебного релиза voices-v1.
- * Новые ([Family.NOVA]) собираются здесь же из закреплённых файлов: модель с HuggingFace, словарь
+ * Голоса ([Family.NOVA]) собираются здесь же из закреплённых файлов: модель с HuggingFace, словарь
  * произношения mitrokun/espeak-ng-data, базовые файлы espeak из ресурсов приложения; `tokens.txt` и
  * метаданные sherpa-onnx дописываются при установке. Всё проверяется по sha256 — подменённый или
- * повреждённый файл не установится.
+ * повреждённый файл не установится. Старого классического словаря Piper больше нет.
  */
 class NovaVoice(private val dataDir: File) {
-    enum class Family { PIPER, NOVA }
+    enum class Family { NOVA }
 
     /** Файл голоса или словаря на сервере: адрес закреплён за версией, сумма известна заранее. */
     data class RemoteFile(val url: String, val sha256: String, val bytes: Long, val name: String = url.substringAfterLast('/'))
@@ -58,18 +56,14 @@ class NovaVoice(private val dataDir: File) {
         val title: String,
         val subtitle: String,
         val family: Family,
-        /** Для PIPER — один zip; для NOVA — .onnx и .onnx.json. */
+        /** Модель .onnx и её .onnx.json. */
         val files: List<RemoteFile>,
         /** Словарь произношения нового поколения: скачивается и остаётся в пакете голоса. */
         val dict: VoiceDict? = null,
     ) {
         /** Сколько скачать (без словаря — он качается один раз на версию и общий для голосов этой версии). */
         val bytes: Long get() = files.sumOf { it.bytes }
-        val folder get() = "vits-piper-ru_RU-$id-medium"
-        val modelFile get() = if (family == Family.PIPER) "ru_RU-$id-medium.onnx" else "model.onnx"
-        /** Адрес и сумма первого файла — для совместимости с прежним каталогом. */
-        val url get() = files.first().url
-        val sha256 get() = files.first().sha256
+        val modelFile get() = "model.onnx"
     }
 
     sealed interface State {
@@ -103,32 +97,40 @@ class NovaVoice(private val dataDir: File) {
 
     fun voice(id: String): Voice = VOICES.firstOrNull { it.id == id } ?: VOICES.first { it.id == DEFAULT }
 
-    /** Каталог с моделью: у классических — внутри распакованного архива, у новых — корень голоса. */
+    /** Голос из текущего каталога; старые id (denis, irina…) считаются убранными. */
+    fun isKnown(id: String): Boolean = VOICES.any { it.id == id }
+
+    /** Каталог с моделью голоса. */
     fun dir(id: String): File? {
         val v = voice(id)
         return listOfNotNull(bundledRoot(), downloadedRoot)
-            .map { base -> if (v.family == Family.PIPER) File(File(base, v.id), v.folder) else File(base, v.id) }
+            .map { base -> File(base, v.id) }
             .firstOrNull { complete(it, v) }
     }
 
     private fun complete(d: File, v: Voice): Boolean {
         if (!File(d, v.modelFile).isFile || !File(d, "tokens.txt").isFile) return false
         val data = File(d, DATA)
-        return when (v.family) {
-            Family.PIPER -> data.isDirectory
-            // У нового голоса словарь лежит в его пакете: без него он не заговорит.
-            Family.NOVA -> BASE_FILES.all { File(data, it).isFile } && File(data, MARKER).isFile
-        }
+        // Словарь лежит в пакете голоса: без него он не заговорит.
+        return BASE_FILES.all { File(data, it).isFile } && File(data, MARKER).isFile
     }
 
     fun isReady(id: String): Boolean {
+        if (!isKnown(id)) return false
         val v = voice(id)
         if (File(File(downloadedRoot, v.id), INCOMPLETE).exists()) return false
         return dir(id) != null
     }
 
-    /** Выбранный голос, а если его нет — любой готовый (обычно вшитый). */
-    fun effective(id: String): String = if (isReady(id)) id else VOICES.firstOrNull { isReady(it.id) }?.id ?: id
+    /** Выбранный голос, а если его нет — любой готовый (обычно вшитый), иначе голос по умолчанию. */
+    fun effective(id: String): String = if (isReady(id)) id else VOICES.firstOrNull { isReady(it.id) }?.id ?: DEFAULT
+
+    /** Удалить папки голосов, которых больше нет в каталоге (освобождает место после старых версий). */
+    fun pruneRetired() {
+        downloadedRoot.listFiles().orEmpty()
+            .filter { it.isDirectory && it.name !in VOICES.map { v -> v.id } && !it.name.startsWith("dict") }
+            .forEach { it.deleteRecursively() }
+    }
 
     /** Голоса нужного рода — как в мобильной версии: имя «Джарвис» даёт мужской голос, «Нова» — женский. */
     fun forGender(gender: Gender): List<Voice> {
@@ -176,12 +178,8 @@ class NovaVoice(private val dataDir: File) {
             state.value = State.Installing
             target.deleteRecursively(); target.mkdirs()
             File(target, INCOMPLETE).createNewFile()
-            if (v.family == Family.PIPER) {
-                unzip(parts.single().second, target)
-            } else {
-                installNova(v, parts.associate { it.first.name to it.second }, target)
-                packageDict(v, target)
-            }
+            installNova(v, parts.associate { it.first.name to it.second }, target)
+            packageDict(v, target)
             File(target, INCOMPLETE).delete()
             parts.forEach { it.second.delete() }
             if (!isReady(v.id)) error("голос не распаковался")
@@ -257,12 +255,14 @@ class NovaVoice(private val dataDir: File) {
         val end = ShortArray(0)
         val producer = Thread({
             try {
-                for (s in parts) {
-                    if (stopped) break
+                val pause = ShortArray(rate * 90 / 1000)
+                parts.forEachIndexed { index, s ->
+                    if (stopped) return@forEachIndexed
                     // Знак ударения не подставляем: espeak-ng модели его не понимает (см. tokens.txt).
-                    val audio = runCatching { tts.generate(s, 0, speed.coerceIn(0.5f, 2f)) }.getOrNull() ?: continue
+                    val audio = runCatching { tts.generate(s, 0, speed.coerceIn(0.85f, 1.25f)) }.getOrNull() ?: return@forEachIndexed
                     val pcm = toPcm(audio.samples)
                     while (!stopped && !queue.offer(pcm, 100, TimeUnit.MILLISECONDS)) Unit
+                    if (index < parts.lastIndex) while (!stopped && !queue.offer(pause, 100, TimeUnit.MILLISECONDS)) Unit
                 }
             } finally {
                 while (!queue.offer(end, 100, TimeUnit.MILLISECONDS)) { if (stopped) { queue.clear() } }
@@ -381,10 +381,10 @@ class NovaVoice(private val dataDir: File) {
         for (v in VOICES) {
             val dict = v.dict ?: continue
             val d = listOfNotNull(bundledRoot(), downloadedRoot)
-                .map { base -> if (v.family == Family.PIPER) File(File(base, v.id), v.folder) else File(base, v.id) }
+                .map { base -> File(base, v.id) }
                 .firstOrNull { File(it, v.modelFile).isFile && File(it, "tokens.txt").isFile }
                 ?: continue
-            if (v.family != Family.NOVA || File(d, MARKER).isFile) continue
+            if (File(File(d, DATA), MARKER).isFile) continue
             if (!cacheReady(dict)) continue
             packageDict(v, d)
             Logger.i(TAG, "Словарь ${dict.version} разложен в пакет голоса ${v.id}")
@@ -487,26 +487,8 @@ class NovaVoice(private val dataDir: File) {
         return md.digest().joinToString("") { "%02x".format(it) }
     }
 
-    private fun unzip(zip: File, target: File) {
-        val base = target.canonicalPath + File.separator
-        ZipInputStream(zip.inputStream().buffered(BUFFER)).use { z ->
-            while (true) {
-                val e = z.nextEntry ?: break
-                val out = File(target, e.name)
-                // Защита от zip slip: только внутри папки голоса.
-                if (!out.canonicalPath.startsWith(base)) error("некорректный архив")
-                if (e.isDirectory) out.mkdirs() else {
-                    out.parentFile?.mkdirs()
-                    FileOutputStream(out).use { z.copyTo(it, BUFFER) }
-                }
-            }
-        }
-    }
-
     companion object {
         private const val TAG = "NovaVoice"
-        private const val REPO = "Lucky2356/loli_ai"
-        private const val RELEASE = "voices-v1"
         private const val INCOMPLETE = ".incomplete"
         private const val BUFFER = 64 * 1024
         private const val ESPEAK_BASE = "espeak-base"
@@ -543,34 +525,28 @@ class NovaVoice(private val dataDir: File) {
             listOf(RemoteFile("$HF/$file.onnx", onnxSha, onnxBytes), RemoteFile("$HF/$file.onnx.json", jsonSha, jsonBytes)),
             dict = NOVA_DICT_V1,
         )
-        private fun piper(id: String, title: String, subtitle: String, sha: String, bytes: Long) = Voice(
-            id, title, subtitle, Family.PIPER,
-            listOf(RemoteFile("https://github.com/$REPO/releases/download/$RELEASE/loli-voice-ru-$id.zip", sha, bytes)),
-        )
-
         /**
          * Голос по умолчанию — женский, как на телефоне: при первом запуске ассистента зовут «Нова»,
          * и он говорит о себе в женском роде. «Алёна» — лучший по замеру на телефоне.
-         * Если новый голос ещё не скачан, [effective] возьмёт вшитый классический.
          */
         const val DEFAULT = "alena"
 
         /**
-         * Сначала второе поколение (словарь с ударениями и мягкими согласными), затем классические голоса Piper.
-         * Порядок внутри семейства — по качеству на замере; у новых указано, на скольких записях обучена модель.
+         * Порядок — по качеству и объёму обучающих данных: сначала проверенные голоса, затем остальные.
+         * Словарь у всех один — с ударениями и мягкими согласными.
          */
         val VOICES = listOf(
             nova("alena", "Алёна", "Женский, спокойный", "ru_RU-sova200-medium", "f8f16aa1f69ea7086d5fb65b3028ec17542099475f8103f30c0b0a6fb8b8ac2f", 63_516_201, JSON_166, 5074),
             nova("katya", "Катя", "Женский, низкий", "ru_RU-kat580-medium", "7d5de54a44bd6df461d1abf3a3c2ca9f31ad1eda7207112b29b399a4487205dc", 63_516_201, JSON_166, 5074),
-            nova("liza", "Лиза", "Женский, высокий", "ru_RU-april682-medium", "e30fded29ef13aac1fffc4587e1c86c8401395ece7a0030494c94b572604ed79", 63_516_201, JSON_166, 5074),
-            nova("anton", "Антон", "Мужской, ровный", "ru_RU-sushkov_v4-medium", "5f0a226b4069a7c70fcbc01db9eb24ae5a791915e5d4b4e0af610d4c2e76e9b6", 63_516_050, "51233e4c28e81a105070c1282e1b65e1753193881aebf7cfddfa35696b31769b", 4897),
+            nova("vera", "Вера", "Женский, мягкий", "ru_RU-terra5871-medium", "edf8010bf52550896347b074eaee969dc8efec72cf116cdb10db7d54a84473e8", 63_516_050, JSON_161, 4896),
+            nova("maria", "Мария", "Женский, тёплый", "ru_RU-mari-medium_epoch5699", "8f1b7a19d42d564f7e4951bf828a9e910d85e8f9e78cb495b31db9f29f580112", 63_516_201, "ebb1740b93370d90a74587a38b4827958522497ad026849339f9d1e414f965e9", 4897),
+            nova("natalya", "Наталья", "Женский, высокий", "ru_RU-fr6800-medium", "d8db51ae6100fa11e65dbac14da414478d12d87d5c6feef1a3cb26757aa477b0", 63_516_201, "12a476634183d3257f36484fa9d113225847b30ea8f537a72d9ad30fcccadaf6", 5047),
+            nova("liza", "Лиза", "Женский, звонкий", "ru_RU-april682-medium", "e30fded29ef13aac1fffc4587e1c86c8401395ece7a0030494c94b572604ed79", 63_516_201, JSON_166, 5074),
+            nova("pavel", "Павел", "Мужской, низкий", "ru_RU-pvo240-medium", "b35a9b2f38315d963b9905af0c471c40c78891c7bffc0cab8c9656cdb377f74f", 63_516_201, JSON_166, 5074),
             nova("gleb", "Глеб", "Мужской, низкий", "ru_RU-nara426-medium", "a312f04cab83449fad0b92a8ec4b50271be264dc28568f34a58a86431b691a09", 63_516_201, JSON_166, 5074),
             nova("igor", "Игорь", "Мужской, мягкий", "ru_RU-igm3804-medium", "083551f346303f76872eb5f1d324683ee6aa4e948f6cc28526a6c35aa60abb63", 63_516_201, JSON_161, 4896),
-            piper("irina", "Ирина", "Женский", "7f8b6410559edad2dcfab7fa4813f0c4a09b12748edbe584397b6b5fc62a9782", 67_404_557),
-            piper("denis", "Денис", "Мужской", "8bcfc5cea11b0d943d03f6b4d4da0eacf8b5ec2af5c35ff021a03c65b16c2138", 67_424_164),
-            piper("dmitri", "Дмитрий", "Мужской", "bc5dedfdd158fed88391db3645fe13a4e93eebfb6bb2ab238b13ce9bd52bc52d", 67_424_225),
-            piper("ruslan", "Руслан", "Мужской", "ac37cb0ce13b7ad0d4f11075262d51c312d9b0956f0f9014adad078deff84120", 67_425_668),
-            piper("vera", "Вера", "Женский, мягкий", "0377eed609a475c7e7bdc3bb5e2385afface9f11faed13f66b808424eb271d4c", 67_434_356),
+            nova("maksim", "Максим", "Мужской, спокойный", "ru_RU-dict-medium_epoch3874", "86913b1f9a78a99175189bbcf04b0b999e280fb7655b5b45e809fd609679e3a2", 63_516_201, "ec4c3e610d6083c0654ec13ef00e23062dd81a425e267153d56efc00dc981106", 4897),
+            nova("ivan", "Иван", "Мужской, сдержанный", "ru_RU-igm3602-medium", "926c27ef7fcd32025eb58c70135e5a19943a06e0c74964f554608d9738a1b715", 63_516_201, JSON_161, 4896),
         )
 
         /** Делит текст на фразы, как на телефоне: первая звучит почти сразу. */

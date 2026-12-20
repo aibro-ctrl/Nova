@@ -16,6 +16,7 @@ internal suspend fun ActionExecutor.createTask(
         val zone = time.zone()
         val now = time.now()
     val t = tasks.create(action.title, action.details, action.dueDate, action.dueTime)
+    ctx.lastWrite = LastWrite(WriteKind.TASK, at = time.now())
     val due = t.dueDate?.let { d -> " на ${RuFormat.dateFull(d, today).removePrefix("в ")}" + (t.dueTime?.let { " в ${RuFormat.time(it)}" } ?: "") } ?: ""
     // Задача со временем — напоминание к сроку, чтобы она не прошла незамеченной.
     val alarm = TaskReminders.schedule(t, reminders, scheduler, time.zone(), time.now())
@@ -91,6 +92,7 @@ internal suspend fun ActionExecutor.createReminder(
         val zone = time.zone()
         val now = time.now()
     val reminder = reminders.create(action.text, action.triggerAt, action.recurrence, zone.id)
+    ctx.lastWrite = LastWrite(WriteKind.REMINDER, at = time.now())
     scheduler.schedule(reminder)
     if (action.persistent) onPersistentReminder(reminder.id)
     if (action.critical) onCriticalReminder(reminder.id)

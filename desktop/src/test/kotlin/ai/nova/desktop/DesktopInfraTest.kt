@@ -265,11 +265,11 @@ class DesktopInfraTest {
     @Test fun newSettingsSurviveRestart() {
         val file = File(dir, "settings.properties")
         val s = DesktopSettings(file)
-        s.update { it.copy(voiceMode = "windows", novaVoice = "irina", novaSpeed = 120, accent = "teal", reminderPopup = false, reminderSound = false) }
+        s.update { it.copy(voiceMode = "windows", novaVoice = "katya", novaSpeed = 120, accent = "teal", reminderPopup = false, reminderSound = false) }
         s.flush()
         val v = DesktopSettings(file).value
         assertEquals("windows", v.voiceMode)
-        assertEquals("irina", v.novaVoice)
+        assertEquals("katya", v.novaVoice)
         assertEquals(120, v.novaSpeed)
         assertEquals("teal", v.accent)
         assertFalse(v.reminderPopup)

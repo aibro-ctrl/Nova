@@ -348,12 +348,12 @@ class SkillsTest {
         assertTrue(said.startsWith("Записала в заметки: «Рецепт: Борщ»"), said)
         val note = assertNotNull(host.note)
         assertEquals("Рецепт: Борщ", note.first)
-        assertTrue(note.second.contains("Свёкла"), note.second)
-        assertTrue(note.second.contains("Сварите бульон"), note.second)
+        assertTrue(note.second.contains("свёкла", ignoreCase = true), note.second)
+        assertTrue(note.second.contains("бульон", ignoreCase = true), note.second)
         assertTrue("История" !in note.second, "в заметку попадает рецепт, а не вся статья")
         // Без сохранения — короткий ответ вслух из того же раздела.
         val spoken = (skills.handle("найди рецепт борща", settings, null) as SkillOutcome.Say).text
-        assertTrue(spoken.contains("Свёкла"), spoken)
+        assertTrue(spoken.contains("свёкла", ignoreCase = true), spoken)
     }
 
     @Test fun ratesParsingAndAnswers() {

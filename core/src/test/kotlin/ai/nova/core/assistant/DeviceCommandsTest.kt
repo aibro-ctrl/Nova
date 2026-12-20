@@ -160,6 +160,7 @@ class DeviceCommandsTest {
         assertEquals(DeviceCommand.Camera(ocr = true), device("прочитай текст"))
         assertEquals(DeviceCommand.Camera(ocr = true), device("что здесь написано"))
         assertEquals(DeviceCommand.Camera(ocr = true), device("распознай текст с фото"))
+        assertEquals(DeviceCommand.Camera(ocr = true), device("переведи текст с фото"))
         // Обычное фото и перевод текста распознаванием не считаются.
         assertEquals(DeviceCommand.Camera(), device("сделай фото"))
         assertEquals(DeviceCommand.OpenUrl("https://habr.com"), device("открой сайт habr.com"))

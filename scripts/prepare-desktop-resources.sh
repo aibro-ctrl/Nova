@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Ресурсы, которые вшиваются в установщики для Linux (desktop/resources/common):
 #  - vosk-model-ru — распознавание русской речи без интернета;
-#  - nova-voice/<id> — встроенный русский «Голос Нова» (Piper VITS для sherpa-onnx), тот же, что на телефоне.
+#  - nova-voice/alena — встроенный русский «Голос Нова» (Piper VITS + словарь с ударениями), как на телефоне.
 # Тот же набор, что для Windows (scripts/prepare-desktop-resources.ps1): пакет ставится — и всё работает,
 # без скачивания моделей при первом запуске.
 set -euo pipefail
@@ -23,25 +23,12 @@ if [ ! -f "$COMMON/vosk-model-ru/am/final.mdl" ]; then
   trap - EXIT
 fi
 
-VOICE="denis"
-SHA="8bcfc5cea11b0d943d03f6b4d4da0eacf8b5ec2af5c35ff021a03c65b16c2138"
+VOICE="alena"
 TARGET="$COMMON/nova-voice/$VOICE"
-if [ ! -f "$TARGET/vits-piper-ru_RU-$VOICE-medium/tokens.txt" ]; then
-  TMP="$(mktemp -d)"
-  trap 'rm -rf "$TMP"' EXIT
-  echo "Скачиваю голос $VOICE…"
-  curl -fL --retry 5 --retry-delay 5 --connect-timeout 30 \
-    -o "$TMP/voice.zip" "https://github.com/Lucky2356/loli_ai/releases/download/voices-v1/loli-voice-ru-$VOICE.zip"
-  ACTUAL="$(sha256sum "$TMP/voice.zip" | cut -d' ' -f1)"
-  if [ "$ACTUAL" != "$SHA" ]; then
-    echo "Голос $VOICE повреждён: $ACTUAL" >&2
-    exit 1
-  fi
-  mkdir -p "$TARGET"
-  unzip -q "$TMP/voice.zip" -d "$TARGET"
-  rm -rf "$TMP"
-  trap - EXIT
+if [ ! -f "$TARGET/model.onnx" ] || [ ! -f "$TARGET/tokens.txt" ]; then
+  python3 "$ROOT/scripts/prepare-nova-voice.py" "$TARGET"
 fi
 
 ls "$COMMON/vosk-model-ru/am/final.mdl"
-ls "$TARGET/vits-piper-ru_RU-$VOICE-medium/tokens.txt"
+ls "$TARGET/model.onnx"
+ls "$TARGET/espeak-ng-data/.nova-dict"

@@ -411,9 +411,13 @@ class VoiceController(
             val queue = Channel<String>(Channel.UNLIMITED)
             val raw = StringBuilder()
             val speaker = if (willSpeak) launch {
-                // Пока Нова говорит, её можно перебить словом «стоп» (если микрофон не занят фоновой службой — та ловит «стоп» сама).
-                val watcher = stopWatcher?.takeIf { !wakeHoldsMic.value }?.let { w ->
+                // Пока Нова говорит, её можно перебить голосом или словом «стоп». Фоновый wake word
+                // на время ответа отдаёт микрофон (или отдаст его в ближайшие миллисекунды), поэтому
+                // не отказываемся от слушателя из-за wakeHoldsMic, а ждём освобождения микрофона.
+                val watcher = stopWatcher?.let { w ->
                     launch {
+                        if (wakeHoldsMic.value) withTimeoutOrNull(1_500) { wakeHoldsMic.first { !it } }
+                        if (wakeHoldsMic.value) return@launch
                         val why = w(settings.value.bargeIn, settings.value.assistantName)
                         ai.nova.core.util.Logger.i(TAG, "перебивание: $why")
                         when (why) {
@@ -535,7 +539,7 @@ class VoiceController(
      * и уходят в озвучку на лету, приходили как есть — «мужской голос» Джарвиса говорил «записала».
      */
     private fun gendered(text: String): String =
-        if (ai.nova.core.nlp.Gender.ofAssistant(settings.value.assistantName).isMasculine)
+        if (settings.value.assistantGenderValue.isMasculine)
             ai.nova.core.nlp.RuGender.masculine(text) else text
 
     companion object {

@@ -14,6 +14,7 @@ import ai.nova.core.util.Logger
 import ai.nova.core.util.TimeSource
 import io.ktor.client.HttpClient
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import java.time.Duration
 
 /** Ответ навыка. */
@@ -61,6 +62,7 @@ class Skills(
     internal val ratesService = http?.let(::RatesService)
     internal val newsService = http?.let(::NewsService)
     internal val wikiService = http?.let(::WikiService)
+    internal val webRecipes = http?.let(::WebRecipeSearch)
     internal val radioCatalog = RadioCatalog(http)
     internal val musicSearch = MusicSearch(http)
     internal val reverseGeo = http?.let(::ReverseGeoService)
@@ -107,6 +109,7 @@ class Skills(
     internal var stations: List<RadioStation> = emptyList()
     internal var stationIndex = 0
     internal var lastTale: String? = null
+    internal var lastTaleRequest: Tales.Request? = null
     internal var lastFact: String? = null
     /** Последний «живой» ответ (погода, курс, новости, сказка) — для «а завтра?», «а евро?», «ещё». */
     internal var lastSkill: SkillCommand? = null
@@ -260,9 +263,39 @@ class Skills(
                 lastSkillAt = time.now()
                 SkillOutcome.Say(NewsService.answer(lastNewsTitle, next, from = from))
             }
-            is SkillCommand.Tale -> { lastSkillAt = time.now(); tale(Tales.Request(null, false), cfg, ai) }
+            is SkillCommand.Tale -> { lastSkillAt = time.now(); moreTale(cfg, ai) }
             else -> null
         }
+    }
+
+    /** «Расскажи ещё» после сказки: продолжаем ту же тему или рассказываем другую сказку. */
+    internal suspend fun moreTale(cfg: AssistantSettings, ai: SkillAi?): SkillOutcome {
+        val prev = lastTaleRequest
+        val about = prev?.about
+        // Если есть модель — просим именно продолжение истории про того же героя.
+        if (ai != null && about != null) {
+            val out = ai(
+                "Ты добрая рассказчица сказок. Продолжи сказку про $about новым коротким эпизодом (2–4 предложения), " +
+                    "сохрани героев и добрый тон, без страшных сцен. Только текст продолжения. ${cfg.persona.personality.skillStyle}",
+                "Продолжение сказки про $about.",
+                700,
+            )
+            if (!out.isNullOrBlank()) {
+                lastTaleRequest = prev
+                return SkillOutcome.Say(out.trim())
+            }
+        }
+        // Без модели — другая сказка про того же героя, если такая есть в сборнике.
+        if (about != null) {
+            val same = Tales.related(about, lastTale)
+            if (same.isNotEmpty()) {
+                val t = same.random()
+                lastTale = t.title
+                lastTaleRequest = Tales.Request(about, false)
+                return SkillOutcome.Say("«${t.title}». ${t.text}")
+            }
+        }
+        return tale(Tales.Request(null, false), cfg, ai)
     }
 
     // ------------------------------------------------------------------ Продолжение разговора
@@ -533,9 +566,38 @@ class Skills(
      */
     suspend fun recipe(dish: String): KitchenRecipe? {
         Cuisine.book(dish)?.let { return it }
-        val wiki = wikiService ?: return null
-        val article = orNull { wiki.recipe(dish) } ?: return null
-        return Cuisine.fromText(article.title, article.extract)
+        val wiki = wikiService
+        val web = webRecipes
+        if (wiki == null && web == null) return null
+        // Википедия/Викиучебник и поиск по рецептным сайтам идут параллельно: что первым дало
+        // полноценный рецепт — то и показываем. Не ждём медленный источник, если быстрый уже ответил.
+        return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            kotlinx.coroutines.coroutineScope {
+            val result = kotlinx.coroutines.CompletableDeferred<KitchenRecipe?>()
+            val left = java.util.concurrent.atomic.AtomicInteger(2)
+            fun finish(r: KitchenRecipe?) {
+                if (r != null) result.complete(r)
+                else if (left.decrementAndGet() == 0) result.complete(null)
+            }
+            val jobs = listOf(
+                launch {
+                    val r = orNull { kotlinx.coroutines.withTimeoutOrNull(RECIPE_WEB_TIMEOUT_MS) { web?.find(dish) } }
+                    finish(r)
+                },
+                launch {
+                    val r = orNull {
+                        kotlinx.coroutines.withTimeoutOrNull(RECIPE_WIKI_TIMEOUT_MS) {
+                            wiki?.recipe(dish)?.let { article -> Cuisine.fromText(article.title, article.extract) }
+                        }
+                    }
+                    finish(r)
+                },
+            )
+            val found = kotlinx.coroutines.withTimeoutOrNull(RECIPE_TIMEOUT_MS) { result.await() }
+            jobs.forEach { it.cancel() }
+            found
+            }
+        }
     }
 
     /** Как runCatching, но отмену корутины не глотает. */
@@ -573,7 +635,10 @@ class Skills(
     // ------------------------------------------------------------------ Погода
 
     internal val FOLLOW_UP = Regex("""^(?:а|и|ну а|а если|а как)\s+(?:насчет\s+|на счет\s+|что\s+)?""")
-    internal val MORE = Regex("""^(?:а\s+)?(?:давай\s+)?(?:ещ[её]|еще|дальше|следующие|другую|другие)(?:\s+(?:одну|один|новости|сказку|разок|пожалуйста|давай))?$""")
+    internal val MORE = Regex(
+        """^(?:а\s+)?(?:(?:расскажи|расскажите|скажи|скажите|давай|давайте|ну|пожалуйста)\s+)*""" +
+            """(?:ещ[её]|еще|дальше|следующие|другую|другие)(?:\s+(?:одну|один|новости|сказку|историю|рассказ|разок|пожалуйста|давай|мне|нам))*$""",
+    )
     internal val RADIO_NEXT = Regex("""^(?:дальше|следующ\S*|переключи|другую|другая|давай другую|не то)(?:\s+(?:станци\S*|волн\S*|радио))?$""")
 
     internal fun pretty(s: String): String = s.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
@@ -581,6 +646,7 @@ class Skills(
     // ------------------------------------------------------------------ Поздравления
 
     internal suspend fun tale(r: Tales.Request, cfg: AssistantSettings, ai: SkillAi?): SkillOutcome {
+        lastTaleRequest = r
         val about = r.about
         val known = Tales.find(about)
         // «придумай сказку» и «сказку про кого-то, кого нет в сборнике» — сочиняем с AI.
@@ -619,6 +685,10 @@ class Skills(
 
     companion object {
         private const val TAG = "Skills"
+        /** Поиск рецепта в интернете: не держим голосовой ответ дольше нескольких секунд. */
+        private const val RECIPE_TIMEOUT_MS = 6_000L
+        private const val RECIPE_WEB_TIMEOUT_MS = 5_500L
+        private const val RECIPE_WIKI_TIMEOUT_MS = 3_500L
         internal val PENDING_TTL: Duration = Duration.ofMinutes(3)
         /** Сколько после игры «сдаюсь» ещё считается отказом от игры, а не обычной фразой. */
         internal val GAME_MEMORY: Duration = Duration.ofMinutes(30)

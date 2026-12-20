@@ -100,7 +100,7 @@ class DesktopContainer(val dataDir: File = defaultDataDir()) {
 
     /** Будильников в Windows нет: напоминания проверяет [ReminderTicker], пока Нова запущена (в том числе в трее). */
     val music = MusicPlayer(settings = { settings.state.value }, browse = { url -> DeviceBrowser.open(url) }, openFile = { file -> DeviceBrowser.openFile(file) })
-    val device = DesktopDevice(store, time, music)
+    val device = DesktopDevice(store, time, music, findWatch = { ringWatch() })
 
     val executor = ActionExecutor(
         store.notes, store.expenses, store.tasks, store.reminders, store.memories, search, resolver, NoopReminderScheduler, time, device,
@@ -114,9 +114,12 @@ class DesktopContainer(val dataDir: File = defaultDataDir()) {
     /** Google Таблица: те же три значения, что на телефоне, — лист «Нова» с записями. */
     val sheets: SheetsSyncDesktop by lazy { SheetsSyncDesktop(store, settings, secrets, http) }
 
-    /** «Найди телефон»: команда уходит телефону через аккаунт, он звонит при следующей синхронизации. */
+    /** «Найди телефон»: команда уходит телефону через аккаунт; телефон забирает её сразу по Realtime. */
     val phoneCommands: PhoneCommands
         get() = PhoneCommands({ PostgrestRemote(http, supabaseConfig()) { force -> auth.accessToken(force) } }, { time.now() })
+
+    /** «Найди часы»: телефон получит команду и попросит часы подать голос по Wearable-каналу. */
+    suspend fun ringWatch(): Boolean = auth.userId != null && phoneCommands.ringWatch(deviceName())
 
     /** Каталоги площадок: те же прямые запросы к Wildberries и Ozon, что и на телефоне. */
     private val shoppingSearch = ai.nova.core.shopping.ShoppingSearchService(http)
@@ -244,6 +247,14 @@ class DesktopContainer(val dataDir: File = defaultDataDir()) {
 
         override suspend fun removeProductWatch(id: String): Boolean =
             runCatching { store.productWatches.remove(id) }.getOrDefault(false)
+
+        override suspend fun productWatchHits(watchId: String): List<ai.nova.core.shopping.ProductWatchHit> =
+            store.productWatches.hits(watchId)
+
+        override suspend fun saveProductWatchHit(hit: ai.nova.core.shopping.ProductWatchHit): Boolean = runCatching {
+            store.productWatches.saveHit(hit)
+            true
+        }.getOrDefault(false)
     }
 
     // --- AI -----------------------------------------------------------------------
@@ -387,8 +398,10 @@ class DesktopContainer(val dataDir: File = defaultDataDir()) {
     fun warmLocalModel() {
         if (cloudActive() || !localModelCanRun()) return
         val cfg = assistantSettings()
+        val gender = ai.nova.core.nlp.Gender.ofAssistant(cfg.assistantName, cfg.assistantGender)
         val system = ai.nova.core.ai.LocalChat.systemPrompt(
-            cfg.assistantName, cfg.userName, cfg.persona.personality.localPrompt, null, cfg.gender,
+            cfg.assistantName, cfg.userName, cfg.persona.personality.localPromptFor(gender), null, cfg.gender,
+            assistantGender = cfg.assistantGender,
         )
         scope.launch {
             runCatching {
@@ -559,7 +572,7 @@ class DesktopContainer(val dataDir: File = defaultDataDir()) {
     fun assistantSettings(): AssistantSettings = settings.value.let {
         AssistantSettings(
             gender = ai.nova.core.nlp.Gender.ofWire(settings.value.gender),
-            assistantName = it.assistantName, useAI = aiReady, dialogMode = it.dialogMode,
+            assistantName = it.assistantName, useAI = aiReady, dialogMode = it.dialogMode, assistantGender = it.assistantGender,
             userName = it.userName.ifBlank { null }, city = it.city.ifBlank { null }, persona = Persona.of(it.persona),
             birthday = ai.nova.core.personal.Birthday.fromIso(it.birthday),
             ageYears = it.ageYears.takeIf { a -> a > 0 },
@@ -892,6 +905,20 @@ class DesktopContainer(val dataDir: File = defaultDataDir()) {
         scope.launch { runCatching { store.repairHealthIds() } }
         // Профиль добираем из памяти один раз: дальше он живёт в настройках.
         adoptProfileFromMemory()
+        // Старые голоса (denis, anton…) больше не в каталоге — переводим выбор на новый голос и чистим файлы.
+        runCatching {
+            val initial = settings.value
+            val name = if (initial.assistantName.equals("Джарвис", ignoreCase = true)) "Соло" else initial.assistantName
+            val gender = if (initial.assistantGender.isNotBlank()) initial.assistantGenderValue
+            else ai.nova.core.nlp.Gender.ofAssistant(name)
+            val allowed = voice.nova.forGender(gender)
+            val chosen = if (allowed.any { it.id == initial.novaVoice }) initial.novaVoice
+            else voice.nova.defaultFor(gender).id
+            if (name != initial.assistantName || gender.wire != initial.assistantGender || chosen != initial.novaVoice) {
+                settings.update { it.copy(assistantName = name, assistantGender = gender.wire, novaVoice = chosen) }
+            }
+            voice.nova.pruneRetired()
+        }
 
         // Модель была включена в прошлый раз. Если основным провайдером выбрано «Облако Нова»,
         // не держим локальную модель в памяти «на всякий случай»: она поднимется сама, если

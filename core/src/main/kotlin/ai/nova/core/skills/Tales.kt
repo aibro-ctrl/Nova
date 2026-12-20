@@ -101,6 +101,13 @@ object Tales {
 
     fun random(except: String? = null, random: Random = Random.Default): Tale = ALL.filter { it.title != except }.random(random)
 
+    /** Сказки про того же героя, кроме уже рассказанной. */
+    fun related(query: String?, except: String? = null): List<Tale> {
+        val q = query?.lowercase()?.replace('ё', 'е')?.trim().orEmpty()
+        if (q.isEmpty()) return emptyList()
+        return ALL.filter { t -> t.title != except && t.keys.any { Regex("""(?<![\p{L}])$it""").containsMatchIn(q) } }
+    }
+
     /**
      * «Расскажи сказку», «сказку про колобка», «сказку на ночь», «придумай сказку про кота».
      * [long] — просили сказку подлиннее («расскажи длинную сказку»): такую без облачного AI не расскажем,

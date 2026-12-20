@@ -62,6 +62,8 @@ data class AssistantSettings(
     val webMode: ai.nova.core.web.WebMode = ai.nova.core.web.WebMode.AUTO,
     /** Включено ли фоновое ожидание по имени («Слышать Нову без нажатия»). */
     val wakeWord: Boolean = false,
+    /** Род голоса из выбранного пресета («female»/«male»); пусто — по имени. */
+    val assistantGender: String = "",
 ) {
     /** Что и как показывать в новостях — из настроек. */
     fun newsQuery() = ai.nova.core.skills.NewsQuery(
@@ -133,6 +135,10 @@ data class AssistantReply(
      * null — озвучивается [text].
      */
     val spokenText: String? = null,
+    /** Это анекдот: следующее «ещё» или «расскажи ещё» продолжает именно анекдоты. */
+    val isJoke: Boolean = false,
+    /** Это результат поиска по записям: «найди ещё» запросит следующую порцию. */
+    val isSearch: Boolean = false,
 )
 
 /** Последний сбой AI — для экрана настроек: что именно не так с подключением. */
@@ -173,7 +179,7 @@ class AssistantEngine(
     internal val localChat: ai.nova.core.ai.LocalChat? = null,
     /**
      * Ответы на любые вопросы: перед моделью собираем факты из открытых источников (Википедия,
-     * короткие ответы DuckDuckGo, новости). Без ключей и настроек — работает сразу после установки.
+     * новости Google). Без ключей и настроек — работает сразу после установки.
      */
     internal val research: ai.nova.core.skills.ResearchService? = null,
     /**
@@ -238,6 +244,9 @@ class AssistantEngine(
         var lastReplyAt: java.time.Instant = java.time.Instant.EPOCH
         var lastMoreable: String? = null
         var lastWasChat = false
+        var lastWasJoke = false
+        var lastWasSearch = false
+        var jokeIndex = -1
         var repeating = false
         val shownSuggestions = LinkedHashSet<String>()
         var lastSuggestionAt: java.time.Instant = java.time.Instant.EPOCH
@@ -258,6 +267,8 @@ class AssistantEngine(
             lastReply = reply
             lastReplyAt = at
             lastWasChat = reply.provider != null && reply.outcomes.isEmpty() && !reply.changedData
+            lastWasJoke = reply.isJoke
+            lastWasSearch = reply.isSearch
             val n = RuTokenizer.normalize(text)
             if (MOREABLE.containsMatchIn(n)) lastMoreable = text
             else if (!MORE.containsMatchIn(n.trimEnd('?', '!', '.'))) lastMoreable = null
@@ -541,7 +552,8 @@ class AssistantEngine(
         // Что именно спросили — до генерации: «какая версия» и «что такое» требуют разных ответов.
         val intent = ai.nova.core.nlp.IntentResolver.of(text, (context.topicEntity ?: entity)?.name)
         val base = ai.nova.core.ai.LocalChat.systemPrompt(
-            cfg.assistantName, cfg.userName, cfg.persona.personality.localPrompt, intent, cfg.gender,
+            cfg.assistantName, cfg.userName, cfg.persona.personality.localPromptFor(ai.nova.core.nlp.Gender.ofAssistant(cfg.assistantName, cfg.assistantGender)), intent, cfg.gender,
+            assistantGender = cfg.assistantGender,
         )
         // Ответ, который могут переписать после проверки, вслух не читаем: иначе человек слышит его дважды.
         val turn = conversationAnswer(text, cfg, entity, worldOnly = true, intent = intent) { question, found, stream ->
@@ -748,7 +760,7 @@ class AssistantEngine(
      * Материалы из интернета к вопросу.
      *
      * Сначала — многоисточниковое исследование (несколько запросов и независимых страниц). Если оно
-     * ничего не дало, остаются короткие факты Википедии и DuckDuckGo: так ответ есть даже на медленной сети.
+     * ничего не дало, остаются факты Википедии и новости Google: так ответ есть даже на медленной сети.
      */
     /** Итог поиска: материалы и предмет, о котором они. Неоднозначность решает человек. */
     internal class Lookup(
@@ -967,7 +979,8 @@ class AssistantEngine(
         // Что именно спросили — до генерации, как и на телефоне.
         val intent = ai.nova.core.nlp.IntentResolver.of(text, (context.topicEntity ?: entity)?.name)
         val base = ai.nova.core.ai.LocalChat.systemPrompt(
-            cfg.assistantName, cfg.userName, cfg.persona.personality.localPrompt, intent, cfg.gender,
+            cfg.assistantName, cfg.userName, cfg.persona.personality.localPromptFor(ai.nova.core.nlp.Gender.ofAssistant(cfg.assistantName, cfg.assistantGender)), intent, cfg.gender,
+            assistantGender = cfg.assistantGender,
         )
         // История — тот же разговор с Новой, что и на телефоне: после перезапуска «а почему он?»
         // должно пониматься так же. На блокировке историю не отдаём: в ней могут быть личные данные.
@@ -977,7 +990,12 @@ class AssistantEngine(
         // Модель отвечает первой: свои знания — основной источник, интернет — подспорье.
         suspend fun ask(question: String, materials: ai.nova.core.web.ResearchManager.Research?): String? = try {
             val system = withMaterials(base, question, materials, context.topicEntity, intent)
-            var response = provider.complete(AIRequest(system = system, messages = history, maxTokens = ANSWER_TOKENS))
+            // Это разговорный ответ, а не план действий: JSON-режим здесь только мешает.
+            // Без jsonMode=false провайдер получал response_format=json_object при промпте,
+            // в котором нет слова JSON, — часть API отвечала 400 и запускала дорогой fallback.
+            var response = provider.complete(
+                AIRequest(system = system, messages = history, jsonMode = false, maxTokens = ANSWER_TOKENS),
+            )
             var text = response.text.trim()
             // Ответ упёрся в лимит — дописываем: из найденного не должно теряться ничего.
             var rounds = 0
@@ -989,6 +1007,7 @@ class AssistantEngine(
                             ChatMessage(ChatMessage.Role.ASSISTANT, text),
                             ChatMessage(ChatMessage.Role.USER, AnswerContinuation.ASK),
                         ),
+                        jsonMode = false,
                         maxTokens = ANSWER_TOKENS,
                     ),
                 )
@@ -1242,7 +1261,30 @@ class AssistantEngine(
         return AssistantReply(r.text, changedData = r.changed, sensitive = r.private)
     }
 
+    /**
+     * «Расскажи анекдот», «расскажи ещё анекдот», «пошути ещё», а также короткое «ещё» после
+     * анекдота. Раньше «расскажи ещё» не распознавалось и отвечало «Этого я ещё не умею»,
+     * а «ещё» после анекдота могло повторить тот же самый текст.
+     */
+    internal suspend fun jokeTurn(text: String, cfg: AssistantSettings): AssistantReply? {
+        if (context.pendingConfirmation != null || context.pendingChoice != null || context.pendingSlot != null) return null
+        val n = RuTokenizer.normalize(text).trim().trimEnd('?', '!', '.', ',')
+        if (n.isEmpty()) return null
+        val words = n.split(Regex("""\s+""")).filter { it.isNotEmpty() }
+        val asks = words.isNotEmpty() &&
+            words.any { JOKE_WORD.containsMatchIn(it) } &&
+            words.all { JOKE_WORD.containsMatchIn(it) || it in JOKE_FILLER }
+        val fresh = java.time.Duration.between(dialog.lastReplyAt, time.now()) <= DIALOG_TTL
+        val continues = fresh && dialog.lastWasJoke && JOKE_MORE.containsMatchIn(n)
+        if (!asks && !continues) return null
+        val index = Jokes.next(dialog.jokeIndex)
+        if (index < 0) return null
+        dialog.jokeIndex = index
+        return AssistantReply(Jokes.ALL[index], expectFollowUp = true, personaStyled = true, isJoke = true)
+    }
+
     internal suspend fun dialogTurn(text: String, cfg: AssistantSettings): AssistantReply? {
+        pendingMoreWriteTurn(text, cfg)?.let { return it }
         if (context.pendingConfirmation != null || context.pendingChoice != null || context.pendingSlot != null) return null
         val n = RuTokenizer.normalize(text).trim().trimEnd('?', '!', '.', ',')
         val fresh = java.time.Duration.between(dialog.lastReplyAt, time.now()) <= DIALOG_TTL
@@ -1252,6 +1294,8 @@ class AssistantEngine(
             return AssistantReply(r.text, sensitive = r.sensitive, speakLanguage = r.speakLanguage, provider = r.provider)
         }
         REPEAT_TOPIC.find(n)?.let { m -> repeatAbout(m.groupValues[1].trim().trimEnd('.', '!', ',', '?'), cfg)?.let { return it } }
+        searchMoreTurn(text, cfg)?.let { return it }
+        writeMoreTurn(text, cfg)?.let { return it }
         skills?.let { sk ->
             val ai = skillsAi()
             skillReply(sk.more(text, cfg, ai), cfg)?.let { return it }
@@ -1264,6 +1308,8 @@ class AssistantEngine(
         if (fresh && dialog.lastWasChat && CONTINUE.containsMatchIn(n)) {
             if (!cfg.useAI) localAnswer("Продолжай.", cfg)?.let { return it }
         }
+        // «Расскажи ещё» без понятного контекста — уточняем, что продолжить.
+        storyMoreClarify(text)?.let { return it }
         return null
     }
 
@@ -1364,6 +1410,8 @@ class AssistantEngine(
         if (plan.slot != null && plan.slot !is SlotRequest.AlarmTime) return null
         if (plan.actions.isEmpty() && plan.slot == null) return null
         if (plan.actions.any { it !is AssistantAction.Device }) return null
+        // Поиск в интернете Нова делает сама и рассказывает ответ, а не открывает браузер.
+        if (plan.actions.any { (it as AssistantAction.Device).command is DeviceCommand.WebSearch }) return null
         return turns.execute(plan, usedAI = false, offline = cfg.useAI, name = cfg.assistantName)
     }
 
@@ -1488,6 +1536,8 @@ class AssistantEngine(
         chatSearchTurn(text, cfg)?.let { return it }
         diaryTurn(text, cfg)?.let { return it }
         calendarTurn(text, cfg)?.let { return it }
+        // Анекдоты и продолжение «расскажи ещё» / «ещё» после анекдота — с новым текстом каждый раз.
+        jokeTurn(text, cfg)?.let { return it }
         // 0.5. Живой диалог: «повтори», «ещё», «а завтра?», «продолжай».
         dialogTurn(text, cfg)?.let { return it }
         // Уточнение к вопросу о расходах: «а на транспорт?»
@@ -1560,18 +1610,20 @@ class AssistantEngine(
         // Облако только что не ответило (сеть, лимит, сервер лежит): не ждём тот же таймаут ещё раз —
         // отвечаем на телефоне сразу. Через несколько минут снова пробуем облако.
         val cloudCooldown = lastAiFailure?.let { java.time.Duration.between(it.at, time.now()).toMillis() < AI_COOLDOWN_MS } == true
+        val explicitWeb = explicitWebQuery(text) != null
         localModel()?.let {
-            val known = runCatching { localParser.parse(text, time.now(), time.zone()) }.getOrNull()
+            // Явный поиск в интернете идёт через модель с материалами, а не через разбор команды.
+            val known = if (explicitWeb) null else runCatching { localParser.parse(text, time.now(), time.zone()) }.getOrNull()
             if (known == null) {
                 // Похоже на просьбу что-то сделать — сначала пробуем понять фразу как команду.
-                if (IntentRouter.looksLikeActionRequest(text)) {
+                if (!explicitWeb && IntentRouter.looksLikeActionRequest(text)) {
                     devicePlanned = true
                     onDeviceCommand(text, cfg)?.let { reply -> return reply }
                 }
                 // Вопрос и живая реплика: отвечает модель — на телефоне без интернета.
                 // Не ответила (или сказала «не поняла») — дальше пробуем облако, если оно включено.
                 localAnswer(text, cfg)?.let { reply -> return reply }
-                if (!devicePlanned) {
+                if (!devicePlanned && !explicitWeb) {
                     devicePlanned = true
                     onDeviceCommand(text, cfg)?.let { reply -> return reply }
                 }
@@ -1590,7 +1642,8 @@ class AssistantEngine(
             catch (e: Exception) { Logger.w(TAG, "AI-провайдер не создан: ${e::class.simpleName}"); aiError = AIException.Network(e); null }
             if (provider != null) {
                 try {
-                    val plan = ActionValidator.guardDeviceActions(planner.planWithAI(provider, text, cfg), text)
+                    val plan = if (explicitWeb) AssistantPlan("", emptyList())
+                    else ActionValidator.guardDeviceActions(planner.planWithAI(provider, text, cfg), text)
                     lastAiFailure = null
                     val used = (provider as? ChainAIProvider)?.lastUsed ?: provider
                     val label = "${used.type.title} · ${used.model}"
@@ -1617,6 +1670,8 @@ class AssistantEngine(
                 }
             }
         }
+        // Явный поиск в интернете без модели: собираем источники Google и рассказываем ответ сами.
+        webSearchTurn(text, cfg)?.let { return it }
         // «Посоветуй, чем заняться в выходные» — просьба, а не задача на выходные.
         if (ai.nova.core.ai.LocalChat.isStrongChat(text)) localAnswer(text, cfg)?.let { return it }
         val parsed = localParser.parse(text, time.now(), time.zone())
@@ -1719,7 +1774,7 @@ class AssistantEngine(
         }
         context.pendingSlot?.let { slot ->
             context.pendingSlot = null
-            if (LocalCommandParser.isNo(text) && slot !is SlotRequest.SaveAsNote && slot !is SlotRequest.RememberFact) return AssistantReply("Хорошо, отменила.")
+            if (LocalCommandParser.isNo(text) && slot !is SlotRequest.SaveAsNote && slot !is SlotRequest.RememberFact && slot !is SlotRequest.SaveAsTask) return AssistantReply("Хорошо, отменила.")
             localParser.fillSlot(slot, text, time.now(), time.zone())?.let { filled ->
                 return turns.execute(filled, usedAI = false, offline = false, name = cfg.assistantName)
             }
@@ -1929,10 +1984,27 @@ class AssistantEngine(
                 """|(?:расскажи|скажи)(?:те)?\s+(?:ещё|еще)\s+раз)""" +
                 """[,\s]+(?:про|о|об|насчёт|насчет)\s+(.+)$""",
         )
-        internal val MORE = Regex("""^(?:а\s+)?(?:давай\s+)?(?:ещ[её]|еще)(?:\s+(?:одну|один|одно|разок|пожалуйста|давай|анекдот|шутку|факт|комплимент|цитату|тост|скороговорку|загадку))?$""")
-        internal val MOREABLE = Regex("""анекдот|шутк|пошути|смешное|факт|комплимент|цитат|тост|скороговорк|стих|монетк|кубик|случайное число|совет дня|мотивац""")
+        internal val MORE = Regex(
+            """^(?:а\s+)?(?:(?:расскажи|расскажите|скажи|скажите|давай|давайте|ну|пожалуйста)\s+)*""" +
+                """(?:ещ[её]|еще)(?:\s+(?:одну|один|одно|разок|пожалуйста|давай|анекдот|шутку|факт|комплимент|цитату|тост|скороговорку|загадку|сказку|историю|рассказ))?$""",
+        )
+        internal val MOREABLE = Regex("""анекдот|шутк|пошути|смешное|сказк|рассказ|истор|факт|комплимент|цитат|тост|скороговорк|стих|монетк|кубик|случайное число|совет дня|мотивац""")
+        internal val JOKE_WORD = Regex("""^(?:анекдот\w*|шутк\w*|прикол\w*|смешн\w*|рассмеши\w*|развесели\w*|пошути\w*)$""")
+        internal val JOKE_FILLER = setOf(
+            "а", "ну", "расскажи", "расскажите", "скажи", "скажите", "можешь", "можете", "давай", "давайте",
+            "пожалуйста", "мне", "нам", "ещё", "еще", "раз", "разок", "одну", "один", "одно",
+            "новый", "новую", "интересный", "интересную", "смешной", "смешную", "короткий", "короткую",
+            "дальше", "про", "это",
+        )
+        internal val JOKE_MORE = Regex(
+            """^(?:(?:а|ну|давай|давайте|расскажи|расскажите|скажи|скажите|пошути|пошутите|пожалуйста)\s+)*""" +
+                """(?:ещ[её]|еще)(?:\s+(?:раз|разок|одну|один|одно|шутку|анекдот|пожалуйста|давай|мне|нам))*$""",
+        )
         internal val UNDO = Regex("""^(?:отмени|удали|убери)\s+(?:последнее|это|то что (?:я )?(?:только что )?(?:сказала|сказал|добавила|добавил))$|^(?:отмени|отмена последнего)$""")
-        internal val CONTINUE = Regex("""^(?:продолжай|продолжи|дальше|и что дальше|а дальше|что было дальше|рассказывай дальше|продолжай рассказ|и\?)$""")
+        internal val CONTINUE = Regex(
+            """^(?:продолжай|продолжи|дальше|и что дальше|а дальше|что было дальше|рассказывай дальше|продолжай рассказ|""" +
+                """продолжи (?:рассказ|историю|сказку)|расскажи (?:ещё|еще|дальше)|ещё|еще|и\?)$""",
+        )
         /** Заботливая Нова предлагает помощь не чаще, чем раз в столько времени. */
         /** «В календарь» — согласие на событие в календаре телефона после созданного плана. */
         internal val IN_CALENDAR = Regex("""(?:(?:добавь|добавить|внеси|запиши|записать|поставь|помести|сохрани|кинь)\s+(?:это\s+|его\s+|ее\s+|её\s+|план\s+)?)?(?:в|во)\s+календарь(?![а-яе])""")

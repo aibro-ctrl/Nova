@@ -52,8 +52,11 @@ class NovaVoice(
     fun playable(id: String): String? {
         val key = models.processKey(id)
         val locked = processKey
-        if (locked == null || locked == key) return id.takeIf { models.isReady(it) }
-        return models.fallback(locked, gender())?.id
+        // Выбранный голос скачан и его словарь можно загрузить в этот процесс — говорим им.
+        if ((locked == null || locked == key) && models.isReady(id)) return id
+        // Иначе берём любой готовый голос с тем же словарём (и по возможности того же рода):
+        // убранный или ещё не скачанный голос не должен оставлять ассистента без звука.
+        return models.fallback(locked ?: key, gender())?.id
     }
 
     /**
@@ -103,20 +106,24 @@ class NovaVoice(
             // Сбрасываем «стоп» только когда предыдущая фраза уже закончилась, иначе она не остановится.
             stopped = false
             val tts = withContext(Dispatchers.Default) { load(voice) } ?: return@withLock false
-            val speed = (rateOverride ?: rate()).coerceIn(0.5f, 2f)
-            val p = (pitchOverride ?: pitch()).coerceIn(0.5f, 2f)
-            // Ударения понимает только словарь второго поколения; классическому знак U+0301 мешает.
-            val prepared = if (processFamily == VoiceFamily.NOVA) Stress.apply(text, customStress()) else Stress.strip(text)
+            val speed = (rateOverride ?: rate()).coerceIn(MIN_RATE, MAX_RATE)
+            // Сдвиг высоты меняет форманты и делает голос «мультяшным»: разрешаем только лёгкую коррекцию ±8%.
+            val p = (pitchOverride ?: pitch()).coerceIn(MIN_PITCH, MAX_PITCH)
+            // Все голоса Нова понимают ударения: словарь у них общий, с поддержкой U+0301.
+            val prepared = Stress.apply(text, customStress())
             val sentences = split(prepared)
             // Синтез следующей фразы идёт параллельно с воспроизведением текущей.
             val audio = Channel<FloatArray>(capacity = 2)
             coroutineScope {
                 val producer = launch(Dispatchers.Default) {
                     try {
-                        for (s in sentences) {
-                            if (stopped) break
-                            val out = runCatching { tts.generate(s, 0, speed) }.getOrNull() ?: continue
-                            audio.send(out.samples)
+                        val pause = FloatArray((tts.sampleRate() * PAUSE_MS / 1000).toInt())
+                        sentences.forEachIndexed { index, s ->
+                            if (stopped) return@forEachIndexed
+                            val out = runCatching { tts.generate(s, 0, speed) }.getOrNull() ?: return@forEachIndexed
+                            audio.send(limit(out.samples))
+                            // Короткая пауза между фразами: речь звучит спокойнее и естественнее.
+                            if (index < sentences.lastIndex) audio.send(pause)
                         }
                     } finally {
                         audio.close()
@@ -173,9 +180,19 @@ class NovaVoice(
             .setTransferMode(AudioTrack.MODE_STREAM)
             .build()
         // Высота голоса — средствами воспроизведения (у модели своей настройки высоты нет).
-        if (kotlin.math.abs(pitch - 1f) > 0.01f) runCatching { t.playbackParams = PlaybackParams().setPitch(pitch).setSpeed(1f) }
+        val clampedPitch = pitch.coerceIn(MIN_PITCH, MAX_PITCH)
+        if (kotlin.math.abs(clampedPitch - 1f) > 0.01f) runCatching { t.playbackParams = PlaybackParams().setPitch(clampedPitch).setSpeed(1f) }
         runCatching { t.setVolume(volume.coerceIn(0f, 1f)) }
         return t
+    }
+
+    /** Мягкий лимитер: громкие пики не щёлкают, а тихие фразы не становятся неестественно громкими. */
+    private fun limit(samples: FloatArray): FloatArray {
+        var peak = 0f
+        for (v in samples) { val a = kotlin.math.abs(v); if (a > peak) peak = a }
+        if (peak <= 0.98f) return samples
+        val scale = 0.95f / peak
+        return FloatArray(samples.size) { i -> (samples[i] * scale).coerceIn(-0.95f, 0.95f) }
     }
 
     private suspend fun waitDrained(t: AudioTrack) {
@@ -191,6 +208,14 @@ class NovaVoice(
 
     companion object {
         private const val TAG = "NovaVoice"
+        /** Разумные пределы скорости для голоса ассистента: быстрее — уже «торопливо». */
+        const val MIN_RATE = 0.85f
+        const val MAX_RATE = 1.25f
+        /** Высота: только тонкая коррекция, без эффекта «мультяшности». */
+        const val MIN_PITCH = 0.92f
+        const val MAX_PITCH = 1.08f
+        /** Пауза между предложениями при озвучке. */
+        private const val PAUSE_MS = 90
 
         /**
          * Словарь, загруженный в этот процесс: другое семейство или другая версия словаря заговорят

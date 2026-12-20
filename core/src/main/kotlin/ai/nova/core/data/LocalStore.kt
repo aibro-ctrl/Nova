@@ -73,6 +73,7 @@ class LocalStore(
             db.habitLogQueries.deleteAll()
             db.agentQueries.deleteAllTasks(); db.agentQueries.deleteAllSteps(); db.agentQueries.deleteAllContext()
             db.recipeQueries.deleteAllRecipes(); db.recipeQueries.deleteAllSessions()
+            db.productWatchQueries.deleteAllHits()
             db.productWatchQueries.deleteAll()
         }
     }

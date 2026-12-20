@@ -66,6 +66,14 @@ sealed class AIException(message: String, cause: Throwable? = null) : Exception(
     class Unauthorized(detail: String) : AIException("API-ключ не принят провайдером ($detail). Проверьте ключ в настройках.")
     class RateLimited : AIException("Превышен лимит запросов к AI. Попробуйте чуть позже.")
     class Network(cause: Throwable?) : AIException("Нет связи с AI-сервисом. Проверьте интернет.", cause)
+    /**
+     * Сервер не ответил вовремя. Это не «нет связи»: запрос мог уже дойти до провайдера
+     * и быть оплачен, поэтому автоматически повторять его нельзя.
+     */
+    class Timeout(cause: Throwable?) : AIException(
+        "AI-сервис не ответил вовремя. Модель может быть слишком медленной — выберите модель быстрее.",
+        cause,
+    )
     class Server(val code: Int, detail: String) : AIException("AI-сервис вернул ошибку $code: $detail")
     class InvalidResponse(detail: String) : AIException("AI вернул ответ в неожиданном формате: $detail")
     class Refused : AIException("Модель отказалась отвечать на этот запрос.")

@@ -196,13 +196,14 @@ class EntityDisambiguationTest {
     @Test
     fun уточняющийВопросИОтветНаНего() = runBlocking {
         // Википедия молчит, а короткие ответы приносят по две страницы каждой темы: 2 на 2.
-        val ddg = """{"RelatedTopics":[""" +
-            """{"Text":"Обыкновенный зимородок — небольшая яркая птица, которая гнездится у воды.","FirstURL":"https://wiki.example/bird1"},""" +
-            """{"Text":"Зимородковые — семейство птиц, в которое входит эта птица.","FirstURL":"https://wiki.example/bird2"},""" +
-            """{"Text":"Зимородок — турецкий сериал, сюжет о семье Кёклюдже.","FirstURL":"https://wiki.example/series1"},""" +
-            """{"Text":"В сериале Зимородок главные роли исполнили известные актёры.","FirstURL":"https://wiki.example/series2"}""" +
-            """]}"""
-        // Википедия отдаёт страницу о сериале, короткие ответы — две страницы о птице и одну о сериале.
+        // Новости Google приносят и птицу, и сериал: получается 2 на 2.
+        val news = """<?xml version="1.0"?><rss><channel>
+            <item><title>Обыкновенный зимородок — небольшая яркая птица</title><link>https://wiki.example/bird1</link><source>Лента</source><description>Обыкновенный зимородок — небольшая яркая птица, которая гнездится у воды и ловит рыбу.</description></item>
+            <item><title>Зимородковые — семейство птиц, в которое входит эта птица</title><link>https://wiki.example/bird2</link><source>Лента</source><description>Зимородковые — семейство птиц, в которое входит эта птица; она гнездится по берегам рек.</description></item>
+            <item><title>Зимородок — турецкий сериал, сюжет о семье Кёклюдже</title><link>https://wiki.example/series1</link><source>Лента</source><description>Зимородок — турецкий сериал, сюжет о семье Кёклюдже; главные роли исполнили известные актёры.</description></item>
+            <item><title>В сериале Зимородок главные роли исполнили известные актёры</title><link>https://wiki.example/series2</link><source>Лента</source><description>В сериале Зимородок главные роли исполнили известные актёры, съёмки шли несколько сезонов.</description></item>
+        </channel></rss>"""
+        // Википедия отдаёт страницу о сериале, новости Google — две страницы о птице и две о сериале.
         val wiki = """{"query":{"pages":{"1":{"title":"Зимородок (турецкий сериал)",""" +
             """"extract":"Зимородок — турецкий сериал, сюжет о семье Кёклюдже."}}}}"""
         val http = HttpClient(
@@ -214,10 +215,10 @@ class EntityDisambiguationTest {
                         HttpStatusCode.OK,
                         headersOf("Content-Type", "application/json; charset=utf-8"),
                     )
-                    url.contains("duckduckgo") -> respond(
-                        ddg,
+                    url.contains("news.google.com") || url.contains("bing.com/news") -> respond(
+                        news,
                         HttpStatusCode.OK,
-                        headersOf("Content-Type", "application/json; charset=utf-8"),
+                        headersOf("Content-Type", "application/rss+xml; charset=utf-8"),
                     )
                     else -> respond("", HttpStatusCode.OK, headersOf("Content-Type", "text/html; charset=utf-8"))
                 }
@@ -246,8 +247,9 @@ class EntityDisambiguationTest {
             "Птица гнездится в норе по берегам рек."
         val seriesPage = "Зимородок — турецкий сериал, сюжет о семье Кёклюдже и Ферите, главные роли у актёров."
         val wikiJson = """{"query":{"pages":{"1":{"title":"Обыкновенный зимородок","extract":"$birdPage"}}}}"""
-        val ddgJson = """{"AbstractText":"$seriesPage","AbstractSource":"Кинопоиск",""" +
-            """"AbstractURL":"https://www.kinopoisk.ru/series/1/","RelatedTopics":[]}"""
+        val newsRss = """<?xml version="1.0"?><rss><channel>
+            <item><title>Зимородок — турецкий сериал, сюжет о семье Кёклюдже и Ферите</title><link>https://www.kinopoisk.ru/series/1/</link><source>Кинопоиск</source><description>$seriesPage</description></item>
+        </channel></rss>"""
         val http = HttpClient(
             MockEngine { request ->
                 val url = request.url.toString()
@@ -257,10 +259,10 @@ class EntityDisambiguationTest {
                         HttpStatusCode.OK,
                         headersOf("Content-Type", "application/json; charset=utf-8"),
                     )
-                    url.contains("duckduckgo") -> respond(
-                        ddgJson,
+                    url.contains("news.google.com") || url.contains("bing.com/news") -> respond(
+                        newsRss,
                         HttpStatusCode.OK,
-                        headersOf("Content-Type", "application/json; charset=utf-8"),
+                        headersOf("Content-Type", "application/rss+xml; charset=utf-8"),
                     )
                     else -> respond("", HttpStatusCode.OK, headersOf("Content-Type", "text/html; charset=utf-8"))
                 }

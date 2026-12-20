@@ -1,5 +1,7 @@
 package ai.nova.desktop.ui
 
+import ai.nova.desktop.assistantGenderValue
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -109,7 +111,8 @@ internal fun VoiceSection(c: DesktopContainer, s: DesktopSettings.Values) {
             if (s.voiceMode == "nova") {
                 Hint("Встроенный синтез без интернета: говорит по-русски на любом компьютере. Один голос уже в программе, остальные скачиваются (~65 МБ).")
                 Column(Modifier.padding(top = 12.dp)) {
-                    NovaVoice.VOICES.forEachIndexed { i, v ->
+                    val allowed = c.voice.nova.forGender(s.assistantGenderValue)
+                    allowed.forEachIndexed { i, v ->
                         if (i > 0) Divider(Modifier.padding(vertical = 2.dp))
                         VoiceRow(c, v, selected = c.voice.nova.effective(s.novaVoice) == v.id && c.voice.nova.isReady(v.id) || (s.novaVoice == v.id && !c.voice.nova.isReady(v.id))) {
                             c.settings.update { it.copy(novaVoice = v.id) }

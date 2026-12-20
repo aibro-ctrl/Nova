@@ -127,7 +127,7 @@ fun SetupCard(c: AppContainer, name: String, onVisible: (Boolean) -> Unit = {}) 
     val ttsOn = settingsNow.ttsEnabled
     var needsVoice by remember { mutableStateOf(false) }
     // Качаем голос под род имени: для «Новы» — женский, даже если в настройках ещё значение по умолчанию.
-    val voiceToGet = c.novaVoiceModels.forDownload(settingsNow.novaVoice, ai.nova.core.nlp.Gender.ofAssistant(name))
+    val voiceToGet = c.novaVoiceModels.forDownload(settingsNow.novaVoice, settingsNow.assistantGenderValue)
     val voiceState by c.novaVoiceModels.state(voiceToGet).collectAsStateWithLifecycle()
     LaunchedEffect(tick, ttsOn, settingsNow.voiceMode, voiceState) {
         // Голос Нова нужен и тому, кто им уже пользовался: убранный любительский голос заменяем официальным.
@@ -142,7 +142,7 @@ fun SetupCard(c: AppContainer, name: String, onVisible: (Boolean) -> Unit = {}) 
             else -> ""
         }
         SetupStep(
-            "voice", Icons.AutoMirrored.Rounded.VolumeUp, "Скачать голос $name (~67 МБ)$progress",
+            "voice", Icons.AutoMirrored.Rounded.VolumeUp, "Скачать голос $name (~75 МБ)$progress",
             "Синтезатор речи этого телефона не говорит по-русски как надо. Встроенный голос скачается один раз и будет работать без интернета.",
         ) {
             scope.launch {

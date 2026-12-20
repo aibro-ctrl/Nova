@@ -101,6 +101,7 @@ enum class SettingsPage(val route: String, val title: String, val subtitle: Stri
     ROUTINES("settings/routines", "Сценарии", "Свои фразы-команды, разговор и сводки", Icons.Rounded.Bolt),
     ACTIONS("settings/actions", "Действия", "Ссылки, музыка, видео, Telegram и траты из уведомлений", Icons.AutoMirrored.Rounded.OpenInNew),
     HEALTH("settings/health", "Здоровье", "Шаги, сон, пульс: телефон, часы, Health Connect", Icons.Rounded.FavoriteBorder),
+    WATCHES("settings/watches", "Отслеживания", "Цены на товары и всё, что уже нашлось", Icons.Rounded.Notifications),
     ACCESS("settings/access", "Безопасность и разрешения", "Экран блокировки, вход по отпечатку, доступы", Icons.Rounded.Shield),
     ACCOUNT("settings/account", "Аккаунт", "Синхронизация между устройствами", Icons.Rounded.Cloud),
     SHEETS("settings/sheets", "Google Таблицы", "Напоминания и заметки в вашей таблице", Icons.Rounded.TableChart),
@@ -120,8 +121,10 @@ fun SettingsScreen(
     openRoute: (String) -> Unit,
     onBack: () -> Unit,
     onOpenAuth: () -> Unit,
+    watchId: String? = null,
 ) {
     when (page) {
+        SettingsPage.WATCHES -> WatchesPage(c, initialWatchId = watchId, onBack = onBack)
         null -> SettingsRoot(c, open)
         SettingsPage.PROFILE -> ProfilePage(c, onBack)
         SettingsPage.VOICE -> VoiceSpeechPage(c, onBack)
@@ -164,17 +167,20 @@ private fun SettingsRoot(c: AppContainer, open: (SettingsPage) -> Unit) {
     if (guide) AssistantGuideDialog(s.assistantName) { guide = false }
     restartVoice?.let { v -> ai.nova.app.ui.screens.VoiceRestartDialog(v) { restartVoice = null } }
     when (edit) {
-        "name" -> TextDialog(
-            "Имя ассистента", s.assistantName,
-            hint = "Это и слово для вызова: «${s.assistantName}, какая погода?». По имени выбирается род: «Нова» — женский, «Джарвис» — мужской",
-            presets = listOf("Нова", "Джарвис", "Кира", "Алиса", "Ника"), onDismiss = { edit = null },
-        ) { v ->
+        "name" -> AssistantNameDialog(
+            s.assistantName,
+            activePreset = if (s.assistantGenderValue.isMasculine) "Соло" else "Нова",
+            onDismiss = { edit = null },
+        ) { v, gender ->
             scope.launch {
                 c.settings.setAssistantName(v)
-                // Сменился род имени — голос тоже: иначе мужское имя говорит женским голосом.
-                val gender = ai.nova.core.nlp.Gender.ofAssistant(v)
-                val voice = c.novaVoiceModels.defaultFor(gender).id
-                if (voice != c.settings.settings.value.novaVoice) c.settings.setNovaVoice(voice)
+                c.settings.setAssistantGender(gender.wire)
+                // Сменился род пресета — меняем голос, только если текущий не подходит.
+                // Уже выбранный голос нужного рода не сбрасываем на первый из списка.
+                val current = c.settings.settings.value.novaVoice
+                val keep = !c.novaVoiceModels.isRetired(current) && c.novaVoiceModels.matches(current, gender)
+                val voice = if (keep) current else c.novaVoiceModels.defaultFor(gender).id
+                if (voice != current) c.settings.setNovaVoice(voice)
                 if (c.novaVoiceModels.isReady(voice) && c.novaVoice.needsRestart(voice)) restartVoice = c.novaVoiceModels.voice(voice)
                 if (WakeWordService.running) { WakeWordService.stop(context); WakeWordService.start(context) }
             }
@@ -678,9 +684,9 @@ internal class VoiceStyle(val title: String, val subtitle: String, val pitch: Fl
 
 internal val VOICE_STYLES = listOf(
     VoiceStyle("Обычный", "Как задумано синтезатором", 1.0f, 1.0f),
-    VoiceStyle("Мягкий", "Чуть выше и спокойнее", 1.15f, 0.92f),
-    VoiceStyle("Бодрый", "Выше и быстрее", 1.2f, 1.15f),
-    VoiceStyle("Низкий", "Ниже и размереннее", 0.8f, 0.95f),
-    VoiceStyle("Деловой", "Ровно и быстро", 0.95f, 1.2f),
+    VoiceStyle("Мягкий", "Чуть выше и спокойнее", 1.04f, 0.94f),
+    VoiceStyle("Бодрый", "Живее и чуть быстрее", 1.04f, 1.08f),
+    VoiceStyle("Низкий", "Ниже и размереннее", 0.96f, 0.97f),
+    VoiceStyle("Деловой", "Ровно и быстро", 0.98f, 1.10f),
 )
 

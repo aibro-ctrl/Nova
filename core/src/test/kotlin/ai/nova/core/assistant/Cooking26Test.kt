@@ -51,8 +51,8 @@ class Cooking26Test {
     @Test fun saysWhenRecipeIsUnknown() = runTest {
         val e = env()
         val r = e.engine.handle("как приготовить харчо")
-        assertTrue(r.text.contains("нет ни в заметках"), r.text)
-        assertTrue(r.text.contains("найди рецепт харчо"), r.text)
+        assertTrue(r.text.contains("Не нашла рецепт «харчо»"), r.text)
+        assertTrue(r.text.contains("ни в заметках, ни в интернете"), r.text)
     }
 
     @Test fun doesNotHijackOtherQuestions() = runTest {

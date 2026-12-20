@@ -124,9 +124,10 @@ class StopWordWatcher(private val context: Context, private val engine: VoskEngi
     @SuppressLint("MissingPermission")
     suspend fun awaitInterruption(bargeIn: Boolean = false, name: String = "нова"): Interruption = withContext(Dispatchers.IO) {
         if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return@withContext Interruption.NONE
-        // Встроенная модель распаковывается при первом ответе — со следующего ответа «стоп» работает и во время речи.
-        if (!models.ensureReady()) return@withContext Interruption.NONE
-        val model = engine.model() ?: return@withContext Interruption.NONE
+        // Для «стоп»/имени нужна модель Vosk. Для простого перебивания голосом достаточно громкости
+        // микрофона: раньше без скачанной модели перебивание молча не работало вообще.
+        val model = if (models.ensureReady()) engine.model() else null
+        if (model == null && !bargeIn) return@withContext Interruption.NONE
         val rate = VoskSpeechProvider.SAMPLE_RATE.toInt()
         val minBuf = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         if (minBuf <= 0) return@withContext Interruption.NONE
@@ -135,15 +136,25 @@ class StopWordWatcher(private val context: Context, private val engine: VoskEngi
         var aec: AcousticEchoCanceler? = null
         var ns: NoiseSuppressor? = null
         try {
-            recognizer = Recognizer(model, rate.toFloat(), StopWords.grammar(name)).apply { setWords(true) }
+            recognizer = model?.let { m ->
+                runCatching { Recognizer(m, rate.toFloat(), StopWords.grammar(name)).apply { setWords(true) } }.getOrNull()
+            }
+            if (!bargeIn && recognizer == null) return@withContext Interruption.NONE
             // VOICE_COMMUNICATION включает системное эхоподавление: динамик (ответ Нова) вычитается из микрофона.
             // Если этот источник на телефоне не открылся — работаем с обычным микрофоном: «стоп» важнее качества.
-            record = openRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, rate, minBuf)
-                ?: openRecord(MediaRecorder.AudioSource.MIC, rate, minBuf)
-                ?: return@withContext Interruption.NONE
-            if (AcousticEchoCanceler.isAvailable()) aec = AcousticEchoCanceler.create(record.audioSessionId)?.apply { enabled = true }
-            if (NoiseSuppressor.isAvailable()) ns = NoiseSuppressor.create(record.audioSessionId)?.apply { enabled = true }
-            record.startRecording()
+            // Микрофон после фонового wake word или только что закончившегося распознавания освобождается
+            // не мгновенно, поэтому даём ему пару коротких попыток открыться, иначе перебивание молча пропадало.
+            var tries = 0
+            while (record == null && tries < 3) {
+                record = openRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, rate, minBuf)
+                    ?: openRecord(MediaRecorder.AudioSource.MIC, rate, minBuf)
+                if (record == null) kotlinx.coroutines.delay(100)
+                tries++
+            }
+            val rec = record ?: return@withContext Interruption.NONE
+            if (AcousticEchoCanceler.isAvailable()) aec = AcousticEchoCanceler.create(rec.audioSessionId)?.apply { enabled = true }
+            if (NoiseSuppressor.isAvailable()) ns = NoiseSuppressor.create(rec.audioSessionId)?.apply { enabled = true }
+            rec.startRecording()
             val buffer = ShortArray(minBuf / 2)
             var floor = 0.0
             var loudFrames = 0
@@ -152,7 +163,7 @@ class StopWordWatcher(private val context: Context, private val engine: VoskEngi
             var warmedUp = false
             var lastDiagAt = 0L
             while (isActive) {
-                val n = record.read(buffer, 0, buffer.size)
+                val n = rec.read(buffer, 0, buffer.size)
                 // Ошибка чтения (микрофон занят или отобран) — выходим; пустое чтение не должно грузить процессор.
                 if (n < 0) return@withContext Interruption.NONE
                 if (n == 0) { kotlinx.coroutines.delay(20); continue }
@@ -161,10 +172,11 @@ class StopWordWatcher(private val context: Context, private val engine: VoskEngi
                 if (level < floor * 1.5 || floor == 0.0) floor = floor * 0.9 + level * 0.1
                 val threshold = maxOf(MIN_RMS, floor * 3.0)
                 val now = android.os.SystemClock.elapsedRealtime()
+                val r = recognizer
                 // Диагностика для разбора «не перебивается»: тихо ли в микрофоне и что слышит распознаватель.
                 if (now - lastDiagAt >= DIAG_MS) {
                     lastDiagAt = now
-                    val heard = runCatching { partialText(recognizer.partialResult) }.getOrDefault("")
+                    val heard = if (r != null) runCatching { partialText(r.partialResult) }.getOrDefault("") else ""
                     Logger.d(TAG, "уровень ${level.toInt()} порог ${threshold.toInt()} голос ${now - lastVoiceAt <= VOICE_AFTER_MS}" +
                         if (heard.isBlank()) "" else " слышу: $heard")
                 }
@@ -174,31 +186,38 @@ class StopWordWatcher(private val context: Context, private val engine: VoskEngi
                 // в это время команды не слушаем, иначе Нова обрывает сама себя на первом слове.
                 if (!warmedUp) {
                     warmedUp = now - startedAt >= GRACE_MS
-                    runCatching { recognizer.acceptWaveForm(buffer, n) }
+                    if (r != null) runCatching { r.acceptWaveForm(buffer, n) }
                     continue
                 }
-                if (bargeIn && loudFrames >= SPEECH_FRAMES) return@withContext Interruption.SPEECH
+                if (r == null) {
+                    // Без модели распознаём только само начало речи: его достаточно, чтобы перебить Нову.
+                    if (bargeIn && loudFrames >= SPEECH_FRAMES) return@withContext Interruption.SPEECH
+                    continue
+                }
                 // Слова остановки принимаем только рядом с живым голосом в микрофоне: распознаватель
                 // с жёсткой грамматикой «слышит» слова остановки и в остатках эха собственной речи Нова.
                 val voiceHeard = now - lastVoiceAt <= VOICE_AFTER_MS
-                if (recognizer.acceptWaveForm(buffer, n)) {
+                if (r.acceptWaveForm(buffer, n)) {
                     // Итог фразы: слово остановки — с проверкой уверенности, имя — по словам результата.
-                    val said = textOf(recognizer.result)
+                    val said = textOf(r.result)
                     if (voiceHeard && said.isNotEmpty()) {
-                        if (heardStop(recognizer.result) || StopWords.endsWithStop(said, name)) return@withContext Interruption.STOP_WORD
+                        if (heardStop(r.result) || StopWords.endsWithStop(said, name)) return@withContext Interruption.STOP_WORD
                         if (StopWords.endsWithName(said, name) || StopWords.isName(said, name)) return@withContext Interruption.SPEECH
                     }
                 } else {
                     // Ждать конца фразы не нужно: слово распознаётся уже на лету.
                     // Смотрим на конец фразы: распознаватель копит всё, что слышал, и «стоп» приходит
                     // не одним словом, а хвостом («[unk] стоп») — целиком такая фраза командой не считается.
-                    val heard = partialText(recognizer.partialResult)
+                    val heard = partialText(r.partialResult)
                     if (voiceHeard && heard.isNotEmpty()) {
                         if (StopWords.endsWithStop(heard, name)) return@withContext Interruption.STOP_WORD
                         // Позвали по имени — замолкаем и слушаем, что человек хотел сказать.
-                        if (StopWords.endsWithName(heard, name)) return@withContext Interruption.SPEECH
+                        if (StopWords.endsWithName(heard, name) || StopWords.isName(heard, name)) return@withContext Interruption.SPEECH
                     }
                 }
+                // «Стоп» тоже начинается с громкой речи. Даём распознавателю несколько кадров,
+                // чтобы успеть отличить «стоп» (завершает разговор) от обычной фразы (просто перебивает).
+                if (bargeIn && loudFrames >= SPEECH_FRAMES + SPEECH_GRACE_FRAMES) return@withContext Interruption.SPEECH
             }
             Interruption.NONE
         } catch (e: Exception) {
@@ -266,6 +285,8 @@ class StopWordWatcher(private val context: Context, private val engine: VoskEngi
         private const val DIAG_MS = 800L
         /** Сколько кадров подряд должно быть громко: ~200 мс при кадре 30–40 мс. */
         private const val SPEECH_FRAMES = 6
+        /** Дополнительные кадры, чтобы «стоп» успел распознаться до простого перебивания. */
+        private const val SPEECH_GRACE_FRAMES = 4
         /** Сколько кадров живого голоса нужно, чтобы поверить слову остановки: ~120 мс. */
         private const val VOICE_FRAMES = 3
         /** Сколько ждём конца слова после живого голоса: итог распознавателя приходит с задержкой ~0,5 с. */

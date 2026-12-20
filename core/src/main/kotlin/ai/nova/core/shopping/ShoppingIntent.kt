@@ -31,7 +31,7 @@ object ShoppingIntent {
             "майк", "купальник", "колготк", "перчатк", "шапк", "шарф",
         ),
         ShoppingCategory.TECH to listOf(
-            "телефон", "ноутбук", "наушник", "планшет", "монитор", "клавиатур", "мышк", "re:\\bчас[ыо]в?\\b", "смартфон",
+            "телефон", "ноутбук", "наушник", "планшет", "монитор", "клавиатур", "мышк", "re:\\bчас(?:ы|ов|ами|ах|ам|о)\\b", "смартфон",
             "телевизор", "пылесос", "re:\\bкамер[аыу]\\b|видеокамер|фотокамер", "колонк", "зарядк", "повербанк", "power bank", "техник",
             "чайник", "микроволнов", "блендер", "мультиварк", "стиральн", "холодильник", "кофеварк",
             "тостер", "фен", "утюг", "обогревател", "кондиционер", "проектор", "принтер", "роутер",
@@ -92,6 +92,7 @@ object ShoppingIntent {
         "kappa", "fila", "demix", "under armour", "columbia", "the north face", "ecco", "salamander",
         "ralf ringer", "zolla", "ostin", "o'stin", "zara", "h&m", "uniqlo", "levi's", "levis",
         "xiaomi", "samsung", "apple", "huawei", "honor", "realme", "oppo", "vivo", "lg", "sony",
+        "самсунг", "сяоми", "эпл", "айфон", "хуавей", "хонор", "сони", "роборок", "филипс",
         "bosch", "philips", "dyson", "redmond", "polaris", "dexp", "haier", "bosch", "makita",
         "royal canin", "purina", "whiskas", "pedigree", "bosch", "мнямс", "наша марка",
     ).sortedByDescending { it.length }

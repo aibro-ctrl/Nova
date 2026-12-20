@@ -33,6 +33,12 @@ interface RemoteDataSource {
      */
     suspend fun fetchChanges(table: String, since: Instant?, afterId: String?, limit: Int): List<JsonObject>
     suspend fun fetchSingle(table: String): JsonObject?
+    /**
+     * Строки по точным фильтрам `колонка = значение` (например, `consumed_at = is.null`) с сортировкой.
+     * По умолчанию — обычный обмен: нужен только там, где важно не утонуть в старых строках.
+     */
+    suspend fun fetchFiltered(table: String, filters: Map<String, String>, order: String, limit: Int): List<JsonObject> =
+        fetchChanges(table, null, null, limit)
     /** Удалить строку по id (например, запись об устройстве при повторной привязке). */
     suspend fun delete(table: String, id: String) {
         throw UnsupportedOperationException("Удаление строк не поддерживается: $table")
@@ -78,6 +84,19 @@ class PostgrestRemote(
                     since != null -> parameter("server_updated_at", "gt.$since")
                 }
                 parameter("order", "server_updated_at.asc,id.asc")
+                parameter("limit", limit)
+            }
+        }
+        return NovaJson.parseToJsonElement(response.bodyAsText()).jsonArray.map { it.jsonObject }
+    }
+
+    override suspend fun fetchFiltered(table: String, filters: Map<String, String>, order: String, limit: Int): List<JsonObject> {
+        val response = request { t ->
+            http.get("${config.url}/rest/v1/$table") {
+                auth(t)
+                parameter("select", "*")
+                filters.forEach { (column, value) -> parameter(column, value) }
+                parameter("order", order)
                 parameter("limit", limit)
             }
         }

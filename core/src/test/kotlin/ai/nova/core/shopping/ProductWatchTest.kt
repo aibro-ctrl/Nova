@@ -108,6 +108,10 @@ class ProductWatchTest {
         assertIs<SkillCommand.ProductWatchStart>(bare)
         assertEquals("", bare.query.text)
 
+        val ru = assertIs<SkillCommand.ProductWatchStart>(SkillPhrases.parse("следи за часами самсунг не дороже 5 тысяч", today))
+        assertEquals(ShoppingCategory.TECH, ru.query.category)
+        assertEquals("Самсунг", ru.query.brand)
+
         assertIs<SkillCommand.ProductWatchList>(SkillPhrases.parse("что отслеживаешь", today))
         assertIs<SkillCommand.ProductWatchStop>(SkillPhrases.parse("хватит следить за часами", today))
         // Обычная покупка остаётся покупкой.
@@ -145,22 +149,82 @@ class ProductWatchTest {
         assertTrue(host.saved.isEmpty())
     }
 
-    private fun watch(priceTo: Int? = null, seen: Set<String> = emptySet()) = ProductWatch(
+    @Test
+    fun `аксессуары не попадают в отслеживание часов`() = runTest {
+        val host = Host(
+            listOf(
+                product("1", 3000, "Умные часы Samsung Galaxy Watch"),
+                product("2", 500, "Защитная плёнка на часы Samsung"),
+                product("3", 900, "Чехол для часов Samsung"),
+                product("4", 3000, "Часы Xiaomi Mi Band"),
+            ),
+        )
+        val store = InMemoryWatchStore(
+            listOf(watch(category = ShoppingCategory.TECH, brand = "samsung")),
+        )
+
+        val found = ProductWatchRunner(store, host, time).check()
+
+        assertEquals(listOf("1"), found.single().products.map { it.id })
+        // История сохраняет только подходящее, а не плёнки.
+        assertEquals(listOf("1"), store.hitsOf("watch:test").map { it.productId })
+    }
+
+    @Test
+    fun `снижение цены замеченного товара тоже новость`() = runTest {
+        val host = Host(listOf(product("1", 3000)))
+        val store = InMemoryWatchStore(
+            listOf(watch(seen = setOf("wb:1"))),
+            listOf(
+                ProductWatchHit(
+                    id = "watch:test:wb:1", watchId = "watch:test", marketplace = "wb", productId = "1",
+                    title = "Часы Samsung 1", url = "https://www.wildberries.ru/catalog/1/detail.aspx",
+                    imageUrl = null, price = 4000, oldPrice = null, rating = 4.5, foundAt = time.now(),
+                ),
+            ),
+        )
+
+        val found = ProductWatchRunner(store, host, time).check()
+
+        assertEquals(listOf("1"), found.single().products.map { it.id })
+        assertEquals(4000, found.single().priceDrops["wb:1"])
+    }
+
+    private fun watch(
+        priceTo: Int? = null,
+        seen: Set<String> = emptySet(),
+        category: ShoppingCategory = ShoppingCategory.OTHER,
+        brand: String? = null,
+    ) = ProductWatch(
         id = "watch:test", text = "часы самсунг", priceTo = priceTo,
         marketplaces = Marketplace.entries.toSet(), createdAt = time.now(), seen = seen,
+        category = category, brand = brand,
     )
 
     /** Отслеживания в памяти: в тесте не нужна база. */
-    private class InMemoryWatchStore(initial: List<ProductWatch>) : ProductWatchStore {
+    private class InMemoryWatchStore(
+        initial: List<ProductWatch>,
+        initialHits: List<ProductWatchHit> = emptyList(),
+    ) : ProductWatchStore {
         private var items = initial
+        private val allHits = initialHits.toMutableList()
         override suspend fun watches(): List<ProductWatch> = items
         override suspend fun save(watch: ProductWatch) { items = items.filter { it.id != watch.id } + watch }
         override suspend fun remove(id: String): Boolean {
             val before = items.size
             items = items.filterNot { it.id == id }
+            allHits.removeAll { it.watchId == id }
             return items.size != before
         }
-        override suspend fun removeAll(): Int = items.size.also { items = emptyList() }
+        override suspend fun removeAll(): Int = items.size.also { items = emptyList(); allHits.clear() }
+        override suspend fun hits(watchId: String): List<ProductWatchHit> = allHits.filter { it.watchId == watchId }
+        override suspend fun hit(id: String): ProductWatchHit? = allHits.firstOrNull { it.id == id }
+        override suspend fun saveHit(hit: ProductWatchHit) {
+            allHits.removeAll { it.id == hit.id }
+            allHits += hit
+        }
+        override suspend fun removeHits(watchId: String) { allHits.removeAll { it.watchId == watchId } }
+        fun hitsOf(watchId: String): List<ProductWatchHit> = allHits.filter { it.watchId == watchId }
         val saved: List<ProductWatch> get() = items
     }
 }

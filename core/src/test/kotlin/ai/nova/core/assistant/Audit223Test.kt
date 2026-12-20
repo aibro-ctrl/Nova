@@ -91,7 +91,10 @@ class Audit223Test {
     @Test fun payInfinitiveIsATaskNotAnExpense() = runTest {
         for (phrase in listOf("оплатить кредит до конца месяца", "оплатить счета", "заплатить за интернет")) {
             val e = env()
-            val text = e.engine.handle(phrase).text
+            val offer = e.engine.handle(phrase).text
+            assertTrue(offer.startsWith("Записать задачу"), "$phrase → $offer")
+            assertTrue(e.store.tasks.all().isEmpty(), "до подтверждения задача не создаётся: $phrase")
+            val text = e.engine.handle("да").text
             assertTrue(text.startsWith("Добавила задачу"), "$phrase → $text")
             assertEquals(1, e.store.tasks.all().size, phrase)
             assertTrue(e.store.expenses.all().isEmpty(), phrase)
@@ -103,10 +106,12 @@ class Audit223Test {
     @Test fun endOfMonthAndWeek() = runTest {
         val e = env()
         e.engine.handle("оплатить кредит до конца месяца")
+        e.engine.handle("да")
         assertEquals(java.time.LocalDate.of(2026, 9, 30), e.store.tasks.all().single().dueDate)
         assertEquals("Оплатить кредит", e.store.tasks.all().single().title)
         val w = env()
         w.engine.handle("в конце недели оплатить счета")
+        w.engine.handle("да")
         assertEquals(java.time.LocalDate.of(2026, 9, 25), w.store.tasks.all().single().dueDate)
     }
 

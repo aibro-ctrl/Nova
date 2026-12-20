@@ -64,8 +64,9 @@ class LocalNluTest {
     }
 
     @Test fun implicitTasksAndReminders() {
-        assertEquals("Позвонить в банк", assertIs<AssistantAction.CreateTask>(one("мне нужно позвонить в банк")).title)
-        val due = assertIs<AssistantAction.CreateTask>(one("надо завтра отвезти документы"))
+        val bank = assertIs<SlotRequest.SaveAsTask>(plan("мне нужно позвонить в банк").slot).actions.single()
+        assertEquals("Позвонить в банк", bank.title)
+        val due = assertIs<SlotRequest.SaveAsTask>(plan("надо завтра отвезти документы").slot).actions.single()
         assertEquals(today.plusDays(1), due.dueDate)
         assertEquals("Отвезти документы", due.title)
         assertIs<AssistantAction.CreateReminder>(one("не забыть в 18:00 забрать посылку")).let { assertEquals("Забрать посылку", it.text) }
@@ -190,7 +191,7 @@ class LocalNluTest {
     }
 
     @Test fun timeParsingExtras() {
-        val weekend = assertIs<AssistantAction.CreateTask>(one("на выходных надо разобрать шкаф"))
+        val weekend = assertIs<SlotRequest.SaveAsTask>(plan("на выходных надо разобрать шкаф").slot).actions.single()
         assertEquals(LocalDate.of(2026, 9, 26), weekend.dueDate)
         val task = assertIs<AssistantAction.CreateTask>(one("добавь задачу после обеда созвониться с Петей"))
         assertEquals(LocalTime.of(14, 0), task.dueTime)

@@ -169,14 +169,12 @@ suspend fun Skills.agendaExtras(date: LocalDate, cfg: AssistantSettings): Agenda
 
 internal suspend fun Skills.fact(query: String, cfg: AssistantSettings, ai: SkillAi?): SkillOutcome? {
         // Когда есть модель, отвечает она: статью из Википедии она получает как факт (см. Research),
-        // а вслух читаем её только без модели. Иначе на «кто такой Хорус» человек слышал
-        // «Хорус — звуковой эффект» — первый абзац статьи, найденной по слову, — а без сети
-        // вместо ответа открывался браузер с поиском.
+        // а вслух читаем её только без модели. Браузер вместо ответа не открываем.
         if (ai != null || cfg.useAI) return null
         val wiki = wikiService
         val article = if (wiki != null) orNull { wiki.lookup(query) } else null
         if (article != null) return SkillOutcome.Say(article.extract)
-        return SkillOutcome.Run(AssistantPlan("", listOf(AssistantAction.Device(DeviceCommand.WebSearch(query)))))
+        return SkillOutcome.Say("Не нашла «$query» в энциклопедии. Попробуйте спросить иначе.")
     }
 
     /**
@@ -189,24 +187,53 @@ internal suspend fun Skills.fact(query: String, cfg: AssistantSettings, ai: Skil
      * вслух отвечаем коротко, а в заметки кладём весь найденный текст.
      */
 internal suspend fun Skills.findArticle(cmd: SkillCommand.FindArticle, cfg: AssistantSettings, ai: SkillAi?): SkillOutcome? {
+        // Рецепт ищем тем же путём, что и кухня: книга, Википедия и интернет (Google).
+        if (cmd.recipe) {
+            val dish = Cuisine.cleanDish(cmd.query.replace(Regex("""(?iu)^рецепт\w*\s+"""), ""))
+            val recipe = recipe(dish)
+            if (recipe != null) {
+                val body = kitchenRecipeText(recipe)
+                if (!cmd.save) return SkillOutcome.Say(body.take(1400))
+                val title = "Рецепт: " + recipe.title.replaceFirstChar { it.uppercase() }
+                val saved = host.saveNote(title, body)
+                if (!saved) return SkillOutcome.Say("Нашла «${recipe.title}», но сохранить в заметки не удалось.")
+                val first = recipe.ingredientTexts.firstOrNull()?.take(180)?.trim().orEmpty()
+                val tail = if (first.isNotEmpty()) " Понадобится: $first." else ""
+                return SkillOutcome.Say("Записала в заметки: «$title».$tail".trim())
+            }
+            if (cmd.save) return SkillOutcome.Say("Не нашла рецепт «$dish» — сохранять нечего. Назовите блюдо точнее.")
+            if (cfg.useAI) return null
+            return SkillOutcome.Say("Не нашла рецепт «$dish» в интернете. Попробуйте назвать блюдо иначе.")
+        }
         val wiki = wikiService ?: return offline("поиск")
-        val article = orNull { if (cmd.recipe) wiki.recipe(cmd.query) else wiki.article(cmd.query) }
+        val article = orNull { wiki.article(cmd.query) }
         if (article == null) {
             if (cmd.save) return SkillOutcome.Say("Не нашла «${cmd.query}» — сохранять нечего. Назовите точнее, например: «найди рецепт борща и запиши в заметки».")
             if (cfg.useAI) return null
-            return SkillOutcome.Run(AssistantPlan("", listOf(AssistantAction.Device(DeviceCommand.WebSearch(cmd.query)))))
+            return SkillOutcome.Say("Не нашла статью «${cmd.query}» в энциклопедии. Попробуйте назвать точнее.")
         }
         if (!cmd.save) {
-            val spoken = if (cmd.recipe) article.extract.take(1400) else WikiService.shorten(article.extract, 600)
-            return SkillOutcome.Say(spoken)
+            return SkillOutcome.Say(WikiService.shorten(article.extract, 600))
         }
-        val title = if (cmd.recipe) "Рецепт: " + article.title.removePrefix("Рецепт ").trim() else article.title
+        val title = article.title
         val saved = host.saveNote(title, article.extract.trim())
         if (!saved) return SkillOutcome.Say("Нашла «${article.title}», но сохранить в заметки не удалось.")
         val first = article.extract.lineSequence().firstOrNull { it.isNotBlank() }?.take(180)?.trim().orEmpty()
         val tail = if (first.isNotEmpty()) " $first." else ""
         return SkillOutcome.Say("Записала в заметки: «$title».$tail".trim())
     }
+
+internal fun kitchenRecipeText(recipe: KitchenRecipe): String = buildString {
+        if (recipe.ingredientTexts.isNotEmpty()) {
+            appendLine("Ингредиенты:")
+            recipe.ingredientTexts.forEach { appendLine(it) }
+            appendLine()
+        }
+        if (recipe.steps.isNotEmpty()) {
+            appendLine("Приготовление:")
+            recipe.steps.forEachIndexed { i, step -> appendLine("${i + 1}. $step") }
+        }
+    }.trim()
 
     // ------------------------------------------------------------------ Сообщения
 

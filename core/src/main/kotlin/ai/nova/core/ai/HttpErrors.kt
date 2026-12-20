@@ -43,11 +43,16 @@ internal suspend fun <T> aiCall(block: suspend () -> T): T = try {
 } catch (e: AIException) {
     throw e
 } catch (e: IOException) {
+    // Таймаут чтения/запроса — не «нет связи»: запрос мог уже уйти провайдеру и быть оплачен.
+    // Соединение, которое не установилось, повторять безопасно.
+    val name = e::class.simpleName.orEmpty()
+    if (name.contains("Timeout") && !name.contains("Connect")) throw AIException.Timeout(e)
     throw AIException.Network(e)
 } catch (e: Exception) {
     // Ktor бросает собственные исключения таймаутов/соединения; всё сетевое считаем проблемой сети.
     val name = e::class.simpleName.orEmpty()
-    if (name.contains("Timeout") || name.contains("Connect") || name.contains("UnresolvedAddress")) throw AIException.Network(e)
+    if (name.contains("Timeout") && !name.contains("Connect")) throw AIException.Timeout(e)
+    if (name.contains("Connect") || name.contains("UnresolvedAddress")) throw AIException.Network(e)
     throw AIException.InvalidResponse(Redactor.redact(e.message ?: name))
 }
 

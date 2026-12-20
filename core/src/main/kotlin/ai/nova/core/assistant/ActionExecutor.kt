@@ -274,6 +274,7 @@ class ActionExecutor(
 
             is AssistantAction.Remember -> {
                 val m = memories.create(action.content, action.category)
+                ctx.lastWrite = LastWrite(WriteKind.MEMORY, at = time.now())
                 changed("Запомнила: ${m.content}", RecordRef(RecordType.MEMORY, m.id, m.content))
             }
 
@@ -298,7 +299,7 @@ class ActionExecutor(
                 // Маршрут — не поиск адреса: сначала находим место рядом и строим путь до точки.
                 if (command is DeviceCommand.Navigate) return routes.navigate(command)
                 // Видео: платформу спрашиваем один раз и запоминаем; явное «на ютубе» в фразе главнее.
-                if (command is DeviceCommand.Play && command.youtube && command.platform == null) {
+                val step = if (command is DeviceCommand.Play && command.youtube && command.platform == null) {
                     val chosen = videoPlatform()
                     if (chosen == null) {
                         routes.expectVideo(command.query)
@@ -306,6 +307,10 @@ class ActionExecutor(
                     }
                     performDevice(command.copy(platform = chosen))
                 } else performDevice(command)
+                if (command is DeviceCommand.CalendarEvent && step.outcomes.none { it.kind == Outcome.Kind.ERROR }) {
+                    ctx.lastWrite = LastWrite(WriteKind.EVENT, at = time.now())
+                }
+                step
             }
 
             is AssistantAction.AddToList -> addToList(action, ctx)

@@ -61,14 +61,11 @@ internal fun ActionsPage(c: AppContainer, onBack: () -> Unit) {
             )
             SectionLabel("Поиск в интернете")
             Group {
-                // Android не сообщает, какой поисковик выбран в браузере, поэтому выбор хранит Нова.
-                val picked = ai.nova.core.assistant.SearchEngine.fromId(settings.searchEngine)
-                ai.nova.core.assistant.SearchEngine.entries.forEachIndexed { i, engine ->
-                    if (i > 0) GroupDivider(inset = 66.dp)
-                    RadioRow(engine.title, "Открываю результаты поиска в браузере по умолчанию", picked == engine) {
-                        scope.launch { c.settings.setSearchEngine(engine.id) }
-                    }
-                }
+                // Поисковик один — Google. Раньше здесь можно было выбрать Яндекс или DuckDuckGo.
+                RowItem(
+                    title = "Google",
+                    subtitle = "Ищу в Google, собираю ответ и рассказываю его здесь — без открытия браузера",
+                )
             }
         }
 

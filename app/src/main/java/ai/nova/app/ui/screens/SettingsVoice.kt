@@ -176,17 +176,19 @@ internal fun VoiceSpeechPage(c: AppContainer, onBack: () -> Unit) {
         item(key = "persona") {
             SectionLabel("Характер Нова")
             Group {
+                val assistantGender = s.assistantGenderValue
                 ai.nova.core.assistant.Persona.entries.forEachIndexed { i, p ->
                     if (i > 0) GroupDivider(inset = 52.dp)
-                    RadioRow(p.title, "${p.personality.about()}\n«${p.sample}»", s.persona == p.wire) {
+                    val sample = p.sampleFor(assistantGender)
+                    RadioRow(p.titleFor(assistantGender), "${p.personality.about()}\n«$sample»", s.persona == p.wire) {
                         scope.launch {
                             c.settings.setPersona(p.wire)
-                            c.speech.speak(p.sample)
+                            c.speech.speak(sample)
                         }
                     }
                 }
             }
-            Hint("Характер меняет и слова, и темп речи: заботливая говорит медленнее, деловая и шутливая — быстрее.")
+            Hint("Характер меняет и слова, и темп речи: заботливый говорит медленнее, деловой и шутливый — быстрее.")
         }
         item(key = "more") { MoreToggle(advanced, { advanced = !advanced }) }
 
@@ -195,7 +197,7 @@ internal fun VoiceSpeechPage(c: AppContainer, onBack: () -> Unit) {
             Group {
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                     Text("Скорость речи", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Slider(value = s.speechRate, onValueChange = { v -> scope.launch { c.settings.setSpeechRate(v) } }, valueRange = 0.5f..2f)
+                    Slider(value = s.speechRate, onValueChange = { v -> scope.launch { c.settings.setSpeechRate(v) } }, valueRange = 0.85f..1.25f)
                     Text("Громкость голоса Нова", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Slider(value = s.speechVolume, onValueChange = { v -> scope.launch { c.settings.setSpeechVolume(v) } }, valueRange = 0.1f..1f)
                     TextButton(onClick = { scope.launch { c.speech.speak(sample) } }) { Text("Проверить голос") }
@@ -204,8 +206,8 @@ internal fun VoiceSpeechPage(c: AppContainer, onBack: () -> Unit) {
             if (advanced) Group {
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                     Text("Высота голоса", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Slider(value = s.speechPitch, onValueChange = { v -> scope.launch { c.settings.setSpeechPitch(v) } }, valueRange = 0.5f..2f)
-                    Hint("Выше 1.0 голос звучит неестественно: модель обучена на обычной высоте.")
+                    Slider(value = s.speechPitch, onValueChange = { v -> scope.launch { c.settings.setSpeechPitch(v) } }, valueRange = 0.92f..1.08f)
+                    Hint("Только лёгкая коррекция: сильный сдвиг высоты меняет тембр и звучит «мультяшно».")
                 }
             }
         }
@@ -231,7 +233,7 @@ internal fun VoiceSpeechPage(c: AppContainer, onBack: () -> Unit) {
                     scope.launch { c.settings.setVoiceName(""); c.tts.speak(sample) }
                 }
                 // Голоса с известным родом подбираем под имя ассистента; те, где род не указан, показываем как есть.
-                val assistantGender = ai.nova.core.nlp.Gender.ofAssistant(s.assistantName)
+                val assistantGender = s.assistantGenderValue
                 val list = voices?.filter { it.gender == ai.nova.core.nlp.Gender.NEUTRAL || it.gender == assistantGender }
                 if (list == null) {
                     GroupDivider(inset = 52.dp)
@@ -322,6 +324,51 @@ internal fun VoiceSpeechPage(c: AppContainer, onBack: () -> Unit) {
             }
         }
     }
+}
+
+
+/** Имя ассистента: два пресета — «Нова» (женские голоса) и «Соло» (мужские). Своё имя род не меняет. */
+@Composable
+internal fun AssistantNameDialog(
+    initial: String,
+    activePreset: String,
+    onDismiss: () -> Unit,
+    onSave: (String, ai.nova.core.nlp.Gender) -> Unit,
+) {
+    val presets = listOf("Нова", "Соло")
+    var value by remember { mutableStateOf(initial) }
+    var preset by remember { mutableStateOf(if (activePreset == "Соло") "Соло" else "Нова") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(24.dp),
+        title = { Text("Имя ассистента") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                NovaField(value, { value = it.take(40) }, "Имя ассистента")
+                Pills(presets, presets.indexOf(preset), { i -> preset = presets[i]; value = presets[i] })
+                Text(
+                    "Это слово для вызова: «${value.ifBlank { "Нова" }}, какая погода?». " +
+                        "«Нова» — только женские голоса, «Соло» — только мужские; если поменять имя, род голосов сохранится.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                val name = value.trim().ifEmpty { preset }
+                val gender = when {
+                    name.equals("Соло", ignoreCase = true) -> ai.nova.core.nlp.Gender.MASCULINE
+                    name.equals("Нова", ignoreCase = true) -> ai.nova.core.nlp.Gender.FEMININE
+                    preset == "Соло" -> ai.nova.core.nlp.Gender.MASCULINE
+                    else -> ai.nova.core.nlp.Gender.FEMININE
+                }
+                onSave(name, gender)
+                onDismiss()
+            }) { Text("Сохранить") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } },
+    )
 }
 
 /** Ввод одного значения: имя, город. Пустое значение — сбросить. */

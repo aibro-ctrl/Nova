@@ -321,6 +321,9 @@ class ShoppingSkills(
             priceTo = base.priceTo,
             marketplaces = marketplaces,
             createdAt = time.now(),
+            category = base.category,
+            brand = base.brand,
+            minRating = base.minRating,
         )
         val saved = runCatching { host.saveProductWatch(watch) }.getOrDefault(false)
         if (!saved) return SkillOutcome.Say("Отслеживание сейчас недоступно: хранилище не отвечает. Попробуйте позже.")
@@ -328,15 +331,33 @@ class ShoppingSkills(
         // Проверка сразу: человек должен увидеть, что уже есть по этой просьбе.
         val result = runCatching { withTimeoutOrNull(SEARCH_TIMEOUT_MS) { host.searchProducts(base.copy(marketplaces = marketplaces)) } }
             .getOrNull() ?: ShoppingSearchResult(query = base, results = emptyList())
-        val found = result.products
-            .filter { watch.matches(it) }
+        val relevant = ShoppingRanking.best(result.products.filter { watch.matches(it) }, base, limit = ProductWatch.HIT_LIMIT)
+        val found = relevant
             .distinctBy { ProductWatch.key(it) }
             .take(5)
+        val now = time.now()
         runCatching {
+            for (p in found) {
+                host.saveProductWatchHit(
+                    ai.nova.core.shopping.ProductWatchHit(
+                        id = "${watch.id}:${ProductWatch.key(p)}",
+                        watchId = watch.id,
+                        marketplace = p.marketplace.id,
+                        productId = p.id,
+                        title = p.title,
+                        url = p.url,
+                        imageUrl = p.imageUrl,
+                        price = p.price,
+                        oldPrice = p.oldPrice,
+                        rating = p.rating,
+                        foundAt = now,
+                    ),
+                )
+            }
             host.saveProductWatch(
                 watch.copy(
-                    seen = result.products.map { ProductWatch.key(it) }.takeLast(ProductWatch.SEEN_LIMIT).toSet(),
-                    lastCheckedAt = time.now(),
+                    seen = relevant.map { ProductWatch.key(it) }.takeLast(ProductWatch.SEEN_LIMIT).toSet(),
+                    lastCheckedAt = now,
                 ),
             )
         }

@@ -6,80 +6,83 @@ import ai.nova.core.util.Logger
 import io.ktor.client.HttpClient
 import io.ktor.http.encodeURLParameter
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
+import java.net.URLDecoder
 
 /** Строка поисковой выдачи: заголовок, адрес и короткая выдержка. */
 data class WebHit(val title: String, val url: String, val snippet: String)
 
 /**
- * Поиск ссылок в интернете без ключей и регистрации.
+ * Поиск ссылок в Google без API-ключа и регистрации.
  *
- * Два независимых входа DuckDuckGo: обычная выдача и облегчённая страница. Если один молчит,
- * второй всё равно отвечает — установленное приложение работает «из коробки».
+ * Используется только Google: Яндекс и DuckDuckGo в приложении убраны.
+ * Если Google вернул страницу с требованием включить JavaScript или капчу, поиск честно
+ * возвращает пустой список — вызывающий код сам решает, что делать дальше.
  */
 class WebSearchService(private val http: HttpClient) {
 
-    suspend fun search(query: String, limit: Int = 8): List<WebHit> {
+    suspend fun search(query: String, limit: Int = 8): List<WebHit> = searchGoogle(query, limit)
+
+    /** Поиск в Google: облегчённая HTML-выдача (`gbv=1`) и обычная страница как запасной вход. */
+    suspend fun searchGoogle(query: String, limit: Int = 8): List<WebHit> {
         val q = query.trim()
         if (q.isEmpty()) return emptyList()
         val enc = q.encodeURLParameter()
-        val engines = listOf(
-            "https://html.duckduckgo.com/html/?q=$enc&kl=ru-ru",
-            "https://lite.duckduckgo.com/lite/?q=$enc&kl=ru-ru",
+        val urls = listOf(
+            "https://www.google.com/search?q=$enc&num=10&hl=ru&gbv=1",
+            "https://www.google.ru/search?q=$enc&num=10&hl=ru&gbv=1",
         )
-        val hits = coroutineScope {
-            val calls = engines.map { url -> async { orNull { parseSearchPage(http.fetchText(url, BROWSER_USER_AGENT)) }.orEmpty() } }
-            calls.map { it.await() }
+        for (url in urls) {
+            val html = orNull { http.fetchText(url, BROWSER_USER_AGENT) } ?: continue
+            val hits = parseGoogleSearchPage(html)
+            if (hits.isNotEmpty()) return hits.take(limit)
         }
-        return hits.flatten()
-            .filter { it.title.isNotBlank() && it.url.isNotBlank() }
-            .distinctBy { it.url }
-            .take(limit)
+        return emptyList()
     }
 
-    /** Разбор страницы выдачи: одинаковые по смыслу классы у обоих входов. */
-    fun parseSearchPage(html: String): List<WebHit> {
+    /**
+     * Разбор HTML-выдачи Google.
+     *
+     * Ссылки бывают прямыми или через `/url?q=…` / `/url?url=…`; заголовок — в `<h3>`
+     * внутри ссылки либо это первый осмысленный текст ссылки результата.
+     */
+    fun parseGoogleSearchPage(html: String): List<WebHit> {
         val out = ArrayList<WebHit>()
         val anchors = Regex(
-            """<a[^>]+class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>(.*?)</a>""",
+            """<a[^>]+href=["']([^"']+)["'][^>]*>(.*?)</a>""",
             setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
         )
-        val snippets = Regex(
-            """<a[^>]+class="[^"]*result__snippet[^"]*"[^>]*>(.*?)</a>""",
-            setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
-        ).findAll(html).map { Html.text(it.groupValues[1]) }.toList()
-        anchors.findAll(html).forEachIndexed { i, m ->
-            val url = UrlGuard.normalize(Html.text(m.groupValues[1])) ?: return@forEachIndexed
-            val title = Html.text(m.groupValues[2])
-            if (title.isBlank()) return@forEachIndexed
-            out += WebHit(title, url, snippets.getOrElse(i) { "" })
-        }
-        if (out.isNotEmpty()) return out
-        // Облегчённая выдача: ссылки в class='result-link', выдержки — в соседней ячейке.
-        val liteLinks = Regex(
-            """<a[^>]+class=['"]result-link['"][^>]*href=['"]([^'"]+)['"][^>]*>(.*?)</a>""",
-            setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
-        )
-        val liteSnippets = Regex(
-            """<td[^>]+class=['"]result-snippet['"][^>]*>(.*?)</td>""",
-            setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
-        ).findAll(html).map { Html.text(it.groupValues[1]) }.toList()
-        liteLinks.findAll(html).forEachIndexed { i, m ->
-            val url = UrlGuard.normalize(Html.text(m.groupValues[1])) ?: return@forEachIndexed
-            val title = Html.text(m.groupValues[2])
-            if (title.isBlank()) return@forEachIndexed
-            out += WebHit(title, url, liteSnippets.getOrElse(i) { "" })
+        val headings = Regex("""<h3[^>]*>(.*?)</h3>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+        anchors.findAll(html).forEach { m ->
+            val inner = m.groupValues[2]
+            val rawTitle = headings.find(inner)?.groupValues?.get(1)
+                ?: inner.takeIf { !it.contains("<img", ignoreCase = true) }
+            val title = rawTitle?.let { Html.text(it) }?.trim()
+                ?.takeIf { it.length in 2..200 } ?: return@forEach
+            val url = googleUrl(m.groupValues[1]) ?: return@forEach
+            if (out.none { it.url == url }) out += WebHit(title, url, "")
         }
         return out
     }
+
+    private fun googleUrl(rawHref: String): String? {
+        var href = Html.decode(rawHref).trim()
+        if (href.startsWith("/url?") || href.contains("google.") && href.contains("/url?")) {
+            val q = Regex("""[?&](?:q|url)=([^&]+)""").find(href)?.groupValues?.get(1) ?: return null
+            href = runCatching { URLDecoder.decode(q, "UTF-8") }.getOrNull() ?: return null
+        }
+        if (href.startsWith("/") || href.startsWith("#")) return null
+        return UrlGuard.normalize(href)?.takeUnless { isGoogleSearchPage(it) }
+    }
+
+    private fun isGoogleSearchPage(url: String): Boolean =
+        Regex("""^https?://(?:www\.)?google\.[a-z.]+/search\b""", RegexOption.IGNORE_CASE).containsMatchIn(url)
 
     private inline fun <T> orNull(block: () -> T): T? = try {
         block()
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
-        Logger.w(TAG, "Поиск не ответил: ${e.message}")
+        Logger.w(TAG, "Поиск Google не ответил: ${e.message}")
         null
     }
 

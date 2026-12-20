@@ -102,7 +102,10 @@ class Audit222Test {
 
     @Test fun taskConfirmationHasNoDoublePreposition() = runTest {
         val e = env()
-        val text = e.engine.handle("нужно сдать отчёт до 30 сентября").text
+        val offer = e.engine.handle("нужно сдать отчёт до 30 сентября").text
+        assertTrue(offer.startsWith("Записать задачу"), offer)
+        assertTrue(e.store.tasks.all().isEmpty())
+        val text = e.engine.handle("да").text
         assertFalse(text.contains("на в "), text)
         assertTrue(text.contains("на среду, 30 сентября"), text)
     }

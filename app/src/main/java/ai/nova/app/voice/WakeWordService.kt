@@ -95,6 +95,19 @@ class WakeWordService : LifecycleService() {
                 // Экранное распознавание забирает микрофон — освобождаем его и возвращаемся после.
                 container.voice.uiListening.collect { busy -> if (busy) stopVosk() else if (speechService == null && running) startVosk() }
             }
+            lifecycleScope.launch {
+                // Пока Нова отвечает (даже если ответ запущен текстом или подсказкой), микрофон нужен
+                // StopWordWatcher с эхоподавлением: только так перебивание голосом работает одинаково
+                // с включённым wake word и без него. После ответа возвращаем фоновое прослушивание.
+                container.voice.state.collect { state ->
+                    if (mode == Mode.PROCESSING) return@collect
+                    when (state) {
+                        is VoiceState.Thinking, is VoiceState.Speaking -> stopVosk()
+                        VoiceState.Idle, is VoiceState.Error -> if (running && speechService == null && !container.voice.uiListening.value) startVosk()
+                        else -> Unit
+                    }
+                }
+            }
         }
         return START_STICKY
     }
@@ -232,9 +245,11 @@ class WakeWordService : LifecycleService() {
     private fun dispatch(command: String) {
         mode = Mode.PROCESSING
         stoppedByUser = false
-        // Микрофон не выключаем: во время ответа распознаётся только «стоп», остальное (в том числе голос Нова) игнорируется.
         updateNotification(getString(R.string.wake_thinking))
         lifecycleScope.launch {
+            // На время ответа отдаём микрофон StopWordWatcher: он слушает «стоп», имя и (если включено)
+            // любую речь с эхоподавлением, поэтому Нова замолкает, когда её перебивают голосом.
+            stopVosk()
             val reply = try {
                 container.voice.handleRecognized(command, InputSource.WAKE_WORD)
             } catch (e: Exception) {
@@ -242,10 +257,14 @@ class WakeWordService : LifecycleService() {
                 null
             }
             delay(300)
-            // Сбрасываем хвост собственного ответа; на время сброса распознавание на паузе (без гонки потоков).
-            speechService?.setPause(true)
-            recognizer?.reset()
-            speechService?.setPause(false)
+            // Возвращаем фоновое прослушивание и сбрасываем хвост собственного ответа.
+            if (speechService == null) {
+                startVosk()
+            } else {
+                speechService?.setPause(true)
+                recognizer?.reset()
+                speechService?.setPause(false)
+            }
             val s = container.settings.settings.value
             val wantsMore = reply != null && reply.expectFollowUp && !reply.endsDialog && !reply.mediaPlaying &&
                 (s.dialogModeEnabled || reply.awaitingAnswer || reply.awaitingConfirmation)

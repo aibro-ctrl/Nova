@@ -21,6 +21,7 @@ class DesktopProfile(private val settings: DesktopSettings) : ProfileSync {
         val v = settings.value
         return buildJsonObject {
             put("assistant_name", v.assistantName)
+            put("assistant_gender", v.assistantGender)
             // Имя владельца и город приходят с телефона — на компьютере эти поля заполнятся сами.
             put("user_name", v.userName)
             put("city", v.city)
@@ -47,8 +48,14 @@ class DesktopProfile(private val settings: DesktopSettings) : ProfileSync {
         fun s(key: String) = (profile[key] as? JsonPrimitive)?.contentOrNull
         val updated = s("updated_at")?.let { runCatching { OffsetDateTime.parse(it).toInstant() }.getOrNull() } ?: Instant.now()
         val v = settings.value
+        val remoteName = s("assistant_name")?.takeIf { it.isNotBlank() }?.let {
+            if (it.equals("Джарвис", ignoreCase = true)) "Соло" else it
+        } ?: v.assistantName
+        val remoteGender = s("assistant_gender")?.let { ai.nova.core.nlp.Gender.ofWire(it)?.wire }
+            ?: if (v.assistantGender.isBlank()) ai.nova.core.nlp.Gender.ofAssistant(remoteName).wire else v.assistantGender
         val profileValues = v.copy(
-            assistantName = s("assistant_name")?.takeIf { it.isNotBlank() } ?: v.assistantName,
+            assistantName = remoteName,
+            assistantGender = remoteGender,
             userName = s("user_name") ?: v.userName,
             city = s("city") ?: v.city,
             birthday = s("birthday") ?: v.birthday,
@@ -66,11 +73,17 @@ class DesktopProfile(private val settings: DesktopSettings) : ProfileSync {
             profileDirty = false,
         )
         val remoteSettings = profile["settings"] as? JsonObject
-        settings.fromServer(
-            if (remoteSettings != null) DesktopSyncedSettings.apply(profileValues, remoteSettings)
-            // Старый профиль без общих настроек: следующим обменом отправим настройки этого компьютера.
-            else profileValues.copy(profileDirty = true),
-        )
+        val applied = if (remoteSettings != null) DesktopSyncedSettings.apply(profileValues, remoteSettings)
+        // Старый профиль без общих настроек: следующим обменом отправим настройки этого компьютера.
+        else profileValues.copy(profileDirty = true)
+        // Убранный или чужой голос из профиля заменяем подходящим из текущего каталога.
+        val gender = applied.assistantGenderValue
+        val allowed = ai.nova.desktop.voice.NovaVoice.VOICES.filter { v ->
+            if (gender.isMasculine) v.subtitle.startsWith("Мужской") else v.subtitle.startsWith("Женский")
+        }
+        val fixed = if (allowed.any { it.id == applied.novaVoice }) applied
+        else applied.copy(novaVoice = allowed.firstOrNull()?.id ?: ai.nova.desktop.voice.NovaVoice.DEFAULT)
+        settings.fromServer(fixed)
     }
 
     override suspend fun markSynced(updatedAt: Instant) {

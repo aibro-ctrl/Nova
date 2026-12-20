@@ -118,7 +118,8 @@ sealed interface AssistantAction {
 
     data class QueryMemories(val query: String?) : AssistantAction
 
-    data class Search(val query: String, val keywords: List<String>, val types: Set<RecordType>?) : AssistantAction
+    /** [more] — «найди ещё»: тот же запрос, но без уже показанных записей. */
+    data class Search(val query: String, val keywords: List<String>, val types: Set<RecordType>?, val more: Boolean = false) : AssistantAction
 
     data class Clarify(val question: String) : AssistantAction
 
@@ -241,6 +242,12 @@ sealed interface SlotRequest {
 
     /** «У меня кот Барсик» → «Запомнить?» → да: в память. */
     data class RememberFact(val content: String, val category: String, override val question: String) : SlotRequest
+
+    /**
+     * Фраза похожа на задачу («надо позвонить», «завтра встреча», «купить молоко»),
+     * но человек не просил её записать. Спрашиваем подтверждение, а не создаём молча.
+     */
+    data class SaveAsTask(val actions: List<AssistantAction.CreateTask>, override val question: String) : SlotRequest
 }
 
 enum class TaskFilter(val wire: String) {

@@ -10,10 +10,10 @@ import kotlinx.serialization.json.JsonObject
 import java.time.Instant
 
 /**
- * Команды телефону с компьютера — «найди телефон».
+ * Команды телефону с компьютера — «найди телефон» и «найди часы».
  *
- * Прямого канала между устройствами нет, а аккаунт уже есть: компьютер кладёт строку в
- * `phone_commands`, телефон забирает её при следующей синхронизации и звонит. Команда одноразовая:
+ * Компьютер кладёт строку в `phone_commands`. Телефон забирает её сразу по Realtime
+ * (подписка на INSERT), а если он был офлайн — при следующей синхронизации. Команда одноразовая:
  * отметив `consumed_at`, телефон больше её не выполнит.
  *
  * Строки не шифруются: в них нет содержимого записей, а телефон должен прочитать команду
@@ -25,14 +25,19 @@ class PhoneCommands(
     private val clock: () -> Instant = Instant::now,
 ) {
     /** Попросить телефон позвонить. Возвращает false, если команду отправить не удалось. */
-    suspend fun ring(from: String): Boolean = runCatching {
+    suspend fun ring(from: String): Boolean = send(KIND_RING, from)
+
+    /** Попросить телефон найти часы: он передаст сигнал на часы по Wearable-каналу. */
+    suspend fun ringWatch(from: String): Boolean = send(KIND_FIND_WATCH, from)
+
+    private suspend fun send(kind: String, from: String): Boolean = runCatching {
         val now = clock()
         remote().upsert(
             TABLE,
             listOf(
                 jsonOf(
                     "id" to Ids.newId(),
-                    "kind" to KIND_RING,
+                    "kind" to kind,
                     "note" to from.take(120),
                     "created_at" to now,
                     "updated_at" to now,
@@ -44,18 +49,22 @@ class PhoneCommands(
     }.getOrDefault(false)
 
     /**
-     * Невыполненные команды — телефон забирает их после обмена данными.
+     * Невыполненные команды — телефон забирает их после обмена данными или по сигналу Realtime.
      * Выгружаем страницами: выполненные строки живут на сервере ещё сутки, и без страниц новые
-     * команды со временем терялись бы за первыми [LIMIT] старыми.
+     * команды со временем терялись бы за первыми [LIMIT] старыми. Вчерашние команды не выполняем:
+     * сервер чистит такие строки, но подстрахуемся и на клиенте.
      */
     suspend fun pending(): List<Command> {
         val found = ArrayList<Command>()
         var since: Instant? = null
         var afterId: String? = null
+        val oldest = clock().minusSeconds(STALE_SECONDS)
         repeat(MAX_PAGES) {
             val rows = runCatching { remote().fetchChanges(TABLE, since, afterId, LIMIT) }.getOrNull() ?: return found
             if (rows.isEmpty()) return found
-            rows.mapNotNullTo(found) { it.toCommand() }
+            rows.mapNotNullTo(found) { row ->
+                row.toCommand()?.takeIf { it.createdAt == null || !it.createdAt.isBefore(oldest) }
+            }
             if (rows.size < LIMIT) return found
             val last = rows.last()
             val lastAt = last.instant("server_updated_at") ?: return found
@@ -63,7 +72,7 @@ class PhoneCommands(
             since = lastAt
             afterId = lastId
         }
-        return found
+        return found.sortedBy { it.createdAt ?: Instant.EPOCH }
     }
 
     /**
@@ -105,6 +114,7 @@ class PhoneCommands(
 
     data class Command(val id: String, val kind: String, val note: String, val createdAt: Instant?) {
         val isRing: Boolean get() = kind == KIND_RING
+        val isFindWatch: Boolean get() = kind == KIND_FIND_WATCH
     }
 
     companion object {
@@ -112,5 +122,7 @@ class PhoneCommands(
         const val KIND_RING = "ring"
         private const val LIMIT = 200
         private const val MAX_PAGES = 25
+        const val KIND_FIND_WATCH = "find_watch"
+        private const val STALE_SECONDS = 24 * 3600L
     }
 }

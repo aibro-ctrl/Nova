@@ -1,15 +1,12 @@
 package ai.nova.app.ui.screens
 
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Language
-import androidx.compose.material.icons.rounded.Lightbulb
+import androidx.compose.material.icons.rounded.Feedback
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Fingerprint
@@ -171,37 +168,42 @@ internal fun AboutPage(c: AppContainer, onBack: () -> Unit) {
         }
         item(key = "feedback") {
             val context = LocalContext.current
-            // Счётчик перечитываем при каждом возвращении на экран: новые фразы появляются после разговора с Новой.
-            var phrases by remember(rememberResumeTick()) { mutableStateOf(ai.nova.app.diagnostics.Diagnostics.unknownPhrases(context)) }
-            var showPhrases by remember { mutableStateOf(false) }
-            var journal by remember(rememberResumeTick()) { mutableStateOf(c.journal.entries()) }
-            SectionLabel("Помочь улучшить ${s.assistantName}")
+            SectionLabel("Связь с разработчиком")
             Group {
+                val version = ai.nova.app.BuildConfig.VERSION_NAME
+                val device = "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}, Android ${android.os.Build.VERSION.RELEASE}"
+                fun issueBody(): String = buildString {
+                    appendLine("Что хотелось бы изменить или что не работает:")
+                    appendLine()
+                    appendLine()
+                    appendLine("---")
+                    appendLine("Нова $version · $device")
+                }
                 RowItem(
-                    title = "Непонятые фразы: ${phrases.size}",
-                    subtitle = if (phrases.isEmpty()) "Здесь появятся фразы, которые ${s.assistantName} не поняла. Хранятся только на телефоне"
-                    else "Список — источник новых правил: посмотрите, что именно не понято. Последняя: «${phrases.last().take(60)}»",
-                    icon = Icons.Rounded.Lightbulb,
-                    onClick = { if (phrases.isNotEmpty()) showPhrases = true },
-                    trailing = {
-                        if (phrases.isNotEmpty()) TextButton(onClick = {
-                            val body = phrases.joinToString("\n") { "- $it" }
-                            runCatching { context.startActivity(ai.nova.app.diagnostics.Diagnostics.issueIntent("Непонятые фразы (${phrases.size})", body)) }
-                                .onFailure { runCatching { context.startActivity(ai.nova.app.diagnostics.Diagnostics.shareIntent("Непонятые фразы", body)) } }
-                        }) { Text("Отправить") }
+                    title = "Написать разработчику",
+                    subtitle = "Пожелания, предложения или ошибки в ПО — откроется новая заявка на GitHub, её можно дополнить и отправить",
+                    icon = Icons.Rounded.Feedback,
+                    chevron = true,
+                    onClick = {
+                        runCatching { context.startActivity(ai.nova.app.diagnostics.Diagnostics.issueIntent("Пожелание или ошибка в Нова", issueBody())) }
+                            .onFailure {
+                                runCatching {
+                                    context.startActivity(ai.nova.app.diagnostics.Diagnostics.shareIntent("Нова: пожелание или ошибка", issueBody() + "https://github.com/aibro-ctrl/Nova/issues"))
+                                }
+                            }
                     },
                 )
-                if (phrases.isNotEmpty()) {
-                    GroupDivider()
-                    RowItem(title = "Очистить список", onClick = { ai.nova.app.diagnostics.Diagnostics.clearUnknown(context); phrases = emptyList() })
-                }
-                GroupDivider()
+            }
+        }
+        item(key = "journal") {
+            var journal by remember(rememberResumeTick()) { mutableStateOf(c.journal.entries()) }
+            SectionLabel("Журнал действий")
+            Group {
                 RowItem(
-                    title = "Журнал действий: ${journal.size}",
+                    title = "Последние действия: ${journal.size}",
                     subtitle = if (journal.isEmpty()) "Здесь будет видно, что и когда ${s.assistantName} выполнила. Только на телефоне"
                     else journal.first().label(),
                     icon = Icons.Rounded.Check,
-                    onClick = { if (journal.isNotEmpty()) showPhrases = false },
                     trailing = {
                         if (journal.isNotEmpty()) TextButton(onClick = { c.journal.clear(); journal = emptyList() }) { Text("Очистить") }
                     },
@@ -214,20 +216,6 @@ internal fun AboutPage(c: AppContainer, onBack: () -> Unit) {
                         }
                     }
                 }
-            }
-            if (showPhrases && phrases.isNotEmpty()) {
-                androidx.compose.material3.AlertDialog(
-                    onDismissRequest = { showPhrases = false },
-                    confirmButton = { TextButton(onClick = { showPhrases = false }) { Text("Закрыть") } },
-                    title = { Text("Непонятые фразы") },
-                    text = {
-                        Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
-                            phrases.takeLast(40).reversed().forEach { p ->
-                                Text("«$p»", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 3.dp))
-                            }
-                        }
-                    },
-                )
             }
         }
         item(key = "security") {

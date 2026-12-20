@@ -10,6 +10,23 @@ import java.time.Instant
 /** Ссылка на запись, с которой шла работа (для «туда», «к ней», «ещё»). */
 data class RecordRef(val type: RecordType, val id: String, val title: String)
 
+/** Последний поиск по записям: «найди ещё» продолжает его со следующей порции результатов. */
+data class LastSearch(
+    val query: String,
+    val keywords: List<String>,
+    val types: Set<RecordType>?,
+    val shown: Set<String> = emptySet(),
+    val at: Instant,
+)
+
+/** Что последним записали: «запиши ещё» создаёт такую же запись (заметку, событие, напоминание…). */
+enum class WriteKind { NOTE, IDEA, TASK, REMINDER, EVENT, MEMORY, LIST }
+
+data class LastWrite(val kind: WriteKind, val listName: String? = null, val at: Instant)
+
+/** Уточнение после «запиши ещё»: ждём тип записи или её текст. */
+data class PendingMoreWrite(val content: String, val kind: WriteKind?, val at: Instant)
+
 /** Операция, ожидающая подтверждения пользователя. */
 data class DestructiveOp(val type: RecordType, val id: String, val title: String, val cancelOnly: Boolean = false)
 
@@ -63,6 +80,10 @@ class ConversationContext(
     var lastListAdded: List<String> = emptyList()
     /** Последний вопрос о расходах — для уточнений «а на транспорт?», «а в августе?». */
     var lastExpenseQuery: AssistantAction.QueryExpenses? = null
+    /** Последний поиск и последняя запись — контекст для «найди ещё» и «запиши ещё». */
+    var lastSearch: LastSearch? = null
+    var lastWrite: LastWrite? = null
+    var pendingMoreWrite: PendingMoreWrite? = null
     private var lastActivity: Instant = time.now()
 
     val messages: List<ChatMessage> get() = turns.toList()
@@ -108,6 +129,9 @@ class ConversationContext(
         lastCreated = null
         lastListAdded = emptyList()
         lastExpenseQuery = null
+        lastSearch = null
+        lastWrite = null
+        pendingMoreWrite = null
         dialogMode = false
         appendMode = false
     }

@@ -1,6 +1,7 @@
 -- Отслеживание товаров: «следи за часами Samsung не дороже 5000».
 -- Хранится на устройстве: это личный список проверок, а не запись дневника.
 -- seen — ключи уже показанных товаров (по строке на товар), чтобы новинкой считалось только новое.
+-- category/brand/min_rating — условия запроса, чтобы отслеживание не приносило чужие товары и аксессуары.
 CREATE TABLE product_watch (
     id TEXT NOT NULL PRIMARY KEY,
     text TEXT NOT NULL,
@@ -8,8 +9,28 @@ CREATE TABLE product_watch (
     marketplaces TEXT NOT NULL,
     seen TEXT NOT NULL DEFAULT '',
     created_at INTEGER NOT NULL,
-    last_checked_at INTEGER
+    last_checked_at INTEGER,
+    category TEXT NOT NULL DEFAULT 'OTHER',
+    brand TEXT,
+    min_rating REAL
 );
+
+-- История найденных товаров: чтобы её можно было перечитать после удаления уведомления.
+CREATE TABLE product_watch_hit (
+    id TEXT NOT NULL PRIMARY KEY,
+    watch_id TEXT NOT NULL,
+    marketplace TEXT NOT NULL,
+    product_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    url TEXT NOT NULL,
+    image_url TEXT,
+    price INTEGER,
+    old_price INTEGER,
+    rating REAL,
+    found_at INTEGER NOT NULL
+);
+
+CREATE INDEX product_watch_hit_watch_idx ON product_watch_hit(watch_id);
 
 selectAll:
 SELECT * FROM product_watch ORDER BY created_at DESC;
@@ -26,3 +47,19 @@ DELETE FROM product_watch WHERE id = ?;
 
 deleteAll:
 DELETE FROM product_watch;
+
+selectHitsByWatch:
+SELECT * FROM product_watch_hit WHERE watch_id = ? ORDER BY found_at DESC, id ASC LIMIT 100;
+
+selectHitById:
+SELECT * FROM product_watch_hit WHERE id = ?;
+
+upsertHit:
+INSERT OR REPLACE INTO product_watch_hit
+VALUES ?;
+
+deleteHitsByWatch:
+DELETE FROM product_watch_hit WHERE watch_id = ?;
+
+deleteAllHits:
+DELETE FROM product_watch_hit;

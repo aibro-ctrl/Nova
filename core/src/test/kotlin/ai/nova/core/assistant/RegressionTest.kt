@@ -174,7 +174,9 @@ class RegressionTest {
         assertIs<AssistantAction.CreateNote>(one("запиши, что мне понравилась идея с автоматическим планировщиком"))
         val list = assertNotNull(p.parse("добавь в список покупок хлеб и масло", now, zone)).actions
         assertEquals(listOf("хлеб", "масло"), assertIs<AssistantAction.AddToList>(list.single()).items)
-        val task = assertIs<AssistantAction.CreateTask>(one("надо не забыть оплатить квартиру до 10 числа"))
+        // «Надо не забыть…» — предложение записать задачу, а не запись молча.
+        val offer = assertNotNull(p.parse("надо не забыть оплатить квартиру до 10 числа", now, zone))
+        val task = assertIs<SlotRequest.SaveAsTask>(offer.slot).actions.single()
         assertEquals("Оплатить квартиру", task.title)
         assertEquals(LocalDate.of(2026, 10, 10), task.dueDate)
         // Будильник ставится в приложении «Часы», а не напоминанием.
@@ -183,7 +185,7 @@ class RegressionTest {
         assertEquals("Транспорт", assertIs<AssistantAction.CreateExpense>(one("такси 380")).category)
         assertIs<AssistantAction.QueryReminders>(one("какие у меня напоминания"))
         assertIs<AssistantAction.CompleteTask>(one("отметь что я позвонила маме"))
-        assertEquals("Купить корм коту", assertIs<AssistantAction.CreateTask>(one("купить корм коту")).title)
+        assertEquals("Купить корм коту", assertIs<SlotRequest.SaveAsTask>(assertNotNull(p.parse("купить корм коту", now, zone)).slot).actions.single().title)
         assertEquals("Хорошо.", assertNotNull(p.parse("хватит", now, zone)).reply)
     }
 }

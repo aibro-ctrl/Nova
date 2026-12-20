@@ -45,7 +45,7 @@ internal class Narration(
      */
     fun agree(reply: AssistantReply, cfg: AssistantSettings): AssistantReply {
         if (reply.speakLanguage != null || reply.text.isEmpty()) return reply
-        val gender = Gender.ofAssistant(cfg.assistantName)
+        val gender = Gender.ofAssistant(cfg.assistantName, cfg.assistantGender)
         if (!gender.isMasculine) return reply
         return reply.copy(text = RuGender.masculine(reply.text))
     }
@@ -106,13 +106,16 @@ internal class Narration(
 
     /** «Будь деловой», «какой у тебя характер», а также приветствие и «как дела» в своём характере. */
     suspend fun personaTurn(text: String, cfg: AssistantSettings): AssistantReply? {
+        val gender = Gender.ofAssistant(cfg.assistantName, cfg.assistantGender)
         Persona.switch(text)?.let { p ->
             runCatching { onPersona(p) }
-            return AssistantReply(Persona.switched(p), personaStyled = true)
+            return AssistantReply(Persona.switched(p, gender), personaStyled = true)
         }
         if (Persona.isAsk(text)) {
+            val change = if (gender.isMasculine) "«будь заботливым», «будь деловым» или «будь шутливым»"
+            else "«будь заботливой», «будь деловой» или «будь шутливой»"
             return AssistantReply(
-                "Сейчас я ${cfg.persona.title.lowercase()}: ${cfg.persona.hint}. Можно сменить: «будь заботливой», «будь деловой» или «будь шутливой».",
+                "Сейчас я ${cfg.persona.titleFor(gender).lowercase()}: ${cfg.persona.hintFor(gender)}. Можно сменить: $change.",
                 personaStyled = true,
             )
         }
@@ -143,7 +146,8 @@ internal class Narration(
 
     suspend fun smallTalk(text: String, cfg: AssistantSettings): AssistantReply? {
         val low = runCatching { habits?.moodLow() == true && !cfg.locked }.getOrDefault(false)
-        return cfg.persona.smallTalk(text, time.zonedNow().hour, cfg.userName, low, cfg.assistantName)
+        val gender = Gender.ofAssistant(cfg.assistantName, cfg.assistantGender)
+        return cfg.persona.smallTalk(text, time.zonedNow().hour, cfg.userName, low, cfg.assistantName, gender)
             ?.let { AssistantReply(it, personaStyled = true) }
     }
 

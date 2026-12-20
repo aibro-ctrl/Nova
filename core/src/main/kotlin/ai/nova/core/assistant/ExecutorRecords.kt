@@ -23,6 +23,7 @@ internal suspend fun ActionExecutor.createNote(
     val content = ai.nova.core.nlp.DictationText.polishRaw(action.content)
     val note = notes.create(action.kind, action.title, content, action.tags)
     val ref = RecordRef(action.kind.recordType, note.id, note.title)
+    ctx.lastWrite = LastWrite(if (action.kind == NoteKind.IDEA) WriteKind.IDEA else WriteKind.NOTE, at = time.now())
     changed(if (action.kind == NoteKind.IDEA) "Записала идею ${RuFormat.quote(note.title)}." else "Создала заметку ${RuFormat.quote(note.title)}.", ref)
 }
 
@@ -138,12 +139,29 @@ internal suspend fun ActionExecutor.search(
     action: AssistantAction.Search,
     ctx: ConversationContext,
 ): Step = run {
-    val hits = search.search(action.query, action.types, action.keywords, limit = 8, minScore = 0.3)
-    if (hits.isEmpty()) query("Ничего не нашла по запросу ${RuFormat.quote(action.query)}.")
-    else {
+    val previous = ctx.lastSearch?.takeIf { action.more }
+    val queryText = if (action.more) previous?.query ?: action.query else action.query
+    val types = if (action.more) previous?.types else action.types
+    val keywords = if (action.more) previous?.keywords.orEmpty() else action.keywords
+    val shown = if (action.more) previous?.shown.orEmpty() else emptySet()
+    // повторный поиск с другим результатом: исключаем всё, что уже показали; если строгий порог
+    // больше ничего не даёт — чуть расширяем его, но всё равно не повторяем старые записи.
+    var hits = search.search(queryText, types, keywords, limit = 8, minScore = 0.3, excludeIds = shown)
+    if (hits.isEmpty() && action.more) {
+        hits = search.search(queryText, types, keywords, limit = 8, minScore = 0.12, excludeIds = shown)
+    }
+    val allShown = shown + hits.map { it.doc.id }
+    ctx.lastSearch = LastSearch(queryText, keywords, types, allShown, time.now())
+    if (hits.isEmpty()) {
+        query(
+            if (action.more) "Больше ничего не нашла по запросу ${RuFormat.quote(queryText)} — показала всё, что было."
+            else "Ничего не нашла по запросу ${RuFormat.quote(queryText)}.",
+        )
+    } else {
         hits.firstOrNull()?.let { ctx.touchRecord(RecordRef(it.doc.type, it.doc.id, it.doc.title)) }
         query(
-            "Нашла ${ExpenseAnalytics.plural(hits.size, "запись", "записи", "записей")}:\n" +
+            (if (action.more) "Нашла ещё " else "Нашла ") +
+                ExpenseAnalytics.plural(hits.size, "запись", "записи", "записей") + ":\n" +
                 hits.joinToString("\n") { h ->
                     val snippet = h.doc.body.lineSequence().firstOrNull { it.isNotBlank() }?.take(80)?.let { " — $it" } ?: ""
                     "• ${h.doc.type.titleRu}: ${RuFormat.quote(h.doc.title)}$snippet"
@@ -188,6 +206,7 @@ internal suspend fun ActionExecutor.addToList(
     val added = repo.add(listName, action.items, action.source)
     if (added.isEmpty()) return error("Не поняла, что добавить в список.")
     ctx.lastListAdded = added.map { it.id }; ctx.lastCreated = null
+    ctx.lastWrite = LastWrite(WriteKind.LIST, listName = listName, at = time.now())
     val where = if (listName == ai.nova.core.model.ShoppingItem.DEFAULT_LIST) "в покупки" else "в список ${RuFormat.quote(listName)}"
     // Один-два пункта называем (проверка, что услышала верно), длинный список — только числом:
     // перечитывать вслух девять ингредиентов незачем, они и так в списке.
@@ -484,6 +503,7 @@ internal suspend fun ActionExecutor.appendNote(action: AssistantAction.AppendNot
             is Resolution.Found -> {
                 notes.get(r.ref.id)?.let { journal.record(ActionJournal.Edited(RecordType.NOTE, it.id, it.title, noteSnapshot(it))) }
                 val note = notes.append(r.ref.id, ai.nova.core.nlp.DictationText.polishRaw(content)) ?: return error("Запись не найдена.")
+                ctx.lastWrite = LastWrite(if (r.ref.type == RecordType.IDEA) WriteKind.IDEA else WriteKind.NOTE, at = time.now())
                 changed("Добавила в ${RuFormat.quote(note.title)}: $content", r.ref.copy(title = note.title))
             }
             is Resolution.Ambiguous -> ambiguous(r.options, "дополнить", action.copy(target = target, content = content, splitQueryFromContent = false))

@@ -55,18 +55,24 @@ object Cuisine {
 
     /** «Как приготовить…», «как сварить…» — это точно про готовку. */
     private val HOW_STRONG = Rx.of(
-        """^(?:нова[,!]?\s*)?(?:а\s+|ну\s+|и\s+)?как\s+(?:приготовить|приготовлю|приготовим|сварить|испечь|готовить|готовится|зажарить|пожарить|потушить|запечь|засолить|замариновать)\s+(.+)$""",
+        """^(?:нова[,!]?\s*)?(?:а\s+|ну\s+|и\s+)?(?:расскажи\s+|скажи\s+|подскажи\s+)?как\s+(?:(?:мне|нам|правильно|вкусно|быстро)\s+)*(?:приготовить|приготовлю|приготовим|сварить|сварим|испечь|испечем|готовить|готовится|готовят|зажарить|пожарить|пожарим|потушить|запечь|запечем|засолить|замариновать|делают|варят|жарят|пекут)\s+(.+)$""",
     )
 
     /** «Как сделать тесто» — про готовку, только если такое блюдо известно: «как сделать уроки быстрее» — не рецепт. */
-    private val HOW_WEAK = Rx.of("""^(?:нова[,!]?\s*)?(?:а\s+|ну\s+|и\s+)?как\s+(?:сделать|сделаю)\s+(.+)$""")
+    private val HOW_WEAK = Rx.of(
+        """^(?:нова[,!]?\s*)?(?:а\s+|ну\s+|и\s+)?(?:расскажи\s+|скажи\s+|подскажи\s+)?как\s+(?:(?:мне|нам|быстро)\s+)?(?:сделать|сделаю|сделаем)\s+(.+)$""",
+    )
     private val NEED = Rx.of(
-        """^(?:нова[,!]?\s*)?(?:а\s+)?(?:что|чего|какие\s+продукты)\s+(?:нужно|надо|требуется|понадобится|брать)\s*(?:чтобы\s+)?(?:приготовить|сварить|испечь|сделать|для)?\s*(.+)$""",
+        """^(?:нова[,!]?\s*)?(?:а\s+)?(?:что|чего|какие\s+продукты|какие\s+ингредиенты)\s+(?:нужно|надо|требуется|понадобится)\s*(?:чтобы\s+)?(?:(?:приготовить|сварить|испечь|сделать|пожарить|запечь)\s+)?(?:(?:для|на)\s+)?(.+)$""",
     )
     private val FROM = Rx.of(
-        """^(?:нова[,!]?\s*)?(?:а\s+)?из\s+чего\s+(?:готовят|готовить|делают|сделать|состоит|состоят|приготовить)\s+(.+)$|^(?:нова[,!]?\s*)?(?:а\s+)?из\s+чего\s+(.+)$""",
+        """^(?:нова[,!]?\s*)?(?:а\s+)?из\s+чего\s+(?:готовят|готовить|делают|сделать|состоит|состоят|приготовить|можно\s+приготовить)\s+(.+)$|^(?:нова[,!]?\s*)?(?:а\s+)?из\s+чего\s+(.+)$""",
     )
-    private val RECIPE_WORD = Rx.of("""^(?:нова[,!]?\s*)?(?:а\s+)?(?:дай|дайте|подскажи|расскажи|напомни)?\s*рецепт\w*\s+(.+)$""")
+    private val RECIPE_WORD = Rx.of(
+        """^(?:нова[,!]?\s*)?(?:а\s+)?(?:(?:дай|дайте|подскажи|скажи|расскажи|напиши|напомни|покажи|найди|найти|поищи|поискать)(?:\s+в\s+(?:интернете|сети|гугле|яндексе))?\s+)?(?:мне\s+)?рецепт\w*\s+(.+)$""",
+    )
+    /** «… и запиши в заметки» — это составная команда, её разбирает агент, а не кухня. */
+    private val SAVE_TO_NOTES = Rx.of("""(?iu)(?:запиши|сохрани|занеси|добавь).*?(?:в|во)\s+(?:заметки|заметку|блокнот|записи)""")
 
     /**
      * «Найди ингредиенты для лагмана», «продукты для борща» — это вопрос о рецепте, а не поиск в интернете:
@@ -99,8 +105,12 @@ object Cuisine {
     data class Ask(val dish: String, val strong: Boolean)
 
     fun ask(text: String): Ask? {
-        val t = RuTokenizer.normalize(text).trim().trimEnd('.', '!').trim()
+        val t = RuTokenizer.normalize(text)
+            .replace(Regex("""[,;:!?]+"""), " ")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
         if (t.isEmpty()) return null
+        if (SAVE_TO_NOTES.containsMatchIn(t)) return null
         HOW_STRONG.find(t)?.groupValues?.get(1)?.let { return cleanDish(it).takeIf { d -> d.length >= 2 }?.let { d -> Ask(d, true) } }
         HOW_WEAK.find(t)?.groupValues?.get(1)?.let { return cleanDish(it).takeIf { d -> d.length >= 2 }?.let { d -> Ask(d, false) } }
         INGREDIENTS.find(t)?.groupValues?.get(1)?.let { raw ->
@@ -133,7 +143,9 @@ object Cuisine {
      */
     fun servingsRequest(text: String): Int? {
         val t = RuTokenizer.normalize(text).trim().trimEnd('.', '!', '?')
-        Regex("""(?:пересчита\p{L}*|рассчита\p{L}*|сделай|приготовь|давай)?\s*(?:на|для)\s+(\d{1,2})\s*порц\p{L}*""")
+        Regex("""(?:пересчита\p{L}*|рассчита\p{L}*|сделай|приготовь|давай)?\s*(?:на|для)\s+(\d{1,2})\s*(?:порц\p{L}*|человек\p{L}*|персон\p{L}*|чел)""")
+            .find(t)?.groupValues?.get(1)?.toIntOrNull()?.let { return it.takeIf { n -> n in 1..30 } }
+        Regex("""(?:пересчита\p{L}*|рассчита\p{L}*|сделай|приготовь)\s+(?:все\s+)?на\s+(\d{1,2})\b""")
             .find(t)?.groupValues?.get(1)?.toIntOrNull()?.let { return it.takeIf { n -> n in 1..30 } }
         Regex("""(?:пересчита\p{L}*|рассчита\p{L}*)\s+(?:все\s+)?на\s+(\d{1,2})\b""")
             .find(t)?.groupValues?.get(1)?.toIntOrNull()?.let { return it.takeIf { n -> n in 1..30 } }
@@ -147,9 +159,15 @@ object Cuisine {
     }
 
     /** «тесто на хлеб, пожалуйста» → «тесто на хлеб». */
-    private fun cleanDish(raw: String): String = raw
+    internal fun cleanDish(raw: String): String = raw
         .replace(Rx.of("""(?iu)\s+(?:по\s+)?рецепт\w*\s*$"""), "")
-        .replace(Rx.of("""(?iu)\s+(?:пожалуйста|мне|сейчас|сегодня)\s*$"""), "")
+        .replace(Rx.of("""(?iu)\s+в\s+(?:интернете|сети|гугле|яндексе)\s*$"""), "")
+        .replace(Rx.of("""(?iu)^(?:по\s+рецепту\s+|для\s+|на\s+|к\s+)+"""), "")
+        .replace(Rx.of("""(?iu)\s+(?:пожалуйста|мне|нам|сейчас|сегодня)\s*$"""), "")
+        // «домашнее мороженое», «вкусный суп» — общие слова не должны выбирать рецепт (раньше «домашнее»
+        // совпадало с «домашним хлебом» и на мороженое выдавался рецепт хлеба).
+        .replace(Rx.of("""(?iu)(?:^|\s)(?:домашн\w*|вкусн\w*|прост\w*|быстр\w*|легк\w*|классическ\w*|настоящ\w*|лучш\w*|любим\w*)(?=\s|$)"""), " ")
+        .replace(Regex("""\s+"""), " ")
         .trim().trim('.', ',', '!', '?', ':', '«', '»', '—', '-').trim()
 
     // ------------------------------------------------------------------ Книга рецептов
@@ -444,19 +462,51 @@ object Cuisine {
         ),
     )
 
+    /** Общие слова вроде «домашний» или «вкусный» не определяют блюдо. */
+    private val GENERIC_STEMS = setOf(
+        "домашн", "домаш", "вкусн", "прост", "быстр", "легк", "классическ", "настоящ",
+        "лучш", "любим", "рецепт", "блюд", "приготов", "готов", "сделать", "очень",
+    )
+
+    private fun dishStems(text: String): Set<String> =
+        ai.nova.core.nlp.TextAnalysis.stems(text).filter { it !in GENERIC_STEMS && it.length >= 2 }.toSet()
+
+    private fun similarStem(a: String, b: String): Boolean {
+        if (a == b) return true
+        val min = minOf(a.length, b.length)
+        if (min >= 3 && (a.startsWith(b) || b.startsWith(a))) return true
+        return min >= 4 && (a.startsWith(b.take(4)) || b.startsWith(a.take(4)))
+    }
+
     /** Рецепт из книги (без интернета). */
     fun book(dish: String): KitchenRecipe? {
-        val want = ai.nova.core.nlp.TextAnalysis.stems(dish).toSet()
+        val want = dishStems(dish)
         if (want.isEmpty()) return null
         var best: Entry? = null
         var bestScore = 0
+        var bestExact = 0
         for (entry in BOOK) {
-            val keys = ai.nova.core.nlp.TextAnalysis.stems(entry.title + " " + entry.keys.joinToString(" ")).toSet()
-            val score = want.count { w -> keys.any { k -> k.startsWith(w.take(4)) || w.startsWith(k.take(4)) } }
-            if (score > bestScore) { best = entry; bestScore = score }
+            val keys = dishStems(entry.title + " " + entry.keys.joinToString(" "))
+            val score = want.count { w -> keys.any { k -> similarStem(w, k) } }
+            // Название блюда важнее соседнего рецепта: «яичница» — это яичница, а не «яичница с молоком»
+            // в рецепте омлета; «пицца» — это пицца, а не тесто для пиццы.
+            val titleStems = dishStems(entry.title)
+            val exact = when {
+                want.size == titleStems.size && want.all { w -> titleStems.any { k -> similarStem(w, k) } } -> 2
+                entry.keys.any { key ->
+                    val ks = dishStems(key)
+                    want.size == ks.size && want.all { w -> ks.any { k -> similarStem(w, k) } }
+                } -> 1
+                else -> 0
+            }
+            if (score > bestScore || (score == bestScore && score > 0 && exact > bestExact)) {
+                best = entry; bestScore = score; bestExact = exact
+            }
         }
-        // Совпала хотя бы половина слов: «плов узбекский» и «тесто на хлеб» — да, «что-то с курицей» — нет.
-        return best?.takeIf { bestScore * 2 >= want.size }?.toRecipe()
+        // Нужно совпадение большинства значимых слов блюда: «домашнее мороженое» → мороженое,
+        // а «домашний сюрприз» не должен находить домашний хлеб из-за одного общего слова.
+        val needed = maxOf(1, (want.size * 3 + 4) / 5)
+        return best?.takeIf { bestScore >= needed }?.toRecipe()
     }
 
     /**

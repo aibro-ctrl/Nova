@@ -122,6 +122,8 @@ class LocalModeEngineTest {
     @Test fun datedStatementBecomesTaskOrReminder() = runTest {
         val env = env()
         env.engine.handle("завтра у Пети концерт в филармонии")
+        assertTrue(env.store.tasks.all().isEmpty(), "утверждение с датой — предложение, а не задача молча")
+        env.engine.handle("да")
         assertEquals(LocalDate.of(2026, 9, 26), env.store.tasks.all().single().dueDate)
         env.engine.handle("у меня завтра встреча с клиентом в 15:00")
         assertEquals("Встреча с клиентом", env.store.reminders.all().single().text)

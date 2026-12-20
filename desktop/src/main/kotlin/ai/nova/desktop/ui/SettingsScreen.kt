@@ -1,5 +1,7 @@
 package ai.nova.desktop.ui
 
+import ai.nova.desktop.assistantGenderValue
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -262,17 +264,25 @@ private fun HotkeysSection(c: DesktopContainer, s: DesktopSettings.Values) {
 
 @Composable
 private fun ProfileSection(c: DesktopContainer, s: DesktopSettings.Values) {
-    // Как на телефоне: род имени выбирает голос. «Джарвис» — мужской, «Нова/Кира/Алиса/Ника» — женский.
+    // Как на телефоне: пресет «Нова» — женские голоса, «Соло» — мужские. Своё имя род не меняет.
     fun setName(raw: String) {
         val name = raw.take(30)
-        val voice = c.voice.nova.defaultFor(ai.nova.core.nlp.Gender.ofAssistant(name))
-        c.settings.update { it.copy(assistantName = name, novaVoice = voice.id) }
+        val gender = when {
+            name.equals("Соло", ignoreCase = true) -> ai.nova.core.nlp.Gender.MASCULINE
+            name.equals("Нова", ignoreCase = true) -> ai.nova.core.nlp.Gender.FEMININE
+            else -> s.assistantGenderValue
+        }
+        val allowed = c.voice.nova.forGender(gender)
+        val voice = if (allowed.any { it.id == s.novaVoice }) s.novaVoice else c.voice.nova.defaultFor(gender).id
+        c.settings.update { it.copy(assistantName = name, assistantGender = gender.wire, novaVoice = voice) }
     }
+    val activePreset = if (s.assistantGenderValue.isMasculine) "Соло" else "Нова"
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Panel {
             SectionLabel("Ассистент")
             Field(s.assistantName, ::setName, "Имя ассистента", "Нова")
-            FlowChips(listOf("Нова", "Джарвис", "Кира", "Алиса", "Ника").map { it to it }, s.assistantName, ::setName, Modifier.padding(top = 10.dp))
+            FlowChips(listOf("Нова", "Соло").map { it to it }, activePreset, ::setName, Modifier.padding(top = 10.dp))
+            Hint("«Нова» — только женские голоса, «Соло» — только мужские. Если поменять имя, род голосов сохранится.")
         }
         Panel {
             SectionLabel("Обо мне")
@@ -335,10 +345,12 @@ private fun ProfileSection(c: DesktopContainer, s: DesktopSettings.Values) {
         }
         Panel {
             SectionLabel("Характер")
-            Segmented(Persona.entries.map { it.wire to it.title }, s.persona, { v -> c.settings.update { it.copy(persona = v) } })
-            Hint(Persona.of(s.persona).hint.replaceFirstChar { it.uppercase() } + ".")
-            // Пример сразу показывает разницу: «деловая» и «шутливая» звучат по-разному на одном и том же деле.
-            Hint("Так это звучит: «" + Persona.of(s.persona).sample + "»")
+            val gender = s.assistantGenderValue
+            val chosen = Persona.of(s.persona)
+            Segmented(Persona.entries.map { it.wire to it.titleFor(gender) }, s.persona, { v -> c.settings.update { it.copy(persona = v) } })
+            Hint(chosen.hintFor(gender).replaceFirstChar { it.uppercase() } + ".")
+            // Пример сразу показывает разницу: «деловой» и «шутливый» звучат по-разному на одном и том же деле.
+            Hint("Так это звучит: «" + chosen.sampleFor(gender) + "»")
         }
     }
 }

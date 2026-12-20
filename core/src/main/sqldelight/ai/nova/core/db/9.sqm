@@ -1,0 +1,24 @@
+-- 3.13: отслеживание товаров помнит условия запроса и историю найденного.
+--
+-- category, brand, min_rating нужны, чтобы при проверке отсеивать чужие товары и аксессуары:
+-- «часы Samsung» не должны приносить защитные плёнки на часы.
+-- product_watch_hit — то, что уже нашли: уведомление можно удалить, а список остаётся в приложении.
+ALTER TABLE product_watch ADD COLUMN category TEXT NOT NULL DEFAULT 'OTHER';
+ALTER TABLE product_watch ADD COLUMN brand TEXT;
+ALTER TABLE product_watch ADD COLUMN min_rating REAL;
+
+CREATE TABLE product_watch_hit (
+    id TEXT NOT NULL PRIMARY KEY,
+    watch_id TEXT NOT NULL,
+    marketplace TEXT NOT NULL,
+    product_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    url TEXT NOT NULL,
+    image_url TEXT,
+    price INTEGER,
+    old_price INTEGER,
+    rating REAL,
+    found_at INTEGER NOT NULL
+);
+
+CREATE INDEX product_watch_hit_watch_idx ON product_watch_hit(watch_id);

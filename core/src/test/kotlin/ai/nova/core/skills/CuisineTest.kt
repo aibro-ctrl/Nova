@@ -48,6 +48,25 @@ class CuisineTest {
         assertNull(Cuisine.book("счастье"))
     }
 
+    @Test fun bookDoesNotInventRecipesFromGenericWord() {
+        // Книга — только небольшой офлайн-запас. Незнакомые блюда ищутся в интернете,
+        // а общее слово «домашний» не должно притягивать чужой рецепт хлеба.
+        assertNull(Cuisine.book("домашнего мороженого"))
+        assertNull(Cuisine.book("домашний сюрприз"))
+        assertNull(Cuisine.book("домашний пирог с вишней"))
+        assertNotNull(Cuisine.book("плов с мясом"))
+    }
+
+    @Test fun understandsRecipeWording() {
+        assertEquals(Cuisine.Ask("мороженого", false), Cuisine.ask("расскажи рецепт домашнего мороженого"))
+        assertEquals(Cuisine.Ask("мороженое", true), Cuisine.ask("расскажи, как приготовить мороженое?"))
+        assertEquals(Cuisine.Ask("мороженое", false), Cuisine.ask("как сделать мороженое"))
+        assertEquals(Cuisine.Ask("мороженое", true), Cuisine.ask("как готовят мороженое"))
+        assertEquals(Cuisine.Ask("мороженого", false), Cuisine.ask("что нужно для мороженого?"))
+        assertEquals(Cuisine.Ask("борщ", false), Cuisine.ask("что нужно, чтобы приготовить борщ"))
+        assertEquals(6, Cuisine.servingsRequest("пересчитай на 6 человек"))
+    }
+
     @Test fun parsesRecipeArticle() {
         val text = """
             Ингредиенты:

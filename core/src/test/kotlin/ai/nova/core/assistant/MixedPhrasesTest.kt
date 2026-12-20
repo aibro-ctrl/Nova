@@ -23,7 +23,7 @@ class MixedPhrasesTest {
     private fun reply(phrase: String) = parser.parse(phrase, now, zone)?.reply.orEmpty()
 
     @Test fun expenseAndTasksInOnePhrase() {
-        val a = actions("Потратил 200 рублей на кофе, нужно сходить в зал в понедельник, забрать дочь из садика")
+        val a = actions("Потратил 200 рублей на кофе, добавь задачу сходить в зал в понедельник, добавь задачу забрать дочь из садика")
         assertEquals(3, a.size)
         val e = assertIs<AssistantAction.CreateExpense>(a[0])
         assertEquals(20000, e.amountMinor)
@@ -33,16 +33,42 @@ class MixedPhrasesTest {
     }
 
     @Test fun leadingDateAppliesToWholeList() {
-        val a = actions("завтра купить продукты и забрать посылку")
-        assertEquals(listOf("Купить продукты", "Забрать посылку"), a.map { (it as AssistantAction.CreateTask).title })
-        assertTrue(a.all { (it as AssistantAction.CreateTask).dueDate == tomorrow })
+        // Список задач без явной команды: Нова сначала спрашивает подтверждение, а дата первого пункта
+        // переносится на все.
+        val plan = parser.parse("завтра купить продукты и забрать посылку", now, zone)!!
+        assertTrue(plan.actions.isEmpty())
+        val slot = assertIs<SlotRequest.SaveAsTask>(plan.slot)
+        assertEquals(listOf("Купить продукты", "Забрать посылку"), slot.actions.map { it.title })
+        assertTrue(slot.actions.all { it.dueDate == tomorrow })
+        val confirmed = parser.fillSlot(slot, "да", now, zone)!!
+        assertEquals(slot.actions, confirmed.actions)
     }
 
     @Test fun introBecomesTaskDetails() {
-        assertEquals(AssistantAction.CreateTask("Купить лекарства", "Дочь заболела", null, null), actions("дочь заболела, нужно купить лекарства").single())
-        val a = actions("дочь заболела, завтра позвонить врачу и написать учительнице")
-        assertEquals(AssistantAction.CreateTask("Позвонить врачу", "Дочь заболела", tomorrow, null), a[0])
-        assertEquals(AssistantAction.CreateTask("Написать учительнице", "", tomorrow, null), a[1])
+        // «Нужно купить лекарства» больше не задача молча: Нова предлагает записать её и помнит контекст.
+        val plan = parser.parse("дочь заболела, нужно купить лекарства", now, zone)!!
+        assertTrue(plan.actions.isEmpty())
+        val slot = assertIs<SlotRequest.SaveAsTask>(plan.slot)
+        val task = slot.actions.single()
+        assertEquals(AssistantAction.CreateTask("Купить лекарства", "Дочь заболела", null, null), task)
+        assertTrue(parser.fillSlot(slot, "нет", now, zone)!!.actions.isEmpty())
+        assertEquals(task, parser.fillSlot(slot, "да", now, zone)!!.actions.single())
+        // Явная просьба создаёт задачу сразу.
+        assertEquals(
+            AssistantAction.CreateTask("Купить лекарства", "", null, null),
+            actions("добавь задачу купить лекарства").single(),
+        )
+    }
+
+    @Test fun questionBareInfinitiveIsNotATask() {
+        for (phrase in listOf("Купить билеты?", "Позвонить маме?", "Оплатить интернет?")) {
+            val plan = parser.parse(phrase, now, zone)
+            assertTrue(plan == null || plan.actions.none { it is AssistantAction.CreateTask }, "$phrase → $plan")
+        }
+        // Голый инфинитив без вопроса — предложение, а не задача.
+        val plan = parser.parse("позвонить маме", now, zone)!!
+        assertTrue(plan.actions.isEmpty())
+        assertIs<SlotRequest.SaveAsTask>(plan.slot)
     }
 
     @Test fun openAppThenMessage() {

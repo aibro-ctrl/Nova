@@ -46,6 +46,8 @@ class DesktopDevice(
     /** Музыка: своя папка или сервис в браузере — человек выбирает в настройках. */
     private val music: MusicPlayer? = null,
     private val telegram: TelegramDesktopSender = TelegramDesktopSender(),
+    /** «Найди часы»: команда телефону через аккаунт. */
+    private val findWatch: suspend () -> Boolean = { false },
 ) : DeviceController {
     private val windows = System.getProperty("os.name").orEmpty().lowercase().contains("win")
     private val home = File(System.getProperty("user.home"))
@@ -168,6 +170,9 @@ class DesktopDevice(
         is DeviceCommand.Camera -> if (browse("microsoft.windows.camera:")) DeviceResult("Открываю камеру.") else unsupported()
         is DeviceCommand.CalendarEvent -> calendar(command)
         DeviceCommand.OpenBackup -> DeviceResult("Резервная копия — в «Настройки → Резервная копия». Там же можно восстановить копию с телефона.")
+        DeviceCommand.FindWatch ->
+            if (findWatch()) DeviceResult("Звоню на часы: они звонят и вибрируют, пока вы не нажмёте «Нашёл».")
+            else DeviceResult("Не получилось попросить часы отозваться: проверьте вход в аккаунт и что телефон рядом с часами.", ok = false)
         else -> unsupported()
     }
 

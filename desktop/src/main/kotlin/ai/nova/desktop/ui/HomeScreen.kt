@@ -30,7 +30,6 @@ import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
-import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.Cake
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Insights
@@ -75,7 +74,7 @@ private data class Suggestion(val icon: ImageVector, val title: String, val phra
 private val SUGGESTIONS = listOf(
     Suggestion(Icons.Rounded.Today, "План на сегодня", "Что у меня на сегодня"),
     Suggestion(Icons.Rounded.AccountBalanceWallet, "Записать расход", "Потратила 500 на кафе"),
-    Suggestion(Icons.Rounded.Alarm, "Напоминание", "Напомни через час позвонить маме"),
+    Suggestion(Icons.Outlined.PhoneAndroid, "Найти телефон", "Найди мой телефон"),
     Suggestion(Icons.Rounded.TaskAlt, "Новая задача", "Добавь задачу купить хлеб на завтра"),
     Suggestion(Icons.Rounded.WbSunny, "Погода", "Какая погода завтра"),
     Suggestion(Icons.Rounded.Insights, "Итоги недели", "Итоги недели"),

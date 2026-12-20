@@ -16,6 +16,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 class DesktopSettings(private val file: File) {
     data class Values(
         val assistantName: String = "Нова",
+        /** Выбранный пресет рода: female («Нова») или male («Соло»); пусто — по имени. */
+        val assistantGender: String = "",
         val userName: String = "",
         val city: String = "",
         /** День рождения: `1990-05-05` или `--05-05`, если год не назвали. */
@@ -101,7 +103,7 @@ class DesktopSettings(private val file: File) {
         val webMode: String = "auto",
         /** «nova» — встроенный русский голос (как на телефоне), «windows» — синтезатор Windows. */
         val voiceMode: String = "nova",
-        /** Встроенный голос: alena, katya, irina… */
+        /** Встроенный голос: alena, katya, vera, maria… */
         val novaVoice: String = "alena",
         /** Скорость встроенного голоса в процентах: 70…150. */
         val novaSpeed: Int = 100,
@@ -161,7 +163,7 @@ class DesktopSettings(private val file: File) {
         if (after == before) return after
         // В облако едут только общий профиль и общие настройки. Размер окна, микрофон,
         // горячие клавиши и положение значка остаются на этом компьютере.
-        val sameProfile = after.assistantName == before.assistantName &&
+        val sameProfile = after.assistantName == before.assistantName && after.assistantGender == before.assistantGender &&
             after.userName == before.userName && after.city == before.city &&
             after.birthday == before.birthday && after.ageYears == before.ageYears &&
             after.gender == before.gender && after.shoeSize == before.shoeSize &&
@@ -188,6 +190,7 @@ class DesktopSettings(private val file: File) {
         runCatching {
             val p = Properties()
             p["assistantName"] = v.assistantName
+            if (v.assistantGender.isNotBlank()) p["assistantGender"] = v.assistantGender
             p["userName"] = v.userName
             p["city"] = v.city
             p["persona"] = v.persona
@@ -265,6 +268,7 @@ class DesktopSettings(private val file: File) {
         val d = Values()
         Values(
             assistantName = p.getProperty("assistantName")?.ifBlank { null } ?: d.assistantName,
+            assistantGender = p.getProperty("assistantGender")?.let { ai.nova.core.nlp.Gender.ofWire(it)?.wire }.orEmpty(),
             userName = p.getProperty("userName").orEmpty(),
             city = p.getProperty("city").orEmpty(),
             persona = p.getProperty("persona") ?: d.persona,
@@ -330,3 +334,8 @@ class DesktopSettings(private val file: File) {
         )
     }.getOrDefault(Values())
 }
+
+
+/** Род ассистента: выбранный пресет главнее имени, поэтому смена имени не меняет набор голосов. */
+val DesktopSettings.Values.assistantGenderValue: ai.nova.core.nlp.Gender
+    get() = ai.nova.core.nlp.Gender.ofAssistant(assistantName, assistantGender)

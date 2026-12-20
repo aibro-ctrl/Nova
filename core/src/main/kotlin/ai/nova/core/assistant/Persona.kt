@@ -1,5 +1,7 @@
 package ai.nova.core.assistant
 
+import ai.nova.core.nlp.Gender
+import ai.nova.core.nlp.RuGender
 import ai.nova.core.nlp.RuTokenizer
 import ai.nova.core.nlp.Rx
 
@@ -9,8 +11,27 @@ enum class Persona(val wire: String, val title: String, val hint: String) {
     BUSINESS("business", "Деловая", "сухо и коротко, предметом: «Расход: 500 ₽, продукты»"),
     PLAYFUL("playful", "Шутливая", "живо и с обращением: «Золотце! Записала 500 ₽»");
 
-    /** Как характер звучит на одном и том же деле — для настроек и проверки. */
+    /** Как характер звучит на одном и том же деле — для настроек и проверки (женский вариант). */
     val sample: String get() = personality.sample
+
+    /** Название и описание характера в роде выбранного ассистента. */
+    fun titleFor(gender: Gender): String = if (!gender.isMasculine) title else when (this) {
+        CARING -> "Заботливый"
+        BUSINESS -> "Деловой"
+        PLAYFUL -> "Шутливый"
+    }
+
+    fun hintFor(gender: Gender): String = if (!gender.isMasculine) hint else when (this) {
+        CARING -> "тепло и внимательно, на «вы»: «Готово, записал. Если что — я рядом»"
+        BUSINESS -> "сухо и коротко, предметом: «Расход: 500 ₽, продукты»"
+        PLAYFUL -> "живо и с обращением: «Золотце! Записал 500 ₽»"
+    }
+
+    /** Пример фразы характера в нужном роде. */
+    fun sampleFor(gender: Gender): String = personality.sampleFor(gender)
+
+    /** Короткое описание тона для промптов навыков и подсказок. */
+    fun toneFor(gender: Gender): String = personality.briefFor(gender)
 
     /**
      * Темп речи: характер слышно не только в словах. Заботливая говорит чуть медленнее и мягче,
@@ -66,10 +87,10 @@ enum class Persona(val wire: String, val title: String, val hint: String) {
             rx("""^(?:какой|какая)\s+(?:у\s+тебя\s+)?(?:сейчас\s+)?характер|^(?:какие\s+)?(?:бывают\s+)?характеры$|^какой\s+ты\s+бываешь$""")
                 .containsMatchIn(RuTokenizer.normalize(text).trim().trimEnd('?', '.', '!'))
 
-        fun switched(p: Persona): String = when (p) {
+        fun switched(p: Persona, gender: Gender = Gender.FEMININE): String = when (p) {
             CARING -> "Хорошо, буду помягче и повнимательнее к вам."
             BUSINESS -> "Принято. Коротко и по делу."
-            PLAYFUL -> "Ура, можно шутить! Постараюсь не переборщить."
+            PLAYFUL -> if (gender.isMasculine) "Ура, можно шутить! Постараюсь не переборщить." else "Ура, можно шутить! Постараюсь не переборщить."
         }
     }
 
@@ -100,14 +121,21 @@ enum class Persona(val wire: String, val title: String, val hint: String) {
      * «ты тут?», «я устал», «кто ты», извинение, да/нет и смех. Все они узнаются в [SmallTalk],
      * поэтому даже без модели человек получает ответ, а не «модель не ответила».
      */
-    fun smallTalk(text: String, hour: Int, userName: String?, moodLow: Boolean, assistantName: String? = null): String? {
+    fun smallTalk(
+        text: String,
+        hour: Int,
+        userName: String?,
+        moodLow: Boolean,
+        assistantName: String? = null,
+        assistantGender: Gender = Gender.FEMININE,
+    ): String? {
         val n = RuTokenizer.normalize(text).trim().trimEnd('?', '!', '.')
         val name = userName?.let { ", $it" } ?: ""
         val care = if (moodLow) " Последние дни, вижу, были непростыми. Если захотите — подышим пару минут: скажите «давай подышим»." else ""
         val kind = ai.nova.core.nlp.SmallTalk.kind(text, assistantName) ?: return null
         val seed = n.length + hour
         fun pick(vararg options: String): String = options[(seed and Int.MAX_VALUE) % options.size]
-        return when (this) {
+        val reply = when (this) {
             CARING -> when (kind) {
                 ai.nova.core.nlp.SmallTalk.Kind.GREETING -> when (hour) {
                     in 5..11 -> pick(
@@ -367,7 +395,15 @@ enum class Persona(val wire: String, val title: String, val hint: String) {
                 )
             }
         }
+        return if (assistantGender.isMasculine) masculineSmallTalk(reply) else reply
     }
+
+    /** Мужской вариант готовой реплики: словарь RuGender плюс фразы, где меняется не только глагол. */
+    private fun masculineSmallTalk(text: String): String = RuGender.masculine(text)
+        .replace("свежая и бодрая", "свежий и бодрый")
+        .replace("не обидчивая, я электронная", "не обидчивый, я электронный")
+        .replace("Ты умная?", "Ты умный?")
+        .replace("Я не умная, я полезная", "Я не умный, я полезный")
 
 }
 

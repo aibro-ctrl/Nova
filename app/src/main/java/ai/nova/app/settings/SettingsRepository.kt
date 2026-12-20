@@ -195,6 +195,8 @@ data class ProviderSettings(val type: AIProviderType, val enabled: Boolean, val 
 /** Несекретные настройки. Секреты (API-ключи, токены) — только в KeystoreSecretStore. */
 data class AppSettings(
     val assistantName: String = "Нова",
+    /** Выбранный пресет рода: female («Нова») или male («Соло»); пусто — по имени, как в старых версиях. */
+    val assistantGender: String = "",
     /** Порядок провайдеров = приоритет: при ошибке первого запрос уходит следующему. */
     val aiOrder: List<AIProviderType> = AIProviderType.entries.filter { !it.builtIn },
     val aiEnabled: Set<AIProviderType> = emptySet(),
@@ -232,7 +234,7 @@ data class AppSettings(
     val ttsAutoEngine: String = "",
     /** Кто говорит: auto — встроенный «Голос Нова», если скачан, иначе проверенный синтезатор телефона. */
     val voiceMode: String = "auto",
-    /** Встроенный голос: denis (по умолчанию, лицензия CC0), dmitri, irina, ruslan. */
+    /** Встроенный голос Нова: alena, katya, vera, maria, natalya, liza, pavel, gleb, igor, maksim, ivan. */
     val novaVoice: String = ai.nova.app.voice.NovaVoiceModels.DEFAULT,
     /** Как зовут пользователя («называй меня …»). */
     val userName: String = "",
@@ -290,7 +292,7 @@ data class AppSettings(
     val bargeIn: Boolean = true,
     /** Карты для маршрутов: google, yandex, 2gis; пусто — те, что выбраны в системе для ссылок geo:. */
     val mapsApp: String = "",
-    /** Где искать в интернете: yandex, google, duckduckgo; пусто — Яндекс по умолчанию. */
+    /** Поиск в интернете идёт только через Google; старое значение настройки игнорируется. */
     val searchEngine: String = "",
     /** Где включать музыку: имя MusicApp; пусто — спросим один раз и запомним. */
     val musicApp: String = "",
@@ -343,6 +345,10 @@ data class AppSettings(
     val profileUpdatedAt: Long = 0,
     val profileDirty: Boolean = false,
 ) {
+    /** Род ассистента: выбранный пресет главнее имени, поэтому смена имени не меняет набор голосов. */
+    val assistantGenderValue: ai.nova.core.nlp.Gender
+        get() = ai.nova.core.nlp.Gender.ofAssistant(assistantName, assistantGender)
+
     fun provider(type: AIProviderType) = ProviderSettings(type, type in aiEnabled, aiModels[type].orEmpty(), aiEndpoints[type].orEmpty())
     val providers: List<ProviderSettings> get() = aiOrder.map { provider(it) }
     val activeProviders: List<ProviderSettings> get() = providers.filter { it.enabled }
@@ -355,14 +361,21 @@ private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(na
 class SettingsRepository private constructor(
     private val store: DataStore<Preferences>,
     scope: CoroutineScope,
+    /** На «Нове превью» профиль не синхронизируем, чтобы тестовая сборка не спорила с установленной release-версией. */
+    private val profileSyncEnabled: Boolean = true,
 ) : ProfileSync {
-    constructor(context: Context, scope: CoroutineScope) : this(context.applicationContext.dataStore, scope)
+    constructor(context: Context, scope: CoroutineScope) : this(
+        context.applicationContext.dataStore,
+        scope,
+        profileSyncEnabled = !context.applicationContext.packageName.endsWith(".preview"),
+    )
 
     /** Хранилище можно подменить в тестах: так проверяется настоящий обмен настройками. */
-    internal constructor(store: DataStore<Preferences>) : this(store, CoroutineScope(SupervisorJob() + Dispatchers.IO))
+    internal constructor(store: DataStore<Preferences>) : this(store, CoroutineScope(SupervisorJob() + Dispatchers.IO), true)
 
     private object K {
         val name = stringPreferencesKey("assistant_name")
+        val assistantGender = stringPreferencesKey("assistant_gender")
         // Устаревшие ключи одного провайдера — читаются для миграции.
         val legacyProvider = stringPreferencesKey("ai_provider")
         val legacyModel = stringPreferencesKey("ai_model")
@@ -484,6 +497,7 @@ class SettingsRepository private constructor(
         put("dynamic_color", dynamicColor)
         put("accent", accent.id)
         put("persona", persona)
+        put("assistant_gender", assistantGender)
         put("tts", ttsEnabled)
         put("mic_sound", micSound)
         put("rate", speechRate)
@@ -544,14 +558,20 @@ class SettingsRepository private constructor(
         o.bool("dynamic_color")?.let { p[K.dynamicColor] = it }
         o.string("accent")?.let { p[K.accent] = it }
         o.string("persona")?.let { p[K.persona] = it }
+        o.string("assistant_gender")?.let { v -> ai.nova.core.nlp.Gender.ofWire(v)?.let { g -> p[K.assistantGender] = g.wire } }
         o.bool("tts")?.let { p[K.tts] = it }
         o.bool("mic_sound")?.let { p[K.micSound] = it }
-        o.float("rate")?.let { p[K.rate] = it.coerceIn(0.5f, 2f) }
-        o.float("pitch")?.let { p[K.pitch] = it.coerceIn(0.5f, 2f) }
+        o.float("rate")?.let { p[K.rate] = it.coerceIn(0.85f, 1.25f) }
+        o.float("pitch")?.let { p[K.pitch] = it.coerceIn(0.92f, 1.08f) }
         o.float("volume")?.let { p[K.volume] = it.coerceIn(0.1f, 1f) }
         o.string("speech_stress")?.let { p[K.speechStress] = it.take(4000) }
         o.string("voice_mode")?.let { p[K.voiceMode] = it }
-        o.string("nova_voice")?.let { p[K.novaVoice] = it }
+        o.string("nova_voice")?.let { id ->
+            // Старый или убранный голос из чужого профиля заменяем подходящим из текущего каталога.
+            val gender = ai.nova.core.nlp.Gender.ofAssistant(p[K.name], p[K.assistantGender])
+            p[K.novaVoice] = if (ai.nova.app.voice.NovaVoiceModels.VOICES.any { v -> v.id == id }) id
+            else ai.nova.app.voice.NovaVoiceModels.defaultIdFor(gender)
+        }
         o.string("stt_mode")?.let { p[K.sttMode] = it }
         o.string("speech_pause")?.let { p[K.speechPause] = it }
         o.bool("notifications")?.let { p[K.notifications] = it }
@@ -640,6 +660,7 @@ class SettingsRepository private constructor(
         }.filterValues { it.isNotBlank() }
         return AppSettings(
             assistantName = p[K.name]?.takeIf { it.isNotBlank() } ?: "Нова",
+            assistantGender = p[K.assistantGender].orEmpty(),
             aiOrder = p.order(),
             aiEnabled = p.enabled(),
             aiModels = models,
@@ -653,8 +674,8 @@ class SettingsRepository private constructor(
             speakReminders = p[K.speakReminders] ?: false,
             speakRemindersHeadphonesOnly = p[K.speakRemindersHeadphones] ?: false,
             speakRemindersWhenLocked = p[K.speakRemindersLocked] ?: false,
-            speechRate = p[K.rate] ?: 1.0f,
-            speechPitch = p[K.pitch] ?: 1.0f,
+            speechRate = (p[K.rate] ?: 1.0f).coerceIn(0.85f, 1.25f),
+            speechPitch = (p[K.pitch] ?: 1.0f).coerceIn(0.92f, 1.08f),
             speechVolume = p[K.volume] ?: 1.0f,
             speechStress = p[K.speechStress] ?: "",
             voiceName = p[K.voice].orEmpty(),
@@ -751,6 +772,26 @@ class SettingsRepository private constructor(
         }
     }
 
+    /** Сохранить выбранный пресет рода («Нова» — женский, «Соло» — мужской). */
+    suspend fun setAssistantGender(value: String) {
+        val gender = ai.nova.core.nlp.Gender.ofWire(value) ?: return
+        store.edit { p ->
+            p[K.assistantGender] = gender.wire
+            p.touchProfile()
+        }
+    }
+
+    /** Старые имена и выборы: «Джарвис» стал «Соло», а род пресета сохраняем явно. */
+    suspend fun migrateAssistantPreset() {
+        store.edit { p ->
+            if (p[K.name].equals("Джарвис", ignoreCase = true)) p[K.name] = "Соло"
+            if (p[K.assistantGender].isNullOrBlank()) {
+                p[K.assistantGender] = ai.nova.core.nlp.Gender.ofAssistant(p[K.name] ?: "Нова").wire
+            }
+            p.touchProfile()
+        }
+    }
+
     suspend fun setProviderEnabled(type: AIProviderType, enabled: Boolean) {
         store.edit { p ->
             val set = p.enabled().toMutableSet()
@@ -788,13 +829,13 @@ class SettingsRepository private constructor(
     suspend fun setUseAI(v: Boolean) = store.edit { it[K.useAI] = v }
     suspend fun setEmbeddings(v: Boolean) = store.edit { it[K.embeddings] = v }
     suspend fun setSyncChat(v: Boolean) = store.edit { it[K.syncChat] = v }
-    suspend fun setTts(v: Boolean) = store.edit { it[K.tts] = v }
+    suspend fun setTts(v: Boolean) = store.edit { it[K.tts] = v; it.touchProfile() }
     suspend fun setMicSound(v: Boolean) = store.edit { it[K.micSound] = v }
     suspend fun setNotifications(v: Boolean) = store.edit { it[K.notifications] = v }
     suspend fun setSpeakReminders(v: Boolean) = store.edit { it[K.speakReminders] = v }
     suspend fun setSpeakRemindersHeadphonesOnly(v: Boolean) = store.edit { it[K.speakRemindersHeadphones] = v }
     suspend fun setSpeakRemindersWhenLocked(v: Boolean) = store.edit { it[K.speakRemindersLocked] = v }
-    suspend fun setSpeechRate(v: Float) = store.edit { it[K.rate] = v.coerceIn(0.5f, 2f) }
+    suspend fun setSpeechRate(v: Float) = store.edit { it[K.rate] = v.coerceIn(0.85f, 1.25f); it.touchProfile() }
     suspend fun setWakeWord(v: Boolean) = store.edit { it[K.wake] = v }
     suspend fun setDialogMode(v: Boolean) = store.edit { it[K.dialog] = v }
     suspend fun setSttMode(v: SttMode) = store.edit { it[K.sttMode] = v.id }
@@ -830,15 +871,15 @@ class SettingsRepository private constructor(
     suspend fun setSecureScreen(v: Boolean) = store.edit { it[K.secureScreen] = v }
     suspend fun setScreenAiConsent(v: Boolean) = store.edit { it[K.screenAiConsent] = v }
     suspend fun setSpeechPause(v: SpeechPause) = store.edit { it[K.speechPause] = v.id }
-    suspend fun setSpeechPitch(v: Float) = store.edit { it[K.pitch] = v.coerceIn(0.5f, 2f) }
-    suspend fun setSpeechVolume(v: Float) = store.edit { it[K.volume] = v.coerceIn(0.1f, 1f) }
+    suspend fun setSpeechPitch(v: Float) = store.edit { it[K.pitch] = v.coerceIn(0.92f, 1.08f); it.touchProfile() }
+    suspend fun setSpeechVolume(v: Float) = store.edit { it[K.volume] = v.coerceIn(0.1f, 1f); it.touchProfile() }
     suspend fun setSpeechStress(v: String) = store.edit { it[K.speechStress] = v.take(4000) }
     suspend fun setVoiceName(v: String) = store.edit { it[K.voice] = v }
     /** Смена движка сбрасывает голос: имена голосов у движков разные. */
     suspend fun setTtsEngine(v: String) = store.edit { it[K.ttsEngine] = v; it[K.voice] = "" }
     suspend fun setTtsAutoEngine(v: String) = store.edit { it[K.ttsAutoEngine] = v }
-    suspend fun setVoiceMode(v: String) = store.edit { it[K.voiceMode] = v }
-    suspend fun setNovaVoice(v: String) = store.edit { it[K.novaVoice] = v }
+    suspend fun setVoiceMode(v: String) = store.edit { it[K.voiceMode] = v; it.touchProfile() }
+    suspend fun setNovaVoice(v: String) = store.edit { it[K.novaVoice] = v; it.touchProfile() }
     // Имя и город — часть общего профиля: правка на телефоне доезжает до компьютера.
     suspend fun setUserName(v: String) = store.edit { it[K.userName] = v.trim().take(40); it.touchProfile() }
     suspend fun setCity(v: String) = store.edit { it[K.city] = v.trim().take(60); it.touchProfile() }
@@ -864,7 +905,11 @@ class SettingsRepository private constructor(
     }
 
     suspend fun setReviewSections(value: String) = store.edit { it[K.reviewSections] = value.take(120) }
-    suspend fun setVoiceStyle(pitch: Float, rate: Float) = store.edit { it[K.pitch] = pitch.coerceIn(0.5f, 2f); it[K.rate] = rate.coerceIn(0.5f, 2f) }
+    suspend fun setVoiceStyle(pitch: Float, rate: Float) = store.edit {
+        it[K.pitch] = pitch.coerceIn(0.92f, 1.08f)
+        it[K.rate] = rate.coerceIn(0.85f, 1.25f)
+        it.touchProfile()
+    }
     suspend fun setAutoUpdate(v: Boolean) = store.edit { it[K.autoUpdate] = v }
     suspend fun setNovaCloud(v: Boolean) = store.edit { it[K.novaCloud] = v }
     suspend fun setLockScreenEnabled(v: Boolean) = store.edit { it[K.lockEnabled] = v }
@@ -898,6 +943,7 @@ class SettingsRepository private constructor(
     // В облаке хранится основной провайдер; остальные настраиваются на каждом устройстве.
 
     override suspend fun local(): JsonObject? {
+        if (!profileSyncEnabled) return null
         val s = current()
         val settings = s.syncedSettings()
         val hash = settingsHash(settings)
@@ -916,6 +962,7 @@ class SettingsRepository private constructor(
         val primary = s.primaryProvider ?: s.provider(s.aiOrder.first())
         return buildJsonObject {
             put("assistant_name", s.assistantName)
+            put("assistant_gender", s.assistantGender)
             // Имя владельца и город едут вместе с профилем: на компьютере эти поля заполнятся сами.
             put("user_name", s.userName)
             put("city", s.city)
@@ -935,9 +982,11 @@ class SettingsRepository private constructor(
         }
     }
 
-    override suspend fun localUpdatedAt(): Instant? = current().profileUpdatedAt.takeIf { it > 0 }?.let { Instant.ofEpochMilli(it) }
+    override suspend fun localUpdatedAt(): Instant? =
+        if (!profileSyncEnabled) null else current().profileUpdatedAt.takeIf { it > 0 }?.let { Instant.ofEpochMilli(it) }
 
     override suspend fun isDirty(): Boolean {
+        if (!profileSyncEnabled) return false
         val s = current()
         if (s.profileDirty) return true
         val saved = savedSettingsHash() ?: return settingsHash(s) != settingsHash(AppSettings())
@@ -945,11 +994,15 @@ class SettingsRepository private constructor(
     }
 
     override suspend fun applyRemote(profile: JsonObject) {
+        if (!profileSyncEnabled) return
         fun s(k: String) = (profile[k] as? JsonPrimitive)?.contentOrNull
         val updated = s("updated_at")?.let { runCatching { OffsetDateTime.parse(it).toInstant().toEpochMilli() }.getOrNull() } ?: System.currentTimeMillis()
         val remoteSettings = profile["settings"] as? JsonObject
         store.edit { p ->
-            s("assistant_name")?.takeIf { it.isNotBlank() }?.let { p[K.name] = it }
+            s("assistant_name")?.takeIf { it.isNotBlank() }?.let {
+                p[K.name] = if (it.equals("Джарвис", ignoreCase = true)) "Соло" else it
+            }
+            s("assistant_gender")?.let { v -> ai.nova.core.nlp.Gender.ofWire(v)?.let { g -> p[K.assistantGender] = g.wire } }
             s("user_name")?.let { p[K.userName] = it }
             s("city")?.let { p[K.city] = it }
             s("birthday")?.let { p[K.birthday] = it }
@@ -969,6 +1022,15 @@ class SettingsRepository private constructor(
             remoteSettings?.let {
                 p.applySyncedSettings(it)
                 p[K.settingsHash] = settingsHash(p.toSettings().syncedSettings())
+            }
+            if (p[K.assistantGender].isNullOrBlank()) {
+                p[K.assistantGender] = ai.nova.core.nlp.Gender.ofAssistant(p[K.name]).wire
+            }
+            val voiceId = p[K.novaVoice]
+            if (voiceId != null && ai.nova.app.voice.NovaVoiceModels.VOICES.none { it.id == voiceId }) {
+                p[K.novaVoice] = ai.nova.app.voice.NovaVoiceModels.defaultIdFor(
+                    ai.nova.core.nlp.Gender.ofAssistant(p[K.name], p[K.assistantGender]),
+                )
             }
             p[K.profileUpdated] = updated
             // Старый профиль без общих настроек: после восстановления отправим их из текущего устройства.

@@ -20,6 +20,7 @@ internal object ActionValidator {
         is AIException.Unauthorized -> "ключ не принят"
         is AIException.RateLimited -> "превышен лимит запросов"
         is AIException.Network -> "нет связи с сервисом"
+        is AIException.Timeout -> "сервис не ответил вовремя"
         is AIException.NotConfigured -> "не настроен"
         is AIException.InsecureEndpoint -> "небезопасный адрес сервера"
         is AIException.Refused -> "модель отказалась отвечать"
@@ -44,6 +45,10 @@ internal object ActionValidator {
                 return@filter false
             }
             val cmd = (a as? AssistantAction.Device)?.command ?: return@filter true
+            if (cmd is DeviceCommand.WebSearch) {
+                rejected += "поиск в интернете Нова делает сама, без открытия браузера"
+                return@filter false
+            }
             val ok = DeviceGuard.allowed(cmd, userText)
             if (!ok) rejected += "AI предложил действие, о котором вы не просили — не выполняю"
             ok

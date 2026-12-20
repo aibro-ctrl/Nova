@@ -227,6 +227,13 @@ fun LocalCommandParser.parseExpense(original: String, n: String, today: LocalDat
     val tokens = RuTokenizer.tokenize(original)
     val hasVerb = tokens.any { t -> LocalCommandParser.SPEND_PREFIXES.any { t.norm.startsWith(it) } }
     val explicit = Regex("""^(?:запиши|добавь|внеси)?\s*(?:расход|трату|покупку|траты)\b""").containsMatchIn(n)
+    // Длинный чужой текст (перевод статьи, OCR, цитата) — не команда записать трату, даже если
+    // в нём есть числа, «на» и слова вроде «здоровье» или «мероприятие». Раньше из перевода
+    // новости появлялись расходы «23 ₽ — Здоровье» и «10 ₽ — Питомцы».
+    val commandStart = Regex(
+        """^(?:нова[,\s]+)?(?:я\s+)?(?:запиши|записать|добавь|добавить|внеси|внести|сохрани|отметь|потратил|потратила|потратили|заплатил|заплатила|заплатили|купил|купила|купили|отдал|отдала|отдали|оплатил|оплатила|оплатили|потратила|потратил|скинул|скинула|перевел|перевела|перевёл|потрачено|расход|траты|трата)\b""",
+    ).containsMatchIn(n)
+    if (tokens.size > 10 && !explicit && !commandStart) return null
     val amountIdx = pickAmount(tokens)
     val continuesExpense = prev is AssistantAction.CreateExpense
     if (amountIdx == null) {
@@ -256,8 +263,12 @@ fun LocalCommandParser.parseExpense(original: String, n: String, today: LocalDat
     val desc = descriptionFrom(tokens, amountIdx)
     val categoryHit = ExpenseCategories.categorize(desc.ifEmpty { original }) != ExpenseCategories.OTHER
     val hasPrep = tokens.any { it.norm == "на" || it.norm == "за" }
-    val shortPhrase = tokens.size <= 4
-    val accept = hasVerb || explicit || currencyNext || (categoryHit && (hasPrep || shortPhrase)) || continuesExpense
+    val shortPhrase = tokens.size <= 7
+    // Без глагола траты, слова «расход» и валюты принимаем только короткую фразу вроде
+    // «такси 380», «в аптеке 650». Продолжение предыдущей траты — тоже только короткое.
+    val accept = hasVerb || explicit || currencyNext ||
+        (categoryHit && shortPhrase && (hasPrep || tokens.size <= 7)) ||
+        (continuesExpense && shortPhrase)
     if (!accept) return null
     val currency = if (currencyNext) Money.currencyWords.getValue(tokens[amountIdx + 1].norm) else "RUB"
     val date = dates.parse(original, today).spec.date?.takeIf { !it.isAfter(today) } ?: (prev as? AssistantAction.CreateExpense)?.date ?: today

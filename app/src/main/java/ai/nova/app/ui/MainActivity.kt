@@ -119,6 +119,8 @@ class MainActivity : ComponentActivity() {
     /** Уведомление со сводкой по расписанию: открыть чат, где лежит весь текст сводки. */
     private val openChatRequest = MutableStateFlow(0)
     private val openHealthRequest = MutableStateFlow(0)
+    /** Нажатие на уведомление об отслеживании товара: открыть это отслеживание. */
+    private val openWatchRequest = MutableStateFlow<String?>(null)
 
     /**
      * Только в превью-сборке: прислать реплику из терминала (`am broadcast`). Русский текст
@@ -169,7 +171,7 @@ class MainActivity : ComponentActivity() {
                         // Фон всей программы: тёплая подложка в тон выбранному цвету. Формы приглушены
                         // до 0.6 — они дают глубину, но не спорят с содержимым экранов.
                         ai.nova.ui.shared.OrganicBackground(intensity = 0.6f, motif = settings.themeStyle.motif())
-                        NovaRoot(container, listenRequest, openSettingsRequest, openBackupRequest, quickRequest, openChatRequest, openHealthRequest)
+                        NovaRoot(container, listenRequest, openSettingsRequest, openBackupRequest, quickRequest, openChatRequest, openHealthRequest, openWatchRequest)
                         ai.nova.app.ui.components.VoiceMemoOverlay(container)
                         // Звенит будильник или таймер — «Стоп» всегда под рукой, без шторки уведомлений.
                         ai.nova.app.ui.components.RingOverlay(container)
@@ -223,6 +225,7 @@ class MainActivity : ComponentActivity() {
             ACTION_OPEN_CHAT -> openChatRequest.value = openChatRequest.value + 1
             // Виджет «Здоровье»: сразу открываем вкладку, а не главную.
             ACTION_OPEN_HEALTH -> openHealthRequest.value = openHealthRequest.value + 1
+            ACTION_OPEN_WATCH -> openWatchRequest.value = intent.getStringExtra(EXTRA_WATCH_ID).orEmpty()
             ACTION_QUICK -> {
                 container.quickDraft.value = when (intent.getStringExtra("kind")) {
                     "expense" -> "Запиши расход "
@@ -243,6 +246,8 @@ class MainActivity : ComponentActivity() {
         const val ACTION_VOICE_MEMO = "ai.nova.action.VOICE_MEMO"
         const val ACTION_OPEN_CHAT = "ai.nova.action.OPEN_CHAT"
         const val ACTION_OPEN_HEALTH = "ai.nova.action.OPEN_HEALTH"
+        const val ACTION_OPEN_WATCH = "ai.nova.action.OPEN_WATCH"
+        const val EXTRA_WATCH_ID = "ai.nova.watch_id"
         /** Превью-сборка: текст для ассистента из терминала (см. [debugSay]). */
         const val ACTION_SAY = "ai.nova.debug.SAY"
         const val EXTRA_TOKEN = "ai.nova.token"
@@ -363,7 +368,7 @@ private fun MicDeniedDialog() {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun NovaRoot(c: AppContainer, listenRequest: MutableStateFlow<Int>, openSettingsRequest: MutableStateFlow<Int>, openBackupRequest: MutableStateFlow<Int>, quickRequest: MutableStateFlow<Int>, openChatRequest: MutableStateFlow<Int>, openHealthRequest: MutableStateFlow<Int>) {
+private fun NovaRoot(c: AppContainer, listenRequest: MutableStateFlow<Int>, openSettingsRequest: MutableStateFlow<Int>, openBackupRequest: MutableStateFlow<Int>, quickRequest: MutableStateFlow<Int>, openChatRequest: MutableStateFlow<Int>, openHealthRequest: MutableStateFlow<Int>, openWatchRequest: MutableStateFlow<String?>) {
     val settings by c.settings.settings.collectAsStateWithLifecycle()
     var showAuth by rememberSaveable { mutableStateOf(false) }
     val context = LocalContext.current
@@ -489,6 +494,16 @@ private fun NovaRoot(c: AppContainer, listenRequest: MutableStateFlow<Int>, open
             nav.showRoot(Tab.HEALTH)
         }
     }
+    val watchRequest by openWatchRequest.collectAsStateWithLifecycle()
+    LaunchedEffect(watchRequest) {
+        val id = watchRequest ?: return@LaunchedEffect
+        openWatchRequest.value = null
+        nav.showRoot(Tab.SETTINGS)
+        nav.open(
+            if (id.isBlank()) SettingsPage.WATCHES.route else "${SettingsPage.WATCHES.route}/$id",
+            Tab.SETTINGS,
+        )
+    }
     val backupRequest by openBackupRequest.collectAsStateWithLifecycle()
     LaunchedEffect(backupRequest) {
         if (backupRequest > 0) {
@@ -606,8 +621,10 @@ private fun Screen(
             if (provider != null) {
                 ai.nova.app.ui.screens.ProviderScreen(c, provider, back)
             } else {
-                val page = route?.let { r -> SettingsPage.entries.firstOrNull { it.route == r } }
-                SettingsScreen(c, page, open = { p -> nav.open(p.route) }, openRoute = { nav.open(it) }, onBack = back, onOpenAuth = onOpenAuth)
+                val watchRoute = route?.takeIf { it == SettingsPage.WATCHES.route || it.startsWith(SettingsPage.WATCHES.route + "/") }
+                val page = if (watchRoute != null) SettingsPage.WATCHES else route?.let { r -> SettingsPage.entries.firstOrNull { it.route == r } }
+                val watchId = watchRoute?.removePrefix(SettingsPage.WATCHES.route)?.trimStart('/')?.ifBlank { null }
+                SettingsScreen(c, page, open = { p -> nav.open(p.route) }, openRoute = { nav.open(it) }, onBack = back, onOpenAuth = onOpenAuth, watchId = watchId)
             }
         }
     }

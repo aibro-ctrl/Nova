@@ -184,6 +184,11 @@ interface SkillHost {
     /** Убрать отслеживание по ключу, который вернул [productWatches]. */
     suspend fun removeProductWatch(id: String): Boolean = false
 
+    /** Найденные товары по отслеживанию: история, чтобы её можно было перечитать после уведомления. */
+    suspend fun productWatchHits(watchId: String): List<ai.nova.core.shopping.ProductWatchHit> = emptyList()
+
+    suspend fun saveProductWatchHit(hit: ai.nova.core.shopping.ProductWatchHit): Boolean = false
+
     /**
      * Умеет ли устройство показывать карточки товаров. На компьютере карточек нет — товары
      * перечисляются строками в ответе, поэтому текст ответа собирается по-разному.

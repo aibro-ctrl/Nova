@@ -14,6 +14,7 @@ class DesktopSyncedSettingsTest {
     fun roundTripKeepsEverySyncedChoice() {
         val v = Values(
             persona = "business",
+            assistantGender = "male",
             reviewSections = "money,tasks",
             dialogMode = false,
             wakeWord = true,
@@ -38,6 +39,7 @@ class DesktopSyncedSettingsTest {
         val restored = DesktopSyncedSettings.apply(Values(), DesktopSyncedSettings.toJson(v))
 
         assertEquals(v.persona, restored.persona)
+        assertEquals(v.assistantGender, restored.assistantGender)
         assertEquals(v.reviewSections, restored.reviewSections)
         assertEquals(v.dialogMode, restored.dialogMode)
         assertEquals(v.wakeWord, restored.wakeWord)

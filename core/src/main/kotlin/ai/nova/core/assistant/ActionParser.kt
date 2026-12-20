@@ -35,6 +35,8 @@ class ActionParser(
     private val now: Instant,
     private val zone: ZoneId,
     private val handles: Map<String, String> = emptyMap(),
+    /** Исходная реплика человека: по ней проверяем, что задача создаётся только по явной просьбе. */
+    private val userText: String? = null,
 ) {
     private val today: LocalDate = now.atZone(zone).toLocalDate()
 
@@ -48,6 +50,10 @@ class ActionParser(
         for (el in actionsJson.take(MAX_ACTIONS)) {
             val a = el as? JsonObject ?: continue
             try {
+                // Промпт — не гарантия: модель любит превращать разговор в задачу. Требуем явную просьбу.
+                if (a.s("type")?.lowercase()?.trim() == "create_task" && userText != null && !LocalCommandParser.hasExplicitTaskRequest(userText)) {
+                    throw ValidationException("задача без явной просьбы")
+                }
                 parseAction(a)?.let { actions += it }
             } catch (e: ValidationException) {
                 rejected += e.message.orEmpty()

@@ -24,13 +24,17 @@ import ai.nova.core.util.Logger
 
 /**
  * Громкий сигнал: сработал таймер Нова или «Нова, где ты?». Звучит через поток будильника
- * (слышно и в беззвучном режиме), до касания «Стоп» или минуту. При поиске телефона ещё и мигает фонарик.
+ * (слышно и в беззвучном режиме), до касания «Стоп» или минуту.
+ *
+ * При поиске телефона включает фонарик ровным светом (без мигания): частое переключение
+ * заставляло системные уведомления прыгать, и попасть в «Стоп» было почти невозможно.
  */
 class RingService : Service() {
     private var player: MediaPlayer? = null
     private val handler = Handler(Looper.getMainLooper())
     private var restoreVolume: Int? = null
-    private var flashing = false
+    /** Горящий фонарик поиска телефона: id камеры, чтобы погасить его при остановке. */
+    private var torchCamera: String? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -41,6 +45,9 @@ class RingService : Service() {
         val loud = intent?.getBooleanExtra(EXTRA_LOUD, false) == true
         val alarmId = intent?.getStringExtra(EXTRA_ALARM_ID)
         val flashTorch = intent?.getBooleanExtra(EXTRA_FLASH, false) == true
+        // Повторный запуск того же поиска (например, событие пришло и по Realtime, и при синхронизации)
+        // не должен заново дёргать уведомление и фонарик.
+        if (flashTorch && startedAt > 0) return START_NOT_STICKY
         val stop = PendingIntent.getService(this, 0, Intent(this, RingService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val snooze = alarmId?.let { id ->
             PendingIntent.getBroadcast(
@@ -58,6 +65,7 @@ class RingService : Service() {
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setOngoing(true)
+            .setOnlyAlertOnce(true)
             .setContentIntent(stop)
             .setDeleteIntent(stop)
             .addAction(0, "Стоп", stop)
@@ -69,12 +77,12 @@ class RingService : Service() {
             Logger.w(TAG, "Не удалось показать сигнал", e)
             Notifications.notifySafely(this, Notifications.RING_ID, n)
         }
-        // Сначала снимаем старые задачи, потом запускаем мигание — иначе оно гаснет сразу.
+        // Сначала снимаем старые задачи, потом зажигаем фонарик — иначе он погаснет сразу.
         handler.removeCallbacksAndMessages(null)
         startedAt = SystemClock.elapsedRealtime()
         play(loud)
         // Фонарик — только для «Нова, где ты?»: будильник не должен светить в глаза.
-        if (flashTorch) flash()
+        if (flashTorch) torchOn()
         // Будильник звенит до «Стоп» (или пять минут), таймер — полторы: успеть подойти и выключить.
         handler.postDelayed({ stopAll() }, if (loud) 5 * 60_000L else 90_000L)
         return START_NOT_STICKY
@@ -102,33 +110,35 @@ class RingService : Service() {
         }.onFailure { Logger.w(TAG, "Сигнал не проигрывается", it) }.getOrNull()
     }
 
-    /** Мигание фонариком, чтобы найти телефон в темноте. */
-    private fun flash() {
+    /**
+     * Ровный фонарик на время поиска телефона. Светит до «Стоп» или [TORCH_TIMEOUT_MS],
+     * а потом гаснет сам — чтобы телефон не грелся, если его ищут долго.
+     */
+    private fun torchOn() {
         val cm = getSystemService(CameraManager::class.java) ?: return
-        val id = runCatching { cm.cameraIdList.firstOrNull { cm.getCameraCharacteristics(it).get(android.hardware.camera2.CameraCharacteristics.FLASH_INFO_AVAILABLE) == true } }.getOrNull() ?: return
-        flashing = true
-        var on = false
-        val tick = object : Runnable {
-            override fun run() {
-                if (!flashing) { runCatching { cm.setTorchMode(id, false) }; return }
-                on = !on
-                runCatching { cm.setTorchMode(id, on) }
-                handler.postDelayed(this, 500)
+        val id = runCatching {
+            cm.cameraIdList.firstOrNull {
+                cm.getCameraCharacteristics(it).get(android.hardware.camera2.CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
             }
-        }
-        handler.post(tick)
+        }.getOrNull() ?: return
+        torchCamera = id
+        runCatching { cm.setTorchMode(id, true) }
+        handler.postDelayed({ torchOff() }, TORCH_TIMEOUT_MS)
+    }
+
+    private fun torchOff() {
+        val id = torchCamera ?: return
+        torchCamera = null
+        runCatching { getSystemService(CameraManager::class.java)?.setTorchMode(id, false) }
     }
 
     private fun stopAll() {
-        flashing = false
         handler.removeCallbacksAndMessages(null)
+        torchOff()
         player?.let { runCatching { it.stop() }; it.release() }
         player = null
         restoreVolume?.let { v -> runCatching { getSystemService(AudioManager::class.java)?.setStreamVolume(AudioManager.STREAM_ALARM, v, 0) } }
         restoreVolume = null
-        runCatching {
-            getSystemService(CameraManager::class.java)?.let { cm -> cm.cameraIdList.forEach { id -> runCatching { cm.setTorchMode(id, false) } } }
-        }
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         Notifications.cancel(this, Notifications.RING_ID)
         startedAt = 0L
@@ -137,14 +147,13 @@ class RingService : Service() {
     }
 
     override fun onDestroy() {
-        flashing = false
         handler.removeCallbacksAndMessages(null)
+        torchOff()
         player?.release()
         player = null
         // Систему могли остановить без «Стоп» — громкость будильника всё равно возвращаем.
         restoreVolume?.let { v -> runCatching { getSystemService(AudioManager::class.java)?.setStreamVolume(AudioManager.STREAM_ALARM, v, 0) } }
         restoreVolume = null
-        runCatching { getSystemService(CameraManager::class.java)?.let { cm -> cm.cameraIdList.forEach { id -> runCatching { cm.setTorchMode(id, false) } } } }
         startedAt = 0L
         ai.nova.app.reminders.NovaAlarms(this).clearRinging()
         super.onDestroy()
@@ -160,6 +169,8 @@ class RingService : Service() {
         const val EXTRA_ALARM_ID = "alarm_id"
         /** Мигать фонариком: только «Нова, где ты?», не будильники. */
         const val EXTRA_FLASH = "flash"
+        /** Сколько горит фонарик поиска: дольше — только греет телефон. */
+        private const val TORCH_TIMEOUT_MS = 90_000L
 
         /** Сигнал звенит прямо сейчас — по нему «стоп» и «выключи будильник» глушат звук. */
         @Volatile

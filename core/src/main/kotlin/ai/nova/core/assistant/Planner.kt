@@ -43,7 +43,7 @@ internal class Planner(
         val memoryItems = if (cfg.locked) emptyList() else memories.all().take(25)
         val system = PromptBuilder.build(
             cfg.assistantName, time.now(), time.zone(), memoryItems, candidates, context.focus, context.topic, context.dialogMode,
-            userName = cfg.userName, persona = cfg.persona,
+            userName = cfg.userName, persona = cfg.persona, assistantGender = cfg.assistantGender,
         )
         // На блокировке прошлый разговор модели не показываем: в нём могли быть личные данные.
         val history = if (cfg.locked) emptyList() else context.messages
@@ -56,7 +56,7 @@ internal class Planner(
             tools = tools,
         )
         val response = provider.complete(request)
-        val plan = ActionParser(time.now(), time.zone(), handles).parse(response.text)
+        val plan = ActionParser(time.now(), time.zone(), handles, userText = text).parse(response.text)
         plan.topic?.let { context.topic = it }
         if (plan.rejected.isNotEmpty()) Logger.w(TAG, "Отклонено действий: ${plan.rejected.size}")
         return plan

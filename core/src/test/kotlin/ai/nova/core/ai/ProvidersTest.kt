@@ -139,6 +139,9 @@ class ProvidersTest {
         assertEquals("{\"reply\":\"ok\"}", res.text)
         assertTrue(bodies[0].contains("reasoning_effort") && bodies[0].contains("response_format"))
         assertFalse(bodies[1].contains("reasoning_effort") || bodies[1].contains("response_format"))
+        // Упрощённый повтор обязан сохранять лимит токенов, иначе модель может сгенерировать
+        // весь максимум (128K) и один запрос будет стоить сотни рублей.
+        assertTrue(bodies[1].contains("\"max_completion_tokens\":4096"), bodies[1])
     }
 
     @Test fun geminiBadKeyWith400IsUnauthorized() = runTest {
@@ -212,6 +215,24 @@ class ProvidersTest {
         OpenAiCompatibleProvider(http, AIConfig(AIProviderType.CUSTOM, "http://localhost:11434/v1", "llama3", "")).complete(req)
         assertEquals(2, bodies.size)
         assertFalse(bodies[1].contains("response_format"))
+        assertTrue(bodies[1].contains("\"max_tokens\":1536"), bodies[1])
+    }
+
+    /** Router AI подключается как CUSTOM, но gpt-6 у него та же рассуждающая модель OpenAI. */
+    @Test fun customRouterAiReasoningModelStillGetsCompletionTokens() = runTest {
+        val bodies = ArrayList<String>()
+        val http = HttpClient(MockEngine { r ->
+            bodies += (r.body as TextContent).text
+            respond("""{"choices":[{"message":{"content":"ok"}}]}""", HttpStatusCode.OK, json)
+        })
+        OpenAiCompatibleProvider(
+            http,
+            AIConfig(AIProviderType.CUSTOM, "https://routerai.ru/api/v1", "openai/gpt-6.2-sol", "sk-router"),
+        ).complete(AIRequest("s", listOf(ChatMessage(ChatMessage.Role.USER, "привет")), maxTokens = 300))
+        assertTrue(bodies.single().contains("\"max_completion_tokens\":300"), bodies.single())
+        assertFalse(bodies.single().contains("\"max_tokens\""), bodies.single())
+        // Низкое усилие рассуждения — через посредника тоже: он отвечает быстрее и дешевле.
+        assertTrue(bodies.single().contains("reasoning_effort"), bodies.single())
     }
 
     @Test fun embeddingsParsed() = runTest {
@@ -250,6 +271,16 @@ class ChainAIProviderTest {
         assertEquals(AIProviderType.GEMINI, chain.lastUsed?.type)
         // Лимит и сбой сети — кратковременные: одна повторная попытка, затем следующий провайдер.
         assertEquals(listOf(2, 2, 1), listOf(openai.calls, claude.calls, gemini.calls))
+    }
+
+    @Test fun timeoutIsNotRetriedAndStopsChain() = runTest {
+        val openai = Fake(AIProviderType.OPENAI, AIException.Timeout(null))
+        val gemini = Fake(AIProviderType.GEMINI, null)
+        val chain = ChainAIProvider(listOf(openai, gemini))
+        assertFailsWith<AIException.Timeout> { chain.complete(req) }
+        // Таймаут мог быть уже оплачен: ни повтора, ни перехода к следующему провайдеру.
+        assertEquals(1, openai.calls)
+        assertEquals(0, gemini.calls)
     }
 
     @Test fun badKeyIsNotRetried() = runTest {

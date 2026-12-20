@@ -97,6 +97,10 @@ object Diagnostics {
         return Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
 
+    /** Список заявок проекта на GitHub: посмотреть, что уже просили и что исправляют. */
+    fun issuesIntent(): Intent =
+        Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/$REPO/issues")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+
     /** Отправить текстом через любое приложение (почта, Telegram). */
     fun shareIntent(title: String, body: String): Intent =
         Intent.createChooser(

@@ -493,6 +493,14 @@ class AndroidSkillHost(
     override suspend fun removeProductWatch(id: String): Boolean =
         runCatching { productWatches?.remove(id) ?: false }.getOrDefault(false)
 
+    override suspend fun productWatchHits(watchId: String): List<ai.nova.core.shopping.ProductWatchHit> =
+        runCatching { productWatches?.hits(watchId).orEmpty() }.getOrDefault(emptyList())
+
+    override suspend fun saveProductWatchHit(hit: ai.nova.core.shopping.ProductWatchHit): Boolean = runCatching {
+        productWatches?.saveHit(hit)
+        productWatches != null
+    }.getOrDefault(false)
+
     // Корзины у площадок для приложения нет: addToCart не переопределяем — навык сам положит товар
     // в список покупок Нова и оставит ссылку. Открывать браузер за человеком без просьбы нельзя.
 

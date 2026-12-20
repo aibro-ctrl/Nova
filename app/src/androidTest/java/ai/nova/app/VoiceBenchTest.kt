@@ -94,10 +94,8 @@ class VoiceBenchTest {
         val c = app.container
         c.awaitReady()
         // Бенчмарк не входит в обычный прогон: на эмуляторе CI модель Vosk не скачивается.
-        // Если её нет и она не встроена в APK — пропускаем, а не роняем «Live check».
-        Assume.assumeTrue("Бенчмарку нужна модель Vosk", c.voskModels.isObtainable())
-        check(c.voskModels.ensureReady(allowDownload = true)) { "нет модели Vosk" }
-        val vosk = c.voskEngine.model()!!
+        // Без Vosk всё равно можно измерить высоту голоса (F0) и скорость синтеза — не пропускаем весь замер.
+        val vosk = if (c.voskModels.isObtainable() && c.voskModels.ensureReady(allowDownload = true)) c.voskEngine.model() else null
         val data = dataDir(variant)
         println("BENCH variant=$variant data=$data")
         for (name in models) {
@@ -121,13 +119,18 @@ class VoiceBenchTest {
                     val audio = tts.generate(SpeechText.forSpeech(s), 0, 1f)
                     val pcm = resample(audio.samples, audio.sampleRate, 16000)
                     secs += pcm.size / 16000.0
-                    val rec = Recognizer(vosk, 16000f).apply { setWords(true) }
-                    rec.acceptWaveForm(pcm, pcm.size)
-                    val res = runCatching { JSONObject(rec.finalResult) }.getOrNull()
-                    val heard = res?.optString("text").orEmpty()
-                    res?.optJSONArray("result")?.let { arr -> for (k in 0 until arr.length()) { confSum += arr.getJSONObject(k).optDouble("conf", 0.0); confN++ } }
-                    rec.close()
-                    val ref = norm(s); val hyp = norm(heard)
+                    val ref = norm(s)
+                    var heard = ""
+                    val hyp: List<String>
+                    if (vosk != null) {
+                        val rec = Recognizer(vosk, 16000f).apply { setWords(true) }
+                        rec.acceptWaveForm(pcm, pcm.size)
+                        val res = runCatching { JSONObject(rec.finalResult) }.getOrNull()
+                        heard = res?.optString("text").orEmpty()
+                        res?.optJSONArray("result")?.let { arr -> for (k in 0 until arr.length()) { confSum += arr.getJSONObject(k).optDouble("conf", 0.0); confN++ } }
+                        rec.close()
+                        hyp = norm(heard)
+                    } else hyp = ref
                     val e = lev(ref, hyp); errors += e; words += ref.size
                     if (sentences.indexOf(s) >= sentences.size - 15) { softErr += e; softWords += ref.size }
                     f0(audio.samples, audio.sampleRate)?.let { f0sum += it; f0n++ }
@@ -135,7 +138,11 @@ class VoiceBenchTest {
                 }
             } finally { tts.release() }
             val rtf = (System.currentTimeMillis() - t0) / 1000.0 / secs
-            println("BENCH $variant $name: WER=%.1f%% soft=%.1f%% conf=%.3f F0=%.0fHz rtf=%.2f".format(100.0 * errors / words, 100.0 * softErr / softWords, if (confN > 0) confSum / confN else 0.0, if (f0n > 0) f0sum / f0n else 0.0, rtf))
+            if (vosk != null) {
+                println("BENCH $variant $name: WER=%.1f%% soft=%.1f%% conf=%.3f F0=%.0fHz rtf=%.2f".format(100.0 * errors / words, 100.0 * softErr / softWords, if (confN > 0) confSum / confN else 0.0, if (f0n > 0) f0sum / f0n else 0.0, rtf))
+            } else {
+                println("BENCH $variant $name: F0=%.0fHz rtf=%.2f (без Vosk)".format(if (f0n > 0) f0sum / f0n else 0.0, rtf))
+            }
         }
     }
 

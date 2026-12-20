@@ -40,7 +40,10 @@ class ProductWatchTicker(private val c: DesktopContainer, private val notify: (F
         if (watches.isEmpty()) return
         val found = ProductWatchRunner(c.store.productWatches, c.skillHost, c.time).check()
         found.forEach { item ->
-            val text = item.products.joinToString("\n") { "• ${it.speechTitle} — ${it.priceLabel} (${it.marketplace.title})" }
+            val text = item.products.joinToString("\n") { p ->
+                val old = item.priceDrops[ProductWatch.key(p)]
+                "• ${p.speechTitle} — ${p.priceLabel} (${p.marketplace.title})" + if (old != null) " — было ${ShoppingProduct.formatMoney(old)} ₽" else ""
+            }
             Logger.i(TAG, "Новинки по «${item.watch.text}»: ${item.products.size}")
             runCatching { notify(Found(item.watch.speech(), item.products)) }
         }

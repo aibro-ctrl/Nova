@@ -37,27 +37,37 @@ class ProductWatchWorker(context: Context, params: WorkerParameters) : Coroutine
             ai.nova.core.util.Logger.w(TAG, "Проверка отслеживаний не удалась", e)
             return Result.success()
         }
-        found.forEachIndexed { index, item -> notify(applicationContext, index, item.watch.speech(), item.products) }
+        found.forEach { item -> notify(applicationContext, item) }
         return Result.success()
     }
 
-    private fun notify(context: Context, index: Int, title: String, products: List<ShoppingProduct>) {
+    private fun notify(context: Context, item: ProductWatchRunner.Found) {
+        val watch = item.watch
+        val products = item.products
         val best = products.first()
         val more = if (products.size > 1) " и ещё ${products.size - 1}" else ""
+        // Нажатие открывает само отслеживание: историю можно перечитать и после удаления уведомления.
         val open = PendingIntent.getActivity(
-            context, Notifications.WATCH_ID + index,
-            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            context, Notifications.WATCH_ID + watch.id.hashCode(),
+            Intent(context, MainActivity::class.java)
+                .setAction(MainActivity.ACTION_OPEN_WATCH)
+                .putExtra(MainActivity.EXTRA_WATCH_ID, watch.id)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
+        fun line(p: ShoppingProduct): String {
+            val old = item.priceDrops[ai.nova.core.shopping.ProductWatch.key(p)]
+            return "• ${p.title} — ${p.priceLabel}" + if (old != null) " (было ${ShoppingProduct.formatMoney(old)} ₽)" else ""
+        }
         val n = NotificationCompat.Builder(context, Notifications.CHANNEL_RESULTS)
             .setSmallIcon(R.drawable.ic_stat_nova)
-            .setContentTitle("Новое по отслеживанию: $title")
+            .setContentTitle("Новое по отслеживанию: ${watch.speech()}")
             .setContentText("${best.title} — ${best.priceLabel}$more")
-            .setStyle(NotificationCompat.BigTextStyle().bigText(products.joinToString("\n") { "• ${it.title} — ${it.priceLabel}" }))
+            .setStyle(NotificationCompat.BigTextStyle().bigText(products.joinToString("\n") { line(it) }))
             .setContentIntent(open)
             .setAutoCancel(true)
             .build()
-        Notifications.notifySafely(context, Notifications.WATCH_ID + index, n)
+        Notifications.notifySafely(context, Notifications.WATCH_ID + watch.id.hashCode(), n)
     }
 
     companion object {

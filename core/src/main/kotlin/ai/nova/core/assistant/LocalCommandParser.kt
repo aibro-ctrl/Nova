@@ -83,6 +83,7 @@ class LocalCommandParser(internal val dates: RuDateTimeParser = RuDateTimeParser
         var preface = ""
         var followUp = false
         var prev: AssistantAction? = null
+        var prevDue: LocalDate? = null
         var prevClause = ""
         for (clause in clauses) {
             val plan = parseClause(clause, now, zone, today, prev)
@@ -92,19 +93,26 @@ class LocalCommandParser(internal val dates: RuDateTimeParser = RuDateTimeParser
                 continue
             }
             // «Завтра купить продукты и забрать посылку» — вторая задача без даты получает дату первой.
+            val carry = if (prevDue != null && dateLeads(prevClause, today) && dates.parse(clause, today).spec.isEmpty) prevDue else null
             val carried = plan.actions.map { a ->
-                val p = prev
-                if (a is AssistantAction.CreateTask && a.dueDate == null && p is AssistantAction.CreateTask && p.dueDate != null &&
-                    dateLeads(prevClause, today) && dates.parse(clause, today).spec.isEmpty
-                ) a.copy(dueDate = p.dueDate) else a
+                if (a is AssistantAction.CreateTask && a.dueDate == null && carry != null) a.copy(dueDate = carry) else a
+            }
+            val carriedSlot = plan.slot?.let { s ->
+                if (s is SlotRequest.SaveAsTask && carry != null) {
+                    s.copy(actions = s.actions.map { if (it.dueDate == null) it.copy(dueDate = carry) else it })
+                } else s
             }
             prevClause = clause
             actions += carried
-            if (slot == null) slot = plan.slot
+            // Несколько похожих на задачи фраз в одном предложении подтверждаем одним вопросом.
+            slot = mergeSlots(slot, carriedSlot)
             if (reply.isEmpty()) reply = plan.reply
             if (preface.isEmpty()) preface = plan.preface
             followUp = followUp || plan.expectFollowUp
             prev = carried.lastOrNull() ?: prev
+            prevDue = carried.lastOrNull()?.let { (it as? AssistantAction.CreateTask)?.dueDate }
+                ?: (carriedSlot as? SlotRequest.SaveAsTask)?.actions?.lastOrNull()?.dueDate
+                ?: prevDue
         }
         if (actions.isEmpty() && slot == null && reply.isEmpty()) return null
         return AssistantPlan(reply, actions, followUp, rejected = rejected, slot = slot, preface = preface)
@@ -157,6 +165,11 @@ class LocalCommandParser(internal val dates: RuDateTimeParser = RuDateTimeParser
             is SlotRequest.RememberFact -> when {
                 isYes(text) -> plan(AssistantAction.Remember(slot.content, slot.category))
                 isNo(text) -> AssistantPlan("Хорошо, не запоминаю.", emptyList())
+                else -> null
+            }
+            is SlotRequest.SaveAsTask -> when {
+                isYes(text) -> AssistantPlan("", slot.actions)
+                isNo(text) -> AssistantPlan("Хорошо, не записываю.", emptyList())
                 else -> null
             }
         }
@@ -461,15 +474,47 @@ class LocalCommandParser(internal val dates: RuDateTimeParser = RuDateTimeParser
         parseAppend(original, n, now, zone, today, prev)?.let { return it }
         parseIdea(original, n)?.let { return plan(it) }
         if (Regex("""^(?:мне\s+)?(?:надо|нужно|необходимо|не забыть|не забудь|я должна|я должен)\s""").containsMatchIn(n)) {
-            parseTaskImplicit(original, n, now, zone, today)?.let { return plan(it) }
+            suggestTask(parseTaskImplicit(original, n, now, zone, today))?.let { return it }
         }
         parseExpense(original, n, today, prev)?.let { return it }
         parseNote(original, n)?.let { return plan(it) }
-        parseTaskImplicit(original, n, now, zone, today)?.let { return plan(it) }
-        parseScheduledStatement(original, n, now, zone, today)?.let { return plan(it) }
+        suggestTask(parseTaskImplicit(original, n, now, zone, today))?.let { return it }
+        suggestTask(parseScheduledStatement(original, n, now, zone, today))?.let { return it }
         parseSearch(original, n)?.let { return plan(it) }
-        parseBareInfinitiveTask(original, n, today)?.let { return plan(it) }
+        // Вопрос — не задача: «Купить билеты?» должно остаться вопросом, а не списком дел.
+        if (!original.trimEnd().endsWith("?")) {
+            suggestTask(parseBareInfinitiveTask(original, n, today))?.let { return it }
+        }
         return null
+    }
+
+    /**
+     * Задача создаётся только по явной просьбе. Всё, что лишь похоже на задачу
+     * (голый инфинитив, «надо/нужно», утверждение с датой), превращаем в предложение
+     * с подтверждением: «да» — записываем, «нет» — нет.
+     */
+    internal fun suggestTask(a: AssistantAction?): AssistantPlan? = when (a) {
+        null -> null
+        is AssistantAction.CreateTask -> AssistantPlan(
+            "",
+            emptyList(),
+            slot = SlotRequest.SaveAsTask(listOf(a), saveTaskQuestion(listOf(a))),
+        )
+        else -> plan(a)
+    }
+
+    private fun saveTaskQuestion(tasks: List<AssistantAction.CreateTask>): String =
+        if (tasks.size == 1) "Записать задачу «${tasks.single().title}»?"
+        else "Записать задачи: " + tasks.joinToString(", ") { "«${it.title}»" } + "?"
+
+    private fun mergeSlots(first: SlotRequest?, second: SlotRequest?): SlotRequest? = when {
+        second == null -> first
+        first == null -> second
+        first is SlotRequest.SaveAsTask && second is SlotRequest.SaveAsTask -> {
+            val all = first.actions + second.actions
+            SlotRequest.SaveAsTask(all, saveTaskQuestion(all))
+        }
+        else -> first
     }
 
     internal fun plan(a: AssistantAction) = AssistantPlan("", listOf(a))
@@ -637,6 +682,20 @@ class LocalCommandParser(internal val dates: RuDateTimeParser = RuDateTimeParser
         internal const val MAX_SEPARATORS = 12
 
         internal val LEADING_CONJUNCTION = Regex("""^(?:(?:и|а|ещё|еще|теперь|также|кстати|потом)[,\s]+)+""", RegexOption.IGNORE_CASE)
+
+        /**
+         * Явная просьба записать задачу: «добавь/создай/запиши/поставь/заведи/внеси задачу…»,
+         * «… в задачи / в список дел / в планы», «новая задача …», «запланируй …».
+         * Всё остальное («надо позвонить», «завтра встреча», голый инфинитив, разговор) — не задача.
+         */
+        fun hasExplicitTaskRequest(text: String): Boolean {
+            val n = RuTokenizer.normalize(text)
+            return Regex(
+                """(?:^|\s)(?:добавь|добавить|создай|создать|запиши|записать|поставь|поставить|заведи|завести|внеси|внести|запиши)\s+(?:мне\s+)?(?:(?:новую|новое)\s+)?(?:задачу|задачку|задача|задачи|дел[оа]|список\s+дел|планы|план|туду)\b|""" +
+                    """(?:^|\s)(?:в|во)\s+(?:мои\s+|мою\s+)?(?:задачи|задачу|дела|планы|список\s+дел|туду)(?:\s|$)|""" +
+                    """(?:^|\s)новая\s+задача(?:\s|$)|(?:^|\s)запланируй(?:\s|$)""",
+            ).containsMatchIn(n)
+        }
 
         fun isDialogEnd(text: String): Boolean {
             val n = RuTokenizer.normalize(text).trim().trim('.', '!', ',')

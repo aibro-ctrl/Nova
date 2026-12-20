@@ -1,6 +1,7 @@
 package ai.nova.core.ai
 
 import ai.nova.core.data.NovaJson
+import ai.nova.core.util.Logger
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
 import io.ktor.client.request.header
@@ -18,6 +19,7 @@ import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.floatOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -47,7 +49,7 @@ class OpenAiCompatibleProvider(
             send(request, useJsonFormat = request.jsonMode, extras = true)
         } catch (e: AIException.Server) {
             // Часть моделей и совместимых серверов не принимает response_format или reasoning_effort —
-            // повторяем самым простым запросом, который понимают все.
+            // повторяем без них, но с тем же лимитом токенов.
             if (e.code in setOf(400, 404, 415, 422)) send(request, useJsonFormat = false, extras = false) else throw e
         }
     }
@@ -58,18 +60,30 @@ class OpenAiCompatibleProvider(
          * само рассуждение, поэтому меньше 1024 не отправляем — иначе ответ обрывается на полуслове.
          */
         const val MIN_TOKENS = 1024
+
+        private const val TAG = "AI"
+    }
+
+    /**
+     * Рассуждающая ли это модель — по имени, а не по типу провайдера.
+     *
+     * Router AI и другие OpenAI-совместимые посредники подключаются как CUSTOM, но модели у них
+     * те же gpt-5/6 и o-серия: им нужен max_completion_tokens, иначе API отвечает 400.
+     */
+    private fun isOpenAiReasoningModel(): Boolean {
+        val m = config.model.lowercase().substringAfterLast('/')
+        if (m.startsWith("gpt-oss")) return false // открытые gpt-oss принимают обычные параметры
+        return Regex("""^(?:gpt-(?:5|6)(?:\.\d+)?(?:-|$)|o[1-9](?:-|$))""").containsMatchIn(m)
     }
 
     /**
      * Рассуждающие модели OpenAI (gpt-5 и новее, o-серия) отвечают заметно быстрее с низким усилием —
      * для голосового ассистента это важно. Они же требуют max_completion_tokens вместо max_tokens.
+     *
+     * Усилие отправляем и через посредника (Router AI и т.п.): если сервер этот параметр не знает,
+     * fallback повторит запрос без него, но с тем же лимитом токенов.
      */
-    private fun supportsReasoningEffort(): Boolean {
-        val m = config.model.lowercase().substringAfterLast('/')
-        if (m.startsWith("gpt-oss")) return false // открытые gpt-oss принимают обычные параметры
-        val reasoning = Regex("""^(?:gpt-(?:5|6)(?:\.\d+)?(?:-|$)|o[1-9](?:-|$))""").containsMatchIn(m)
-        return config.type in setOf(AIProviderType.OPENAI, AIProviderType.OPENROUTER) && reasoning
-    }
+    private fun supportsReasoningEffort(): Boolean = isOpenAiReasoningModel()
 
     /**
      * Приводит историю к тому виду, который принимают все серверы: без пустых реплик,
@@ -124,21 +138,23 @@ class OpenAiCompatibleProvider(
                 put("tools", AiTools.requestBody(request.tools))
                 put("tool_choice", "auto")
             } else if (useJsonFormat) put("response_format", buildJsonObject { put("type", "json_object") })
-            if (extras) {
-                // Локальному серверу не нужен облачный запас: prompt + max_tokens должны влезть в его
-                // контекст (8К), иначе llama-server отвечает «request exceeds context size» и модель молчит.
-                val limit = if (config.type == AIProviderType.CUSTOM) {
-                    request.maxTokens.coerceIn(16, 1536)
-                } else {
-                    request.maxTokens.coerceAtLeast(MIN_TOKENS)
-                }
-                if (supportsReasoningEffort()) {
-                    put("reasoning_effort", "low")
-                    // Рассуждающие модели OpenAI принимают только max_completion_tokens, обычный max_tokens они отвергают.
-                    put("max_completion_tokens", limit)
-                } else {
-                    put("max_tokens", limit)
-                }
+            // Лимит токенов обязателен всегда, даже в упрощённом fallback-запросе: без него
+            // рассуждающая модель может сгенерировать весь свой максимум (до 128K токенов),
+            // и один такой ответ стоит сотни рублей.
+            //
+            // Локальному серверу не нужен облачный запас: prompt + max_tokens должны влезть в его
+            // контекст (8К), иначе llama-server отвечает «request exceeds context size» и модель молчит.
+            val limit = if (config.type == AIProviderType.CUSTOM) {
+                request.maxTokens.coerceIn(16, 1536)
+            } else {
+                request.maxTokens.coerceAtLeast(MIN_TOKENS)
+            }
+            if (isOpenAiReasoningModel()) {
+                if (extras && supportsReasoningEffort()) put("reasoning_effort", "low")
+                // Рассуждающие модели OpenAI принимают только max_completion_tokens, обычный max_tokens они отвергают.
+                put("max_completion_tokens", limit)
+            } else {
+                put("max_tokens", limit)
             }
         }
         val response = http.post("${config.endpoint}/chat/completions") {
@@ -152,6 +168,17 @@ class OpenAiCompatibleProvider(
         val choice = (json["choices"] as? JsonArray)?.firstOrNull()?.jsonObject
             ?: throw AIException.InvalidResponse("нет choices")
         val finish = choice["finish_reason"]?.jsonPrimitive?.contentOrNull
+        // Токены из ответа: без них расход провайдера виден только в его личном кабинете.
+        val usage = json["usage"]?.let { runCatching { it.jsonObject }.getOrNull() }
+        val promptTokens = usage?.get("prompt_tokens")?.jsonPrimitive?.intOrNull
+        val completionTokens = usage?.get("completion_tokens")?.jsonPrimitive?.intOrNull
+        if (promptTokens != null || completionTokens != null) {
+            Logger.i(
+                TAG,
+                "AI ${config.type.id}/${config.model}: вход ${promptTokens ?: "?"} ток., " +
+                    "выход ${completionTokens ?: "?"} ток., finish=$finish",
+            )
+        }
         val message = choice.obj("message")
         // Обычно content — строка; некоторые серверы отдают массив частей [{type:"text", text:"…"}].
         val content = when (val c = message?.get("content")) {

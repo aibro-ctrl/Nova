@@ -63,8 +63,10 @@ class SearchService(
         minScore: Double = 0.2,
         useEmbeddings: Boolean = true,
         useSynonyms: Boolean = true,
+        /** Уже показанные записи: «найди ещё» должно вернуть другие результаты. */
+        excludeIds: Set<String> = emptySet(),
     ): List<SearchHit> {
-        val docs = documents(types)
+        val docs = documents(types).filter { it.id !in excludeIds }
         if (docs.isEmpty() || (query.isBlank() && extraKeywords.isEmpty())) return emptyList()
         // Без AI синонимы берутся из встроенного словаря — поиск «по смыслу» работает офлайн.
         val keywords = extraKeywords.ifEmpty { if (useSynonyms) Synonyms.expand(query) else emptyList() }

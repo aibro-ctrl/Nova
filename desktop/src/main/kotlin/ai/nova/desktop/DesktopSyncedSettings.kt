@@ -18,6 +18,7 @@ import kotlinx.serialization.json.put
 object DesktopSyncedSettings {
     fun toJson(v: Values): JsonObject = buildJsonObject {
         put("persona", v.persona)
+        put("assistant_gender", v.assistantGender)
         put("review_sections", v.reviewSections)
         put("dialog_mode", v.dialogMode)
         put("wake_word", v.wakeWord)
@@ -41,6 +42,7 @@ object DesktopSyncedSettings {
 
     fun apply(v: Values, o: JsonObject): Values = v.copy(
         persona = o.string("persona") ?: v.persona,
+        assistantGender = o.string("assistant_gender")?.let { ai.nova.core.nlp.Gender.ofWire(it)?.wire } ?: v.assistantGender,
         reviewSections = o.string("review_sections")?.take(120) ?: v.reviewSections,
         dialogMode = o.bool("dialog_mode") ?: v.dialogMode,
         wakeWord = o.bool("wake_word") ?: v.wakeWord,

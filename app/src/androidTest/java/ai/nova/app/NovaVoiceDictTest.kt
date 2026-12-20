@@ -17,9 +17,8 @@ import org.junit.runner.RunWith
 import java.lang.reflect.Field
 
 /**
- * Голос в сборе: голос со своим словарём говорит из пакета, а перезапуск предлагается только при смене
- * словаря. Статический ключ процесса сбрасываем отражением — он живёт на процесс и без этого
- * «запомнил» бы голос из предыдущего теста.
+ * Голос в сборе: голос говорит из своего пакета, словарь у всех один (новый), перезапуск при смене
+ * голоса не нужен. Статический ключ процесса сбрасываем отражением.
  */
 @RunWith(AndroidJUnit4::class)
 class NovaVoiceDictTest {
@@ -44,7 +43,7 @@ class NovaVoiceDictTest {
     @Test
     fun novaVoiceSpeaksFromItsOwnDictionary() {
         val id = NovaVoiceModels.VOICES.firstOrNull { it.family == VoiceFamily.NOVA && models.isReady(it.id) }?.id
-        org.junit.Assume.assumeTrue("нет скачанного голоса нового поколения", id != null)
+        org.junit.Assume.assumeTrue("нет скачанного голоса", id != null)
         setKey(null)
         val voice = novaVoice(id!!)
 
@@ -52,54 +51,31 @@ class NovaVoiceDictTest {
         assertTrue("голос говорит", runBlocking { voice.speak("Проверка словаря произношения.") })
         assertEquals("в процессе загружен словарь этого голоса", models.processKey(id), NovaVoice.processKey)
         assertEquals(VoiceFamily.NOVA, NovaVoice.processFamily)
-        // Ударение из словаря доходит до движка: голос второго поколения его понимает.
         assertTrue("голос не сказал фразу с ударением", runBlocking { voice.speak(ai.nova.core.voice.Stress.apply("Он звонит про каталог")) })
     }
 
-    /** Другой словарь — другой голос: до перезапуска говорим прежним, но не молчим. */
+    /** Голос на том же словаре перезапуска не требует — даже если это другая модель. */
     @Test
-    fun otherDictionaryAsksForRestartAndKeepsTalking() {
-        val nova = NovaVoiceModels.VOICES.firstOrNull { it.family == VoiceFamily.NOVA && models.isReady(it.id) }?.id
-        val piper = NovaVoiceModels.VOICES.firstOrNull { it.family == VoiceFamily.PIPER && models.isReady(it.id) }?.id
-        org.junit.Assume.assumeTrue("нужны голоса обоих поколений", nova != null && piper != null)
+    fun sameDictionaryNeedsNoRestart() {
+        val ready = NovaVoiceModels.VOICES.filter { models.isReady(it.id) }
+        org.junit.Assume.assumeTrue("нужны два скачанных голоса", ready.size >= 2)
         setKey(null)
-        val voice = novaVoice(nova!!)
+        val first = ready[0].id
+        val voice = novaVoice(first)
         assertTrue(runBlocking { voice.speak("Первый голос.") })
-        assertEquals(models.processKey(nova), NovaVoice.processKey)
-
-        // Выбрали классический голос — его словарь в этом процессе не загрузить: предлагаем перезапуск.
-        assertTrue("смена словаря требует перезапуска", voice.needsRestart(piper!!))
-        assertEquals("до перезапуска говорит голос уже загруженного словаря", nova, voice.playable(piper))
-
-        // А голос на том же словаре перезапуска не требует — даже если это другая модель.
-        val sameDict = NovaVoiceModels.VOICES.firstOrNull {
-            it.family == VoiceFamily.NOVA && it.id != nova && models.processKey(it.id) == models.processKey(nova)
-        }
-        if (sameDict != null && models.isReady(sameDict.id)) {
-            assertFalse("голос на том же словаре перезапуска не требует", voice.needsRestart(sameDict.id))
-            assertTrue("и сразу говорит", runBlocking { voice.speak("Второй голос.", voice = sameDict.id) })
-        }
+        val second = ready[1].id
+        assertFalse("голос на том же словаре перезапуска не требует", voice.needsRestart(second))
+        assertTrue("и сразу говорит", runBlocking { voice.speak("Второй голос.", voice = second) })
     }
 
-    /** После перезапуска процесса ограничение снимается: любой скачанный голос доступен. */
+    /** Убранный старый голос не считается выбранным и не мешает говорить новым. */
     @Test
-    fun afterRestartAnotherDictionaryIsAllowed() {
-        val piper = NovaVoiceModels.VOICES.firstOrNull { it.family == VoiceFamily.PIPER && models.isReady(it.id) }?.id
-        org.junit.Assume.assumeTrue("нет скачанного классического голоса", piper != null)
-        setKey(VoiceProcessKey(VoiceFamily.NOVA, NovaVoiceModels.NOVA_DICT_VERSION))
-        val voice = novaVoice(piper!!)
-        assertTrue("пока словарь прежний — перезапуск нужен", voice.needsRestart(piper))
+    fun retiredVoiceFallsBackToDefault() {
         setKey(null)
-        assertFalse("в новом процессе перезапуск не нужен", voice.needsRestart(piper))
-    }
-
-    /** У классического голоса словарь лежит внутри архива — отдельного каталога версии нет. */
-    @Test
-    fun classicVoiceUsesDictionaryFromItsArchive() {
-        val piper = NovaVoiceModels.VOICES.firstOrNull { it.family == VoiceFamily.PIPER && models.isReady(it.id) }?.id
-        org.junit.Assume.assumeTrue("нет скачанного классического голоса", piper != null)
-        val dir = models.espeakData(piper!!)
-        assertTrue("словарь классического голоса не найден: $dir", dir.isDirectory)
-        assertEquals(VoiceProcessKey.PIPER, models.processKey(piper))
+        val voice = novaVoice("denis")
+        val ready = NovaVoiceModels.VOICES.any { models.isReady(it.id) }
+        org.junit.Assume.assumeTrue("нет скачанного голоса", ready)
+        val playable = voice.playable("denis")
+        assertTrue("должен выбраться скачанный голос", playable != null && models.isReady(playable))
     }
 }

@@ -48,10 +48,11 @@ object UrlGuard {
     /** Подпись сайта под ответом: `ru.wikipedia.org`. */
     fun site(url: String): String = host(url).removePrefix("www.").ifEmpty { "интернет" }
 
-    /** `/l/?uddg=…` у DuckDuckGo и похожие обёртки: внутри настоящий адрес. */
+    /** `/url?q=…` у Google и похожие обёртки: внутри настоящий адрес. */
     private fun unwrapRedirect(url: String): String? {
-        if (!url.contains("uddg=") && !url.contains("url=")) return null
-        val param = Regex("""[?&](?:uddg|url)=([^&]+)""").find(url)?.groupValues?.get(1) ?: return null
+        val google = host(url).contains("google.", ignoreCase = true) && url.contains("/url?")
+        if (!google && !url.contains("uddg=") && !url.contains("url=")) return null
+        val param = Regex("""[?&](?:uddg|url|q)=([^&]+)""").find(url)?.groupValues?.get(1) ?: return null
         val decoded = runCatching { URLDecoder.decode(param, "UTF-8") }.getOrNull() ?: return null
         return decoded.takeIf { it.startsWith("http://", true) || it.startsWith("https://", true) }
     }

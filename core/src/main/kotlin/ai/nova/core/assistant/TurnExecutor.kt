@@ -90,6 +90,7 @@ internal class TurnExecutor(
             offline = offline,
             changedData = changed,
             link = result.outcomes.firstNotNullOfOrNull { it.link },
+            isSearch = plan.actions.isNotEmpty() && plan.actions.all { it is AssistantAction.Search },
         )
         // Журнал: только реально выполненные действия (не уточнения и не разговор).
         if (plan.actions.isNotEmpty() && result.outcomes.any { it.kind != Outcome.Kind.ERROR }) {

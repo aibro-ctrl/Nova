@@ -32,24 +32,25 @@ class WebResearchTest {
 
     @Test
     fun разворачиваетРедиректПоисковика() {
-        val ddg = "//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2Fpage&rut=1"
-        assertEquals("https://example.com/page", UrlGuard.normalize(ddg))
+        val google = "https://www.google.com/url?sa=t&q=https%3A%2F%2Fexample.com%2Fpage&ved=1"
+        assertEquals("https://example.com/page", UrlGuard.normalize(google))
         assertNull(UrlGuard.normalize("javascript:alert(1)"))
     }
 
     @Test
-    fun разбираетВыдачуПоиска() {
+    fun разбираетВыдачуGoogle() {
         val html = """
-            <div class="result__body">
-            <a rel="nofollow" class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fru.wikipedia.org%2Fwiki%2FМарс">Марс — Википедия</a>
-            <a class="result__snippet" href="#">Марс — четвёртая планета от Солнца</a>
+            <div class="result">
+            <a href="/url?q=https%3A%2F%2Fru.wikipedia.org%2Fwiki%2F%D0%9C%D0%B0%D1%80%D1%81&sa=U"><h3>Марс — Википедия</h3></a>
+            <a href="https://nasa.gov/mars"><h3>Mars — NASA</h3></a>
+            <a href="/search?q=related"><h3>Похожие запросы</h3></a>
             </div>
         """.trimIndent()
-        val hits = WebSearchService(HttpClient(MockEngine { respond("") })).parseSearchPage(html)
-        assertEquals(1, hits.size)
+        val hits = WebSearchService(HttpClient(MockEngine { respond("") })).parseGoogleSearchPage(html)
+        assertEquals(2, hits.size, hits.toString())
         assertEquals("https://ru.wikipedia.org/wiki/Марс", hits[0].url)
         assertEquals("Марс — Википедия", hits[0].title)
-        assertTrue(hits[0].snippet.contains("четвёртая планета"))
+        assertEquals("https://nasa.gov/mars", hits[1].url)
     }
 
     @Test
@@ -162,12 +163,10 @@ class WebResearchTest {
         val engine = MockEngine { req ->
             val url = req.url.toString()
             when {
-                url.contains("html.duckduckgo.com") || url.contains("lite.duckduckgo.com") -> respond(
+                url.contains("google.com/search") || url.contains("google.ru/search") -> respond(
                     """
-                    <a class="result__a" href="https://ru.wikipedia.org/wiki/Марс">Марс — Википедия</a>
-                    <a class="result__snippet">Планета Солнечной системы</a>
-                    <a class="result__a" href="https://nasa.gov/mars">Mars — NASA</a>
-                    <a class="result__snippet">Mars is the fourth planet</a>
+                    <a href="/url?q=https%3A%2F%2Fru.wikipedia.org%2Fwiki%2F%D0%9C%D0%B0%D1%80%D1%81&sa=U"><h3>Марс — Википедия</h3></a>
+                    <a href="/url?q=https%3A%2F%2Fnasa.gov%2Fmars&sa=U"><h3>Mars — NASA</h3></a>
                     """.trimIndent(),
                     HttpStatusCode.OK,
                     headersOf(HttpHeaders.ContentType, "text/html; charset=utf-8"),

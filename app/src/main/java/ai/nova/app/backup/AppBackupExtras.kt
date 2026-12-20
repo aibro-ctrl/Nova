@@ -13,6 +13,7 @@ class AppBackupExtras(private val geo: GeoReminders, private val settings: Setti
         val s = settings.current()
         return geo.exportRaw() + buildMap {
             put("assistantName", s.assistantName)
+            if (s.assistantGender.isNotBlank()) put("assistantGender", s.assistantGender)
             if (s.userName.isNotBlank()) put("userName", s.userName)
             if (s.city.isNotBlank()) put("city", s.city)
         }
@@ -25,5 +26,6 @@ class AppBackupExtras(private val geo: GeoReminders, private val settings: Setti
         if (s.userName.isBlank()) values["userName"]?.let { settings.setUserName(it) }
         if (s.city.isBlank()) values["city"]?.let { settings.setCity(it) }
         if (s.assistantName == "Нова") values["assistantName"]?.takeIf { it.isNotBlank() }?.let { settings.setAssistantName(it) }
+        if (s.assistantGender.isBlank()) values["assistantGender"]?.let { settings.setAssistantGender(it) }
     }
 }
