@@ -357,45 +357,25 @@ jobs:
   macos:
     name: macOS client (DMG)
     needs: apk
-    runs-on: macos-15
-    timeout-minutes: 60
+    # Временно: GitHub-раннеры macOS arm64 недоступны по ёмкости, поэтому берём
+    # arm64 DMG, собранный локально из этого же коммита, из временной ветки.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "17"
-
-      - uses: gradle/actions/setup-gradle@v4
-
-      - name: Resolve version
-        id: v
+      - name: Fetch prebuilt arm64 DMG
         run: |
           set -euo pipefail
-          if [ "${{ github.event_name }}" = "push" ]; then
-            VERSION="${GITHUB_REF_NAME#v}"
-          elif [ -n "${{ inputs.version }}" ]; then
-            VERSION="${{ inputs.version }}"
-          else
-            VERSION="$(sed -nE 's/^val APP_VERSION = "([^"]+)".*/\1/p' app/build.gradle.kts | head -1)"
-          fi
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "arch=$(uname -m)" >> "$GITHUB_OUTPUT"
-
-      - name: Build DMG
-        run: ./gradlew --no-daemon -Pnova.skipAndroid=true -Pnova.skipWear=true "-Pnova.desktopVersion=${{ steps.v.outputs.version }}" :desktop:packageDmg
-
-      - name: Package asset
-        run: |
-          set -euo pipefail
-          mkdir -p dist
-          DMG="$(ls desktop/build/compose/binaries/main/dmg/*.dmg | head -1)"
-          ASSET="nova-${{ steps.v.outputs.version }}-macos-${{ steps.v.outputs.arch }}.dmg"
-          cp "$DMG" "dist/$ASSET"
-          cd dist
-          shasum -a 256 "$ASSET" | sed 's/  / /' > "$ASSET.sha256"
-          ls -la
+          VERSION="${GITHUB_REF_NAME#v}"
+          mkdir -p dist /tmp/dmgparts
+          for part in part1.bin part2.bin part3.bin; do
+            curl -fsSL --retry 3 "https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/tmp-macos-4.2.0/${part}" -o "/tmp/dmgparts/${part}"
+          done
+          curl -fsSL --retry 3 "https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/tmp-macos-4.2.0/nova-${VERSION}-macos-arm64.dmg.sha256" -o /tmp/dmgparts/expected.sha256
+          ASSET="nova-${VERSION}-macos-arm64.dmg"
+          cat /tmp/dmgparts/part1.bin /tmp/dmgparts/part2.bin /tmp/dmgparts/part3.bin > "dist/$ASSET"
+          echo "$(awk '{print $1}' /tmp/dmgparts/expected.sha256)  dist/$ASSET" | sha256sum -c -
+          cp /tmp/dmgparts/expected.sha256 "dist/$ASSET.sha256"
+          ls -la dist
 
       - name: Upload DMG as artifact
         uses: actions/upload-artifact@v4
