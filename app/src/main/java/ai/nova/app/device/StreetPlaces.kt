@@ -1,5 +1,6 @@
 package ai.nova.app.device
 
+import ai.nova.core.assistant.OpeningHours
 import ai.nova.core.assistant.PlaceCandidate
 import ai.nova.core.assistant.PlaceKind
 import ai.nova.core.assistant.Places
@@ -17,23 +18,21 @@ import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import java.time.LocalDateTime
 import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Ближайшие места — через открытый справочник OpenStreetMap (Nominatim).
  *
  * Ищет две вещи: название или адрес («Галерея», «Большевистская, 36») и вид места рядом
- * («аптека», «кафе», «заправка»). Вид места нужен, чтобы понять, есть ли что-то совсем рядом:
- * если есть — маршрут строится по координатам этой точки, а не по слову в приложении карт.
+ * («аптека», «кафе», «заправка»). Для вида места Нова выбирает ближайшее открытое сейчас место
+ * по координатам, а не отдаёт слово приложению карт: карты по слову «аптека» могли повести
+ * в раскрученную сеть за час-два езды.
  *
- * Почему не отдавать всё картам: у них полный справочник, но ближайшее они выбирают по своей
- * логике. «Построй маршрут до торгового центра» вело в самый популярный — за 7 км, хотя в соседнем
- * доме был другой, а «кафе» — за 2 км при кафе в 50 метрах. Открытая карта отвечает строго
- * по расстоянию, поэтому решение принимает Нова, а карты ищут сами только когда рядом ничего нет.
- *
+ * Часы работы приходят в extratags.opening_hours: закрытые сейчас места уходят в конец списка,
+ * а если в ближнем кольце всё закрыто — поиск расширяется, пока не найдётся открытое.
  * Свободный поиск сортирует ответы по релевантности, а не по расстоянию. Поэтому запрос идёт
- * маленькими кольцами вокруг телефона — двор, квартал, район, — и только потом шире, а результаты
- * Нова сортирует по расстоянию сама.
+ * маленькими кольцами вокруг телефона — двор, квартал, район, — и результаты Нова сортирует сама.
  *
  * Запрос уходит в интернет, как и любой поиск на карте. Правила справочника: не чаще одного запроса
  * в секунду и с честным именем приложения — поэтому ответы кэшируются на десять минут.
@@ -52,12 +51,25 @@ class StreetPlaces(private val http: HttpClient) {
         val kind = Places.kind(query)
         val at = here?.let { round(it.first) to round(it.second) }
         val key = "$q|${city.orEmpty().lowercase()}|${at?.first ?: ""},${at?.second ?: ""}"
-        cache[key]?.takeIf { System.currentTimeMillis() - it.at < TTL_MS }?.let { return it.list }
-        val list = if (kind != null) byKind(kind, city, at, limit) else byName(q, city, here, limit)
+        val now = LocalDateTime.now()
+        cache[key]?.takeIf { System.currentTimeMillis() - it.at < TTL_MS }?.let { hit ->
+            // Часы работы могли смениться за время жизни кэша: пересчитываем «открыто сейчас».
+            return refresh(hit.list, now).take(limit)
+        }
+        val list = if (kind != null) byKind(kind, city, at, limit, now) else byName(q, city, here, limit, now)
         if (list.isNotEmpty()) cache[key] = Hit(System.currentTimeMillis(), list)
         if (cache.size > 40) cache.entries.removeIf { System.currentTimeMillis() - it.value.at > TTL_MS }
         return list
     }
+
+    /** Пересчитывает «открыто сейчас» у закэшированных мест по их часам работы. */
+    private fun refresh(list: List<PlaceCandidate>, now: LocalDateTime): List<PlaceCandidate> =
+        Places.nearestFirst(
+            list.map { place ->
+                if (place.openingHours.isNullOrBlank()) place
+                else place.copy(openNow = OpeningHours.isOpen(place.openingHours, now))
+            },
+        )
 
     /**
      * Ближайшее место нужного вида: кольца от двора до района, ответ — по расстоянию.
@@ -68,18 +80,30 @@ class StreetPlaces(private val http: HttpClient) {
         city: String?,
         here: Pair<Double, Double>?,
         limit: Int,
+        now: LocalDateTime,
     ): List<PlaceCandidate> {
         // Без точки телефона колец не построить: спрашиваем по городу целиком.
         val rings = if (here == null) listOf(null) else if (kind.byCar) RINGS_BY_CAR else RINGS
+        val collected = ArrayList<PlaceCandidate>()
+        var ringsWithResults = 0
         for (meters in rings) {
-            val list = runCatching { request(kind.osm, city, here, limit, kind, meters) }.getOrElse {
+            val list = runCatching { request(kind.osm, city, here, limit, kind, meters, now) }.getOrElse {
                 if (it is kotlinx.coroutines.CancellationException) throw it
                 Logger.w(TAG, "Поиск «${kind.osm}» не удался", it)
                 emptyList()
             }
-            if (list.isNotEmpty()) return list
+            if (list.isEmpty()) continue
+            ringsWithResults++
+            collected += list
+            // Есть подтверждённо открытое — это и есть ответ.
+            if (list.any { it.openNow == true }) break
+            // Всё явно закрыто — ищем открытое дальше.
+            if (list.all { it.openNow == false }) continue
+            // Есть точки без часов, но подтверждённо открытых нет: смотрим ещё одно кольцо —
+            // вдруг чуть дальше есть место с известными часами. Дальше не расширяем, чтобы не ждать.
+            if (list.any { it.openNow == null } && ringsWithResults >= 2) break
         }
-        return emptyList()
+        return Places.nearestFirst(collected).take(limit)
     }
 
     /** Поиск по названию: справочник не понимает падежи, поэтому пробуем варианты запроса. */
@@ -88,10 +112,11 @@ class StreetPlaces(private val http: HttpClient) {
         city: String?,
         here: Pair<Double, Double>?,
         limit: Int,
+        now: LocalDateTime,
     ): List<PlaceCandidate> {
         // Сначала название с городом («Галерея Новосибирск»), потом фразу целиком.
         for (variant in Places.searchQueries(query, city)) {
-            val list = runCatching { request(variant, city, here, limit, null, null) }.getOrElse {
+            val list = runCatching { request(variant, city, here, limit, null, null, now) }.getOrElse {
                 if (it is kotlinx.coroutines.CancellationException) throw it
                 Logger.w(TAG, "Поиск места «$variant» не удался", it)
                 emptyList()
@@ -108,6 +133,7 @@ class StreetPlaces(private val http: HttpClient) {
         limit: Int,
         kind: PlaceKind?,
         meters: Int?,
+        now: LocalDateTime,
     ): List<PlaceCandidate> {
         val text = if (city != null && !query.contains(city, ignoreCase = true)) "$query, $city" else query
         // Кольцо вокруг телефона: двор, квартал, район. Рамка на полгорода отвечала чем угодно,
@@ -115,7 +141,7 @@ class StreetPlaces(private val http: HttpClient) {
         val halfLat = meters?.let { it / METERS_PER_DEGREE } ?: BOX_LAT
         val halfLon = meters?.let { it / (METERS_PER_DEGREE * Math.cos(Math.toRadians(here?.first ?: 0.0))) } ?: BOX_LON
         val url = buildString {
-            append("https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&accept-language=ru")
+            append("https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&extratags=1&accept-language=ru")
             append("&limit=").append(MAX_RESULTS)
             append("&q=").append(enc(text))
             if (here != null) {
@@ -136,7 +162,7 @@ class StreetPlaces(private val http: HttpClient) {
             header("Accept", "application/json")
         }.bodyAsText()
         // За кольцом не смотрим: «ближайшее» должно быть внутри него.
-        return Nominatim.places(body, kind, here, limit, maxMeters = meters ?: Nominatim.MAX_METERS)
+        return Nominatim.places(body, kind, here, limit, maxMeters = meters ?: Nominatim.MAX_METERS, now = now)
             .filter { place -> meters == null || (place.meters ?: Int.MAX_VALUE) <= meters }
     }
 
@@ -159,11 +185,14 @@ class StreetPlaces(private val http: HttpClient) {
         const val BOX_LON = 0.35
         const val BOX_LAT = 0.30
 
-        /** Кольца поиска вида места: двор, квартал, район. Дальше — уже не «рядом». */
-        val RINGS = listOf(600, 2_000, 6_000)
+        /**
+         * Кольца поиска вида места: двор, квартал, район. Следующее кольцо берётся, только если
+         * в предыдущем ничего нет или всё найденное уже закрыто.
+         */
+        val RINGS = listOf(600, 2_000, 6_000, 12_000)
 
         /** До заправки, парковки и гостиницы едут: в кольце двора их обычно нет. */
-        val RINGS_BY_CAR = listOf(2_000, 6_000)
+        val RINGS_BY_CAR = listOf(2_000, 6_000, 12_000)
 
         const val METERS_PER_DEGREE = 111_320.0
     }
@@ -181,6 +210,7 @@ internal object Nominatim {
         here: Pair<Double, Double>?,
         limit: Int = 6,
         maxMeters: Int = MAX_METERS,
+        now: LocalDateTime = LocalDateTime.now(),
     ): List<PlaceCandidate> {
         val array = runCatching { Json.parseToJsonElement(body).jsonArray }.getOrNull() ?: return emptyList()
         val parsed = array.mapNotNull { element ->
@@ -190,6 +220,7 @@ internal object Nominatim {
             val tag = listOfNotNull(o.str("category"), o.str("type")).joinToString("/")
             val display = o.str("display_name").orEmpty()
             val name = o.str("name").orEmpty()
+            val hours = runCatching { o["extratags"]?.jsonObject?.str("opening_hours") }.getOrNull()
             PlaceCandidate(
                 // Без имени не подставляем первую часть адреса в название: иначе в ответе
                 // «улица Ленина» звучит и как имя, и как адрес. [PlaceCandidate.title] сам возьмёт адрес.
@@ -198,11 +229,14 @@ internal object Nominatim {
                 lat = lat,
                 lon = lon,
                 meters = here?.let { distanceMeters(it.first, it.second, lat, lon) },
+                openingHours = hours,
+                openNow = hours?.let { OpeningHours.isOpen(it, now) },
             ) to tag
         }
-        val sorted = matching(parsed, kind).sortedBy { it.meters ?: Int.MAX_VALUE }
         // Совсем далёкое — уже не «ближайшее»: лучше честно сказать, что рядом не нашла.
-        return sorted.filter { place -> place.meters?.let { it <= maxMeters } ?: true }.take(limit)
+        val within = matching(parsed, kind).filter { place -> place.meters?.let { it <= maxMeters } ?: true }
+        // Сначала открытые сейчас, среди них — ближайшие; закрытые уходят в конец.
+        return Places.nearestFirst(within).take(limit)
     }
 
     /**
@@ -244,7 +278,7 @@ internal object Nominatim {
     private val OSM = mapOf(
         PlaceKind.FOOD to listOf("amenity/cafe", "amenity/restaurant", "amenity/fast_food", "amenity/food_court", "amenity/bar", "amenity/pub"),
         PlaceKind.COFFEE to listOf("amenity/cafe", "shop/coffee"),
-        PlaceKind.PHARMACY to listOf("amenity/pharmacy", "shop/chemist"),
+        PlaceKind.PHARMACY to listOf("amenity/pharmacy", "shop/chemist", "healthcare/pharmacy"),
         PlaceKind.CLOTHES to listOf("shop/clothes", "shop/shoes", "shop/fashion", "shop/boutique"),
         PlaceKind.MALL to listOf("shop/mall", "shop/department_store"),
         PlaceKind.GROCERY to listOf("shop/supermarket", "shop/convenience", "shop/grocery", "shop/greengrocer"),

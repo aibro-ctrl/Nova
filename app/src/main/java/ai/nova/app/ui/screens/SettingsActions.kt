@@ -200,7 +200,7 @@ internal fun ActionsPage(c: AppContainer, onBack: () -> Unit) {
         item(key = "shopping") {
             SectionLabel("Покупки")
             val chosen = settings.shoppingMarketplaces.split(',').map { it.trim() }.filter { it.isNotEmpty() }
-            // Пусто в настройках — включены обе площадки; так список и показываем.
+            // Пусто в настройках — включены все площадки; так список и показываем.
             val enabled = if (chosen.isEmpty()) ai.nova.core.shopping.Marketplace.entries.map { it.id } else chosen
             var lastWarning by remember { mutableStateOf(false) }
             Group {
@@ -211,6 +211,7 @@ internal fun ActionsPage(c: AppContainer, onBack: () -> Unit) {
                         when (marketplace) {
                             ai.nova.core.shopping.Marketplace.WB -> "Ищу товары, показываю цены и фото"
                             ai.nova.core.shopping.Marketplace.OZON -> "Ищу товары, показываю цены и фото"
+                            ai.nova.core.shopping.Marketplace.AVITO -> "Ищу объявления, показываю цены и ссылки"
                         },
                         checked = marketplace.id in enabled,
                     ) { on ->

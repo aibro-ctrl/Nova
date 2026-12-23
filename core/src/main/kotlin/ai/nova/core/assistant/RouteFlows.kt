@@ -132,17 +132,13 @@ internal class RouteFlows(
     }
 
     /**
-     * Маршрут до ближайшего места: сначала Нова смотрит, что есть совсем рядом, а если рядом пусто —
-     * слово ищут сами карты.
+     * Маршрут до ближайшего подходящего места.
      *
-     * Почему так, а не «всё отдать картам»: у карт полный справочник города (аптека на первом этаже
-     * жилого дома есть только у них), но ближайшее они выбирают по своей логике — по «торговому центру»
-     * вели в самый популярный, за 7 км, хотя в соседнем доме был другой. Наоборот, открытая карта
-     * отвечает точно по расстоянию, но части точек в ней нет.
-     *
-     * Поэтому: нашлась точка ближе [NEAR_WALK_METERS] (или [NEAR_CAR_METERS] для тех мест, куда едут) —
-     * ведём к ней по координатам, это гарантированно рядом. Дальше — отдаём слово картам: значит,
-     * открытая карта чего-то не знает, и полный справочник полезнее.
+     * Раньше Нова вела по координатам только к точке «совсем рядом» (для аптеки — до 120 метров),
+     * а дальше отдавала слово картам. Карты по слову «аптека» выбирали раскрученную сеть в другом
+     * районе — за час-два езды, хотя в соседнем доме была своя аптека. Теперь Нова сама выбирает
+     * ближайшее место из найденных (открытое сейчас — в первую очередь) и ведёт к его координатам.
+     * Слово картам уходит только когда Нова вообще ничего не нашла (нет сети или справочника).
      */
     suspend fun placesStep(query: String, kind: PlaceKind?, app: MapsApp?, exact: Boolean = false): Step {
         if (kind != null) {
@@ -154,24 +150,33 @@ internal class RouteFlows(
                 Places.isKindPhrase(query) -> kind.search
                 else -> query
             }
-            val near = runCatching { device.findPlaces(query) }.getOrElse {
+            val found = runCatching { device.findPlaces(query) }.getOrElse {
                 if (it is kotlinx.coroutines.CancellationException) throw it
                 emptyList()
-            }.firstOrNull()
-            val limit = kind.nearMeters ?: if (kind.byCar) NEAR_CAR_METERS else NEAR_WALK_METERS
-            if (near?.meters != null && near.meters!! <= limit) {
-                nextPlace = PendingPlace(kind, app, emptyList(), inApp = false)
-                return Step(listOf(routeOutcome(near, kind, app, "Ближайший вариант")))
+            }.let { Places.nearestFirst(it) }
+            val near = found.firstOrNull()
+            // Без расстояния нельзя обещать «ближайшее»: точка телефона неизвестна — пусть карты ищут сами.
+            if (near != null && near.meters != null) {
+                val rest = found.drop(1)
+                nextPlace = PendingPlace(kind, app, rest, inApp = false)
+                return Step(
+                    listOf(
+                        routeOutcome(
+                            near, kind, app, "Ближайший вариант",
+                            hint = rest.isNotEmpty(),
+                        ),
+                    ),
+                )
             }
             val r = device.perform(DeviceCommand.Navigate(word, app, walking = !kind.byCar))
-            // «Ещё» рядом не перелистываем: список всех аптек рядом — в самом приложении карт.
+            // «Ещё» рядом не перелистываем: список всех мест рядом — в самом приложении карт.
             nextPlace = PendingPlace(kind, app, emptyList(), inApp = true)
             return Step(listOf(Outcome(r.text, if (r.ok) Outcome.Kind.QUERY else Outcome.Kind.ERROR)))
         }
         val found = runCatching { device.findPlaces(query) }.getOrElse {
             if (it is kotlinx.coroutines.CancellationException) throw it
             emptyList()
-        }
+        }.let { if (exact) Places.closestFirst(it) else Places.nearestFirst(it) }
         if (found.isEmpty()) {
             // Место не нашли (нет сети или места телефона) — пусть карты ищут сами. Ищут по названию
             // без слов-типов: «Галерея» вместо «до торгового центра Галерея» — так поиск карт находит.
@@ -189,14 +194,6 @@ internal class RouteFlows(
             else -> "Нашла вариант"
         }
         return Step(listOf(routeOutcome(place, kind, app, lead, hint = !exact && rest.isNotEmpty())))
-    }
-
-    private companion object {
-        /** Ближе этого — идём пешком по координатам: точка точно рядом, гадать не о чем. */
-        const val NEAR_WALK_METERS = 200
-
-        /** Для тех мест, куда едут (заправка, парковка, гостиница), «рядом» — это километр. */
-        const val NEAR_CAR_METERS = 1_000
     }
 
     fun routeOutcome(
@@ -221,6 +218,11 @@ internal class RouteFlows(
             if (distance.isNotEmpty()) {
                 append(", ")
                 append(distance)
+            }
+            when (place.openNow) {
+                true -> append(", сейчас открыто")
+                false -> append(", сейчас закрыто")
+                null -> Unit
             }
             append(". ")
         }

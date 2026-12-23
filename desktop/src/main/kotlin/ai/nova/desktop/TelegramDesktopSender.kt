@@ -83,7 +83,7 @@ class TelegramDesktopSender {
             mac -> listOf("open", uri)
             else -> listOf("xdg-open", uri)
         }
-        return runCatching { ProcessBuilder(command).start(); true }
+        return runCatching { HiddenProcess.start(command); true }
             .onFailure { Logger.w(TAG, "Telegram не открылся: $command", it) }
             .getOrDefault(false)
     }

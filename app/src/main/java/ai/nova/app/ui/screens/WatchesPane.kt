@@ -34,6 +34,9 @@ import ai.nova.app.ui.components.GroupDivider
 import ai.nova.app.ui.components.NovaScreen
 import ai.nova.app.ui.components.RowItem
 import ai.nova.app.ui.components.SectionLabel
+import ai.nova.app.ui.components.Segmented
+import ai.nova.app.ui.components.rememberResumeTick
+import ai.nova.app.ui.theme.NovaSpace
 import ai.nova.core.assistant.RuFormat
 import ai.nova.core.shopping.ProductWatch
 import ai.nova.core.shopping.ProductWatchHit
@@ -49,12 +52,19 @@ import kotlinx.coroutines.withContext
  * список отслеживаний, а внутри каждого — товары с ценой, датой и ссылкой.
  */
 @Composable
-internal fun WatchesPage(c: AppContainer, initialWatchId: String? = null, onBack: () -> Unit) {
+internal fun WatchesScreen(
+    c: AppContainer,
+    segment: Int,
+    onSegment: (Int) -> Unit,
+    initialWatchId: String? = null,
+    onWatchOpened: () -> Unit = {},
+) {
     val scope = rememberCoroutineScope()
     var watches by remember { mutableStateOf<List<ProductWatch>>(emptyList()) }
     var selectedId by remember { mutableStateOf(initialWatchId) }
     var hits by remember { mutableStateOf<List<ProductWatchHit>>(emptyList()) }
     var loaded by remember { mutableStateOf(false) }
+    val resumeTick = rememberResumeTick()
 
     suspend fun reload() {
         val list = withContext(Dispatchers.IO) { runCatching { c.store.productWatches.watches() }.getOrDefault(emptyList()) }
@@ -70,18 +80,23 @@ internal fun WatchesPage(c: AppContainer, initialWatchId: String? = null, onBack
     }
 
     LaunchedEffect(initialWatchId) {
-        if (initialWatchId != null) selectedId = initialWatchId
-        reload()
+        if (initialWatchId != null) {
+            selectedId = initialWatchId
+            onWatchOpened()
+        }
     }
+    LaunchedEffect(initialWatchId, resumeTick) { reload() }
 
     val selected = watches.firstOrNull { it.id == selectedId }
+    val shownHits = hits.filter { hit -> selected?.let { hit.isRelevantFor(it) } ?: true }
     NovaScreen(
-        title = selected?.let { "Отслеживание" } ?: "Отслеживания",
-        subtitle = selected?.speech() ?: "Товары, за которыми следит Нова, и всё, что уже нашлось",
-        onBack = { if (selected != null) { selectedId = null; hits = emptyList() } else onBack() },
+        title = "Планы",
+        subtitle = selected?.let { "Отслеживание · ${it.speech()}" } ?: "Отслеживания товаров",
+        onBack = if (selected != null) ({ selectedId = null; hits = emptyList() }) else null,
     ) {
+        item(key = "segments") { Segmented(PLANS_SEGMENTS, segment, onSegment, Modifier.padding(bottom = NovaSpace.m)) }
         if (selected != null) {
-            if (hits.isEmpty()) {
+            if (shownHits.isEmpty()) {
                 item(key = "empty") {
                     SectionLabel("Найденное")
                     Group {
@@ -93,9 +108,9 @@ internal fun WatchesPage(c: AppContainer, initialWatchId: String? = null, onBack
                     }
                 }
             } else {
-                item(key = "hits-label") { SectionLabel("Найденное · ${hits.size}") }
-                items(hits.size, key = { "hit-${hits[it].id}" }) { index ->
-                    val hit = hits[index]
+                item(key = "hits-label") { SectionLabel("Найденное · ${shownHits.size}") }
+                items(shownHits.size, key = { "hit-${shownHits[it].id}" }) { index ->
+                    val hit = shownHits[index]
                     val context = LocalContext.current
                     Group {
                         Row(

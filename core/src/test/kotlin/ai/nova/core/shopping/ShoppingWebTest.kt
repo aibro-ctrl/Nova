@@ -79,4 +79,19 @@ class ShoppingWebTest {
         val question = query.questions(ShoppingFacts(bottomSize = "48")).first()
         assertEquals("48", question.suggestion, "размер из профиля предлагаем, а не спрашиваем вслепую")
     }
+
+    @Test fun searchPagesAreNotProductsAndAvitoIsSupported() = runTest {
+        val web = fallback(
+            WebHit("Samsung Galaxy Watch 4", "https://www.wildberries.ru/catalog/0/search.aspx?search=часы", "3 000 ₽"),
+            WebHit("Часы Samsung Galaxy Watch 4", "https://www.avito.ru/moskva/chasy/samsung_galaxy_watch_4_1234567890", "3 500 ₽"),
+            WebHit("Выдача Авито", "https://www.avito.ru/all?q=часы+samsung", "3 000 ₽"),
+        )
+        val results = web.search(ShoppingQuery(text = "часы samsung"), setOf(Marketplace.WB, Marketplace.AVITO))
+        val wb = results.first { it.marketplace == Marketplace.WB }.products
+        val avito = results.first { it.marketplace == Marketplace.AVITO }.products
+        assertTrue(wb.isEmpty(), "страница поиска не должна становиться товаром: $wb")
+        assertEquals(1, avito.size)
+        assertEquals("1234567890", avito.single().id)
+        assertEquals(3500, avito.single().price)
+    }
 }

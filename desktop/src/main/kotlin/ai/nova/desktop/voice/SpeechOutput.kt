@@ -1,6 +1,7 @@
 package ai.nova.desktop.voice
 
 import ai.nova.core.util.Logger
+import ai.nova.desktop.HiddenProcess
 import java.io.BufferedReader
 import java.io.BufferedWriter
 import java.util.Base64
@@ -171,8 +172,9 @@ class SpeechOutput {
 
     private fun powershell(script: String): Process {
         val encoded = Base64.getEncoder().encodeToString(script.toByteArray(Charsets.UTF_16LE))
-        return ProcessBuilder("powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded)
-            .redirectErrorStream(true).start()
+        return HiddenProcess.start(
+            listOf("powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded),
+        )
     }
 
     private fun b64(s: String) = Base64.getEncoder().encodeToString(s.toByteArray(Charsets.UTF_8))

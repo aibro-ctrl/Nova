@@ -13,6 +13,10 @@ data class PlaceCandidate(
     val lon: Double,
     /** Сколько метров по прямой от текущего места; null — место телефона неизвестно. */
     val meters: Int? = null,
+    /** Строка часов работы из OpenStreetMap, если она есть. */
+    val openingHours: String? = null,
+    /** Открыто ли сейчас: true/false по часам работы, null — часов нет или они сложные. */
+    val openNow: Boolean? = null,
 ) {
     /** Название, а если его нет — адрес: «Аптека Вита», «улица Ленина, 5». */
     val title: String get() = name.trim().ifEmpty { address.trim() }
@@ -30,15 +34,10 @@ enum class PlaceKind(
     val question: String?,
     val byCar: Boolean = false,
     val osm: String = search,
-    /** «Совсем рядом» для этого вида: у аптек порог меньше — в открытой карте их часто нет. */
-    val nearMeters: Int? = null,
 ) {
     FOOD("кафе", "Посидеть в кафе, поесть в ресторане или быстро перекусить? Можно назвать кухню: пицца, суши, бургеры, кофе.", osm = "кафе"),
     COFFEE("кофейня", null, osm = "кафе"),
-        // Аптека на первом этаже жилого дома или внутри торгового центра в открытой карте часто
-    // не отмечена, зато есть у карт. Поэтому «рядом» для аптеки — это сотня метров: если открытая
-    // карта нашла аптеку дальше, доверяем картам — у них справочник полнее.
-    PHARMACY("аптека", null, nearMeters = 120),
+    PHARMACY("аптека", null),
     CLOTHES("магазин одежды", null),
     MALL("торговый центр", null, osm = "молл"),
     GROCERY("супермаркет", null),
@@ -245,6 +244,24 @@ object Places {
         }
         return listOfNotNull(first, spoken).map { it.trim() }.filter { it.isNotEmpty() }.distinct()
     }
+
+    /**
+     * Порядок для выбора места: сначала открытые сейчас, потом с неизвестными часами,
+     * затем закрытые; внутри группы — от ближнего к дальнему. Дубликаты одной точки убираем.
+     */
+    fun nearestFirst(list: List<PlaceCandidate>): List<PlaceCandidate> =
+        list.distinctBy { "%.5f,%.5f".format(java.util.Locale.US, it.lat, it.lon) }
+            .sortedWith(
+                compareBy<PlaceCandidate>(
+                    { when (it.openNow) { true -> 0; null -> 1; false -> 2 } },
+                    { it.meters ?: Int.MAX_VALUE },
+                ),
+            )
+
+    /** Только по расстоянию: для точного адреса важнее номер дома, а не часы соседнего здания. */
+    fun closestFirst(list: List<PlaceCandidate>): List<PlaceCandidate> =
+        list.distinctBy { "%.5f,%.5f".format(java.util.Locale.US, it.lat, it.lon) }
+            .sortedBy { it.meters ?: Int.MAX_VALUE }
 
     /** Расстояние словами: «350 метров отсюда», «2,4 км отсюда»; пусто — расстояния не знаем. */
     fun distance(meters: Int?): String = when {

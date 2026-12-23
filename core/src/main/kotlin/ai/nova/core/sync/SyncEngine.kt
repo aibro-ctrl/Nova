@@ -93,11 +93,14 @@ class SyncEngine(
         val account = userId()
         if (account != null) {
             val known = local.cursor(ACCOUNT_KEY)
-            if (known != null && known != account) {
+            // Старые сборки не писали метку аккаунта, но уже имели курсоры синхронизации: значит,
+            // локальные записи пришли из другого аккаунта. Без очистки они упирались в RLS при отправке.
+            val legacyAccountData = known == null && local.syncTables.any { local.cursor(it.syncKey) != null }
+            if ((known != null && known != account) || legacyAccountData) {
                 Logger.w(TAG, "Вход в другой аккаунт: локальные данные прежнего аккаунта удалены")
                 local.wipe()
             }
-            if (known != account) local.setCursor(ACCOUNT_KEY, account)
+            if (known != account || legacyAccountData) local.setCursor(ACCOUNT_KEY, account)
         }
         // Строки здоровья, осевшие в заметках от старых сборок, убираем до обмена: иначе они
         // путешествуют между устройствами и остаются в списке заметок навсегда.
@@ -222,9 +225,39 @@ class SyncEngine(
     private suspend fun push(table: SyncableTable): Int {
         val dirty = table.dirtyRows()
         if (dirty.isEmpty()) return 0
-        remote.upsert(table.remoteTable, dirty.map { it.payload })
+        try {
+            remote.upsert(table.remoteTable, dirty.map { it.payload })
+        } catch (e: RemoteException.Http) {
+            if (!e.isRls()) throw e
+            // Одна строка из прежнего аккаунта блокировала всю таблицу. Отправляем по одной:
+            // чужие строки скрываем локально, остальные доезжают до сервера.
+            Logger.w(TAG, "${table.remoteTable}: RLS отклонил пакет — отправляю строки по одной")
+            return pushSkippingForeign(table, dirty)
+        }
         dirty.forEach { table.markSynced(it.id, it.updatedAt) }
         return dirty.size
+    }
+
+    private suspend fun pushSkippingForeign(table: SyncableTable, rows: List<SyncRow>): Int {
+        var pushed = 0
+        for (row in rows) {
+            try {
+                remote.upsert(table.remoteTable, listOf(row.payload))
+                table.markSynced(row.id, row.updatedAt)
+                pushed++
+            } catch (e: RemoteException.Http) {
+                if (!e.isRls()) throw e
+                Logger.w(TAG, "Строка ${row.id} в ${table.remoteTable} принадлежит другому аккаунту — скрываю локально")
+                val hidden = JsonObject(row.payload + ("deleted" to JsonPrimitive(true)))
+                table.write(hidden, dirty = false, syncedUpdatedAt = row.updatedAt, expectedLocalUpdatedAt = null, guard = false)
+            }
+        }
+        return pushed
+    }
+
+    private fun RemoteException.Http.isRls(): Boolean {
+        val text = message.orEmpty()
+        return text.contains("row-level security", ignoreCase = true) || text.contains("row level security", ignoreCase = true)
     }
 
     private suspend fun syncProfile() {

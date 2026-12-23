@@ -455,6 +455,7 @@ private fun NovaRoot(c: AppContainer, listenRequest: MutableStateFlow<Int>, open
     // Выбранные разделы внутри вкладок — общие, чтобы главная могла открыть, например, «Напоминания».
     val recordsSegment = rememberSaveable { mutableIntStateOf(0) }
     val plansSegment = rememberSaveable { mutableIntStateOf(0) }
+    var pendingWatchId by remember { mutableStateOf<String?>(null) }
 
     val request by listenRequest.collectAsStateWithLifecycle()
     LaunchedEffect(request) {
@@ -498,11 +499,9 @@ private fun NovaRoot(c: AppContainer, listenRequest: MutableStateFlow<Int>, open
     LaunchedEffect(watchRequest) {
         val id = watchRequest ?: return@LaunchedEffect
         openWatchRequest.value = null
-        nav.showRoot(Tab.SETTINGS)
-        nav.open(
-            if (id.isBlank()) SettingsPage.WATCHES.route else "${SettingsPage.WATCHES.route}/$id",
-            Tab.SETTINGS,
-        )
+        pendingWatchId = id
+        plansSegment.intValue = 3
+        nav.showRoot(Tab.PLANS)
     }
     val backupRequest by openBackupRequest.collectAsStateWithLifecycle()
     LaunchedEffect(backupRequest) {
@@ -555,7 +554,8 @@ private fun NovaRoot(c: AppContainer, listenRequest: MutableStateFlow<Int>, open
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
                         Box(Modifier.fillMaxHeight().widthIn(max = 720.dp).fillMaxWidth()) {
                             Screen(c, nav, tab, innerRoute, listen, recordsSegment.intValue, { recordsSegment.intValue = it },
-                                plansSegment.intValue, { plansSegment.intValue = it }, onOpenAuth = { showAuth = true })
+                                plansSegment.intValue, { plansSegment.intValue = it }, pendingWatchId, { pendingWatchId = null },
+                                onOpenAuth = { showAuth = true })
                         }
                     }
                 }
@@ -575,6 +575,8 @@ private fun Screen(
     setRecordsSegment: (Int) -> Unit,
     plansSegment: Int,
     setPlansSegment: (Int) -> Unit,
+    pendingWatchId: String?,
+    onWatchOpened: () -> Unit,
     onOpenAuth: () -> Unit,
 ) {
     val back: () -> Unit = { nav.back() }
@@ -612,7 +614,7 @@ private fun Screen(
             else -> RecordsScreen(c, recordsSegment, setRecordsSegment, openHistory = { nav.open("history") })
         }
         Tab.HEALTH -> HealthScreen(c, assistantName.assistantName, openSettings = { nav.open(SettingsPage.HEALTH.route, Tab.SETTINGS) })
-        Tab.PLANS -> PlansScreen(c, plansSegment, setPlansSegment)
+        Tab.PLANS -> PlansScreen(c, plansSegment, setPlansSegment, initialWatchId = pendingWatchId, onWatchOpened = onWatchOpened)
         // Колокольчик на экране расходов ведёт в «Настройки → Действия»: там теперь выбор трат из уведомлений.
         Tab.EXPENSES -> ExpensesScreen(c, openActions = { nav.open(SettingsPage.ACTIONS.route, Tab.SETTINGS) })
         Tab.SETTINGS -> {
@@ -621,10 +623,8 @@ private fun Screen(
             if (provider != null) {
                 ai.nova.app.ui.screens.ProviderScreen(c, provider, back)
             } else {
-                val watchRoute = route?.takeIf { it == SettingsPage.WATCHES.route || it.startsWith(SettingsPage.WATCHES.route + "/") }
-                val page = if (watchRoute != null) SettingsPage.WATCHES else route?.let { r -> SettingsPage.entries.firstOrNull { it.route == r } }
-                val watchId = watchRoute?.removePrefix(SettingsPage.WATCHES.route)?.trimStart('/')?.ifBlank { null }
-                SettingsScreen(c, page, open = { p -> nav.open(p.route) }, openRoute = { nav.open(it) }, onBack = back, onOpenAuth = onOpenAuth, watchId = watchId)
+                val page = route?.let { r -> SettingsPage.entries.firstOrNull { it.route == r } }
+                SettingsScreen(c, page, open = { p -> nav.open(p.route) }, openRoute = { nav.open(it) }, onBack = back, onOpenAuth = onOpenAuth)
             }
         }
     }

@@ -4,6 +4,7 @@ import ai.nova.core.skills.SkillHost
 import ai.nova.core.util.Logger
 import ai.nova.core.util.TimeSource
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withTimeoutOrNull
 import java.time.Instant
 
 /**
@@ -36,49 +37,50 @@ data class ProductWatch(
         priceTo?.let { append(" не дороже ").append(ShoppingProduct.formatMoney(it)).append(" ₽") }
     }
 
+    /** Категория запроса: у старых отслеживаний колонка пустая — определяем по словам. */
+    fun effectiveCategory(): ShoppingCategory =
+        if (category != ShoppingCategory.OTHER) category else ShoppingIntent.category(text) ?: ShoppingCategory.OTHER
+
+    /** Бренд запроса: у старых отслеживаний его не сохраняли — берём из текста. */
+    fun effectiveBrand(): String? = brand?.trim()?.takeIf { it.isNotEmpty() } ?: ShoppingIntent.brand(text)
+
     /** Запрос для площадок: те же условия, с которыми человек искал товар. */
     fun searchQuery(): ShoppingQuery = ShoppingQuery(
         text = text,
-        category = category,
-        brand = brand,
+        category = effectiveCategory(),
+        brand = effectiveBrand(),
         priceTo = priceTo,
         marketplaces = marketplaces,
         minRating = minRating,
     )
 
+    /** Несколько формулировок для площадок: «часы Samsung» ищется и как «Samsung Galaxy Watch», и как «смарт-часы Samsung». */
+    fun searchQueries(): List<ShoppingQuery> {
+        val base = searchQuery()
+        val variants = LinkedHashSet<String>()
+        base.searchText().takeIf { it.isNotBlank() }?.let(variants::add)
+        if (ProductRelevance.wantsWatch(text)) {
+            val brand = effectiveBrand()?.let(ProductRelevance::canonicalBrand)
+            if (!brand.isNullOrBlank()) {
+                if (brand.equals("Samsung", ignoreCase = true)) variants += "Samsung Galaxy Watch"
+                variants += "$brand смарт-часы"
+                variants += "наручные часы $brand"
+            } else {
+                variants += "смарт-часы"
+                variants += "наручные часы"
+            }
+        }
+        return variants.map { t ->
+            if (t == base.searchText()) base
+            else base.copy(text = t, brand = null)
+        }.distinctBy { it.searchText().lowercase() }
+    }
+
     /**
-     * Подходит ли товар под отслеживание. Это не только цена: проверяем бренд, рейтинг
-     * и отсекаем аксессуары, если человек просил не их.
+     * Подходит ли товар под отслеживание. Отсекаем не только цену, рейтинг и чужой бренд,
+     * но и аксессуары/услуги/запчасти, а для часов — товары другой категории вроде телефона или планшета.
      */
-    fun matches(product: ShoppingProduct): Boolean {
-        if (priceTo != null && (product.price == null || product.price > priceTo)) return false
-        if (minRating != null && product.rating != null && product.rating < minRating) return false
-        if (!brand.isNullOrBlank() && !mentionsBrand(product, brand)) return false
-        if (category == ShoppingCategory.TECH && !asksAccessory() && isAccessory(product.title)) return false
-        return true
-    }
-
-    private fun mentionsBrand(product: ShoppingProduct, brand: String): Boolean {
-        val hay = normalize(product.title + " " + product.brand.orEmpty())
-        val b = normalize(brand)
-        val aliases = BRAND_ALIASES[b]
-            ?: BRAND_ALIASES.entries.firstOrNull { b in it.value }?.value
-            ?: listOf(b)
-        return aliases.any { it.isNotBlank() && it in hay }
-    }
-
-    private fun asksAccessory(): Boolean {
-        val t = normalize(text)
-        return ACCESSORY_WORDS.any { it in t }
-    }
-
-    private fun isAccessory(title: String): Boolean {
-        val t = normalize(title)
-        if (ACCESSORY_WORDS.none { it in t }) return false
-        // Чехол/плёнка на саму технику — аксессуар; чехол как самостоятельный товар («чехол для телефона»)
-        // человек получит, только если категория отслеживания не техника или слово есть в запросе.
-        return true
-    }
+    fun matches(product: ShoppingProduct): Boolean = ProductRelevance.matches(this, product)
 
     companion object {
         /** Сколько показанных товаров помнить: больше не нужно, а список не должен расти бесконечно. */
@@ -93,24 +95,151 @@ data class ProductWatch(
             "watch:" + text.lowercase().replace('ё', 'е').replace(Regex("""[^\p{L}\d]+"""), "-").trim('-') +
                 (priceTo?.let { "-$it" } ?: "")
 
-        private fun normalize(s: String): String = s.lowercase().replace('ё', 'е').replace(Regex("""\s+"""), " ").trim()
+        internal fun normalize(s: String): String = s.lowercase().replace('ё', 'е').replace(Regex("""\s+"""), " ").trim()
 
-        /** Слова-аксессуары: в названии они означают «для часов», а не сами часы. */
-        private val ACCESSORY_WORDS = listOf(
-            "пленк", "плёнк", "защитн", "чехол", "чехл", "ремешок", "ремешк", "браслет", "кабель", "зарядк",
-            "адаптер", "подставк", "док-станц", "докстанци", "кейс", "сумк", "стекл", "набор для чистки",
-            "переходник", "держател", "креплени", "накладк", "бампер", "обложк",
+        internal val ACCESSORY_WORDS = listOf(
+            "пленк", "защитн", "чехол", "чехл", "ремеш", "браслет", "кабель", "зарядк", "зарядн", "адаптер",
+            "блок питани", "подставк", "док-станц", "докстанци", "кейс", "сумк", "стекло для", "защитное стекло",
+            "набор для чистки", "переходник", "держател", "креплени", "накладк", "бампер", "обложк", "крышк",
+            "шлейф", "разъем", "разъём", "запчаст", "комплектующ", "аксессуар", "инструкц", "руководств",
+            "документац", "ремонт", "замен", "услуг", "наклейк", "стикер", "органайзер", "корпус для",
+            "корпус часов", "дисплей для", "аккумулятор для", "батарея для",
         )
 
-        private val BRAND_ALIASES = mapOf(
+        internal val BRAND_ALIASES = mapOf(
             "samsung" to listOf("samsung", "самсунг", "galaxy", "галакси"),
-            "apple" to listOf("apple", "эпл", "iphone", "айфон", "ipad", "айпад", "watch"),
-            "xiaomi" to listOf("xiaomi", "сяоми", "redmi", "poсo", "poco"),
+            "apple" to listOf("apple", "эпл", "iphone", "айфон", "ipad", "айпад", "apple watch", "macbook", "airpods"),
+            "xiaomi" to listOf("xiaomi", "сяоми", "redmi", "poco", "поко"),
             "huawei" to listOf("huawei", "хуавей"),
             "honor" to listOf("honor", "хонор"),
             "sony" to listOf("sony", "сони"),
             "dyson" to listOf("dyson", "дайсон"),
+            "realme" to listOf("realme", "реалми"),
+            "oppo" to listOf("oppo", "оппо"),
+            "vivo" to listOf("vivo", "виво"),
+            "oneplus" to listOf("oneplus", "one plus", "ванплас"),
+            "garmin" to listOf("garmin", "гармин"),
+            "amazfit" to listOf("amazfit", "амазфит"),
         )
+    }
+}
+
+/**
+ * Строгая проверка товара под запрос отслеживания.
+ *
+ * Главный принцип: лучше не показать ничего, чем показать плёнку, чехол или ремешок вместо часов.
+ * Аксессуары и услуги отсекаются, если человек не просил именно их; ссылка обязана вести на карточку,
+ * а не на выдачу поиска; для часов в названии должен быть сам товар, а не похожий по слову телефон.
+ */
+internal object ProductRelevance {
+
+    fun matches(watch: ProductWatch, product: ShoppingProduct): Boolean {
+        if (product.title.isBlank()) return false
+        if (product.available == false) return false
+        if (watch.priceTo != null && (product.price == null || product.price > watch.priceTo)) return false
+        if (watch.minRating != null && product.rating != null && product.rating < watch.minRating) return false
+        if (!isDirectProductUrl(product)) return false
+
+        val brand = watch.effectiveBrand()
+        if (!brand.isNullOrBlank() && !mentionsBrand(product, brand)) return false
+
+        val title = ProductWatch.normalize(product.title + " " + product.brand.orEmpty())
+        val asksAccessory = asksAccessory(watch.text)
+        if (!asksAccessory && isAccessoryOrService(title)) return false
+        if (wantsWatch(watch.text) && !containsWatch(title)) return false
+        // Запрос «телефон Samsung» не должен приносить часы, и наоборот — категория обязана совпадать.
+        val category = watch.effectiveCategory()
+        if (category != ShoppingCategory.OTHER &&
+            (category == ShoppingCategory.TECH || wantsWatch(watch.text)) &&
+            !ShoppingIntent.mentionsCategory(product.title, category) &&
+            !containsWatch(title)
+        ) return false
+        return true
+    }
+
+    fun wantsWatch(text: String): Boolean {
+        val t = ProductWatch.normalize(text)
+        return Regex("""(?:^|[^\p{L}])(?:час(?:ы|ов|ами|ах|ам|о|и)?|смарт[\s-]?час\w*|smart[\s-]?watch|watch)(?=$|[^\p{L}])""")
+            .containsMatchIn(t)
+    }
+
+    private fun containsWatch(title: String): Boolean =
+        Regex("""(?:^|[^\p{L}])(?:час(?:ы|ов|ами|ах|ам|о|и)?|смарт[\s-]?час\w*|smart[\s-]?watch|watch)(?=$|[^\p{L}])""")
+            .containsMatchIn(title)
+
+    private fun asksAccessory(text: String): Boolean {
+        val t = ProductWatch.normalize(text)
+        return ProductWatch.ACCESSORY_WORDS.any { it in t } || "аксессуар" in t || "запчаст" in t
+    }
+
+    private fun isAccessoryOrService(title: String): Boolean =
+        ProductWatch.ACCESSORY_WORDS.any { it in title }
+
+    private fun mentionsBrand(product: ShoppingProduct, brand: String): Boolean {
+        val hay = ProductWatch.normalize(product.title + " " + product.brand.orEmpty())
+        val b = ProductWatch.normalize(brand)
+        val aliases = ProductWatch.BRAND_ALIASES[b]
+            ?: ProductWatch.BRAND_ALIASES.entries.firstOrNull { b in it.value }?.value
+            ?: listOf(b)
+        return aliases.any { it.isNotBlank() && it in hay }
+    }
+
+    fun canonicalBrand(brand: String): String {
+        val b = ProductWatch.normalize(brand)
+        return when {
+            b in setOf("samsung", "самсунг", "galaxy", "галакси") -> "Samsung"
+            b in setOf("apple", "эпл", "iphone", "айфон", "ipad", "айпад") -> "Apple"
+            b in setOf("xiaomi", "сяоми", "redmi", "poco") -> "Xiaomi"
+            b in setOf("huawei", "хуавей") -> "Huawei"
+            b in setOf("honor", "хонор") -> "Honor"
+            else -> brand.trim().replaceFirstChar { it.uppercase() }
+        }
+    }
+
+    /** Ссылка должна вести на конкретную карточку товара, а не на поиск или главную площадки. */
+    fun isDirectProductUrl(product: ShoppingProduct): Boolean {
+        val url = product.url.trim()
+        if (!url.startsWith("http://") && !url.startsWith("https://")) return false
+        val lower = url.lowercase()
+        if (!lower.contains(product.marketplace.host)) return false
+        if (Regex("""/(?:search|all)(?:[/?#]|$)|[?&](?:q|text|search|query)=""", RegexOption.IGNORE_CASE).containsMatchIn(lower)) return false
+        return when (product.marketplace) {
+            Marketplace.WB -> Regex("""/catalog/\d+/""", RegexOption.IGNORE_CASE).containsMatchIn(lower)
+            Marketplace.OZON -> Regex("""/product/""", RegexOption.IGNORE_CASE).containsMatchIn(lower)
+            Marketplace.AVITO -> Regex("""/items/|_\d{6,}""", RegexOption.IGNORE_CASE).containsMatchIn(lower)
+        }
+    }
+}
+
+/** Поиск по отслеживанию: пробует несколько формулировок и оставляет только подходящие карточки. */
+internal object ProductWatchSearch {
+    private const val TAG = "ProductWatch"
+    private const val GOOD_ENOUGH = 5
+    /** Хотя бы две формулировки, даже если первая уже что-то нашла: так подборка полнее. */
+    private const val MIN_QUERIES = 2
+    private const val QUERY_TIMEOUT_MS = 45_000L
+
+    suspend fun find(host: SkillHost, watch: ProductWatch, limit: Int = ProductWatch.HIT_LIMIT): List<ShoppingProduct> {
+        val all = LinkedHashMap<String, ShoppingProduct>()
+        val queries = watch.searchQueries()
+        for ((index, query) in queries.withIndex()) {
+            val result = try {
+                withTimeoutOrNull(QUERY_TIMEOUT_MS) { host.searchProducts(query) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Logger.w(TAG, "Поиск «${query.searchText()}» не удался", e)
+                null
+            }
+            result?.products.orEmpty().filter { watch.matches(it) }.forEach { all.putIfAbsent(ProductWatch.key(it), it) }
+            val ranked = ShoppingRanking.best(
+                all.values.distinctBy { p -> Triple(p.marketplace, ProductWatch.normalize(p.title), p.price) },
+                watch.searchQuery(),
+                limit = limit,
+            )
+            if ((index + 1 >= MIN_QUERIES && ranked.size >= GOOD_ENOUGH) || index == queries.lastIndex) return ranked
+        }
+        return emptyList()
     }
 }
 
@@ -129,6 +258,21 @@ data class ProductWatchHit(
     val foundAt: Instant,
 ) {
     fun marketplaceTitle(): String = Marketplace.entries.firstOrNull { it.id == marketplace }?.title ?: marketplace
+
+    /** Старые находки тоже проверяем: плёнки и чехлы, сохранённые до строгого фильтра, не показываем. */
+    fun isRelevantFor(watch: ProductWatch): Boolean {
+        val market = Marketplace.entries.firstOrNull { it.id == marketplace } ?: return false
+        val product = ShoppingProduct(
+            id = productId,
+            marketplace = market,
+            title = title,
+            price = price,
+            rating = rating,
+            imageUrl = imageUrl,
+            url = url,
+        )
+        return watch.matches(product)
+    }
 }
 
 /** Хранилище отслеживаний: своё на каждом устройстве. */
@@ -281,15 +425,11 @@ class ProductWatchRunner(
     }
 
     private suspend fun checkOne(watch: ProductWatch, limit: Int): Found {
-        val query = watch.searchQuery()
-        val result = host.searchProducts(query)
-        // Сначала отсеиваем чужие товары, аксессуары и лишнее по цене/бренду, потом ранжируем как обычный поиск.
-        val relevant = ShoppingRanking.best(result.products.filter { watch.matches(it) }, query, limit = HIT_LIMIT)
+        val relevant = ProductWatchSearch.find(host, watch, limit = HIT_LIMIT)
         val history = store.hits(watch.id).associateBy { it.productId }
         val fresh = relevant
             .distinctBy { ProductWatch.key(it) }
             .filter { ProductWatch.key(it) !in watch.seen }
-            .sortedWith(compareBy({ it.price ?: Int.MAX_VALUE }, { -(it.rating ?: 0.0) }))
             .take(limit)
         val drops = relevant.filter { p ->
             val old = history[p.id]?.price

@@ -1,0 +1,187 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Мастер установки Нова в общем стиле приложения (Quiet Utility): тёплая бумага, чернила,
+  один бирюзовый акцент, тонкие линии и никаких стандартных синих полос WiX.
+
+  Файл заменяет ui.wixobj, который jpackage собирает из своего ui.wxf: приложение, ярлыки,
+  реестр и обновление поверх остаются штатными, меняются только окна. Картинки рисует
+  scripts/make-windows-installer-art.py; путь к ним передаётся переменной NovaArtDir.
+  Здесь только латиница: русские строки лежат в ru-ru.wxl (кодировка 1251).
+-->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi"
+     xmlns:util="http://schemas.microsoft.com/wix/UtilExtension">
+  <Fragment>
+    <!-- Запуск Новы после установки: WixShellExec из WixUtilExtension открывает exe как ярлык. -->
+    <CustomAction Id="LaunchNova" BinaryKey="WixCA" DllEntry="WixShellExec"
+                  Execute="immediate" Impersonate="yes" Return="check" />
+
+    <UI Id="JpUI">
+      <TextStyle Id="WixUI_Font_Normal" FaceName="Segoe UI" Size="9" />
+      <TextStyle Id="WixUI_Font_Bigger" FaceName="Segoe UI" Size="12" />
+      <TextStyle Id="WixUI_Font_Title" FaceName="Segoe UI" Size="9" Bold="yes" />
+      <TextStyle Id="NovaFontSmall" FaceName="Segoe UI" Size="8" Red="111" Green="107" Blue="100" />
+
+      <Property Id="DefaultUIFont" Value="WixUI_Font_Normal" />
+      <Property Id="WIXUI_INSTALLDIR" Value="INSTALLDIR" />
+      <Property Id="NOVA_IS_INSTALL" Value="0" />
+      <Property Id="NOVA_LAUNCH" Value="1" />
+      <Property Id="WixShellExecTarget" Value="[INSTALLDIR]Nova.exe" />
+      <Property Id="ARPNOMODIFY" Value="1" />
+
+      <Binary Id="NovaInstallWelcomeBmp" SourceFile="$(var.NovaArtDir)\nova-welcome.bmp" />
+      <Binary Id="NovaInstallBrowseBmp" SourceFile="$(var.NovaArtDir)\nova-browse.bmp" />
+      <Binary Id="NovaInstallProgressBmp" SourceFile="$(var.NovaArtDir)\nova-progress.bmp" />
+      <Binary Id="NovaInstallExitBmp" SourceFile="$(var.NovaArtDir)\nova-exit-install.bmp" />
+      <Binary Id="NovaInstallDoneBmp" SourceFile="$(var.NovaArtDir)\nova-exit-done.bmp" />
+      <Binary Id="NovaInstallMaintenanceBmp" SourceFile="$(var.NovaArtDir)\nova-maintenance.bmp" />
+
+      <DialogRef Id="CancelDlg" />
+      <DialogRef Id="ErrorDlg" />
+      <DialogRef Id="FatalError" />
+      <DialogRef Id="FilesInUse" />
+      <DialogRef Id="MsiRMFilesInUse" />
+      <DialogRef Id="InvalidDirDlg" />
+      <DialogRef Id="OutOfDiskDlg" />
+      <DialogRef Id="OutOfRbDiskDlg" />
+      <DialogRef Id="UserExit" />
+
+      <!-- Первый экран: выбор папки и сразу установка, без лишних «Далее». -->
+      <Dialog Id="NovaWelcomeDlg" Width="440" Height="290" Title="!(loc.NovaWindowTitle)" NoMinimize="yes">
+        <Control Id="Background" Type="Bitmap" X="0" Y="0" Width="440" Height="290"
+                 TabSkip="no" Text="NovaInstallWelcomeBmp" />
+        <Control Id="Version" Type="Text" X="316" Y="42" Width="112" Height="14"
+                 Transparent="yes" NoPrefix="yes" Text="!(loc.NovaVersionLabel)" />
+        <Control Id="Folder" Type="PathEdit" X="33" Y="160" Width="318" Height="18"
+                 Property="WIXUI_INSTALLDIR" Indirect="yes" />
+        <Control Id="ChangeFolder" Type="PushButton" X="359" Y="160" Width="48" Height="18"
+                 Text="!(loc.NovaChangeFolderButton)">
+          <Publish Property="_BrowseProperty" Value="[WIXUI_INSTALLDIR]" Order="1">1</Publish>
+          <Publish Event="SpawnDialog" Value="NovaBrowseDlg" Order="2">1</Publish>
+        </Control>
+        <Control Id="Cancel" Type="PushButton" X="28" Y="260" Width="68" Height="18"
+                 Cancel="yes" Text="!(loc.NovaCancelButton)">
+          <Publish Event="SpawnDialog" Value="CancelDlg">1</Publish>
+        </Control>
+        <Control Id="Install" Type="PushButton" X="334" Y="260" Width="80" Height="18"
+                 Default="yes" Text="!(loc.NovaInstallButton)">
+          <Publish Property="NOVA_IS_INSTALL" Value="1" Order="1">1</Publish>
+          <Publish Event="SetTargetPath" Value="[WIXUI_INSTALLDIR]" Order="2">1</Publish>
+          <Publish Event="DoAction" Value="WixUIValidatePath" Order="3">NOT WIXUI_DONTVALIDATEPATH</Publish>
+          <Publish Event="SpawnDialog" Value="InvalidDirDlg" Order="4">NOT WIXUI_DONTVALIDATEPATH AND WIXUI_INSTALLDIR_VALID&lt;&gt;"1"</Publish>
+          <Publish Event="EndDialog" Value="Return" Order="5">WIXUI_DONTVALIDATEPATH OR WIXUI_INSTALLDIR_VALID="1"</Publish>
+        </Control>
+      </Dialog>
+
+      <!-- Выбор папки: тот же DirectoryList, что в стандартном мастере, но в нашем оформлении. -->
+      <Dialog Id="NovaBrowseDlg" Width="440" Height="290" Title="!(loc.NovaBrowseWindowTitle)" NoMinimize="yes">
+        <Control Id="Background" Type="Bitmap" X="0" Y="0" Width="440" Height="290"
+                 TabSkip="no" Text="NovaInstallBrowseBmp" />
+        <Control Id="DirectoryCombo" Type="DirectoryCombo" X="33" Y="154" Width="324" Height="18"
+                 Property="_BrowseProperty" Indirect="yes" Fixed="yes" Remote="yes">
+          <Subscribe Event="IgnoreChange" Attribute="IgnoreChange" />
+        </Control>
+        <Control Id="Up" Type="PushButton" X="365" Y="154" Width="19" Height="19"
+                 ToolTip="!(loc.NovaBrowseUpTooltip)" Icon="yes" FixedSize="yes" IconSize="16"
+                 Text="WixUI_Bmp_Up">
+          <Publish Event="DirectoryListUp" Value="0">1</Publish>
+        </Control>
+        <Control Id="NewFolder" Type="PushButton" X="388" Y="154" Width="19" Height="19"
+                 ToolTip="!(loc.NovaBrowseNewFolderTooltip)" Icon="yes" FixedSize="yes" IconSize="16"
+                 Text="WixUI_Bmp_New">
+          <Publish Event="DirectoryListNew" Value="0">1</Publish>
+        </Control>
+        <Control Id="DirectoryList" Type="DirectoryList" X="33" Y="174" Width="374" Height="36"
+                 Property="_BrowseProperty" Indirect="yes" Sunken="yes" TabSkip="no" />
+        <Control Id="Path" Type="PathEdit" X="33" Y="224" Width="374" Height="17"
+                 Property="_BrowseProperty" Indirect="yes" />
+        <Control Id="Cancel" Type="PushButton" X="28" Y="260" Width="68" Height="18"
+                 Cancel="yes" Text="!(loc.NovaCancelButton)">
+          <Publish Event="Reset" Value="0">1</Publish>
+          <Publish Event="EndDialog" Value="Return">1</Publish>
+        </Control>
+        <Control Id="Ok" Type="PushButton" X="334" Y="260" Width="80" Height="18"
+                 Default="yes" Text="!(loc.NovaOkButton)">
+          <Publish Event="SetTargetPath" Value="[_BrowseProperty]">1</Publish>
+          <Publish Event="EndDialog" Value="Return">1</Publish>
+        </Control>
+      </Dialog>
+
+      <!-- Ход установки. -->
+      <Dialog Id="NovaProgressDlg" Width="440" Height="290" Title="!(loc.NovaProgressWindowTitle)"
+              Modeless="yes" NoMinimize="yes">
+        <Control Id="Background" Type="Bitmap" X="0" Y="0" Width="440" Height="290"
+                 TabSkip="no" Text="NovaInstallProgressBmp" />
+        <Control Id="ActionText" Type="Text" X="33" Y="146" Width="374" Height="14"
+                 Transparent="yes" NoPrefix="yes" Text="!(loc.NovaProgressBarText)">
+          <Subscribe Event="ActionText" Attribute="Text" />
+        </Control>
+        <Control Id="ProgressBar" Type="ProgressBar" X="33" Y="168" Width="374" Height="12"
+                 ProgressBlocks="yes" Text="!(loc.NovaProgressBarText)">
+          <Subscribe Event="SetProgress" Attribute="Progress" />
+        </Control>
+        <Control Id="Cancel" Type="PushButton" X="28" Y="260" Width="68" Height="18"
+                 Default="yes" Cancel="yes" Text="!(loc.NovaCancelButton)">
+          <Publish Event="SpawnDialog" Value="CancelDlg">1</Publish>
+        </Control>
+      </Dialog>
+
+      <!-- Финал: для установки — своя картинка и галочка «Запустить Нову», для удаления/починки — нейтральная. -->
+      <Dialog Id="NovaExitDlg" Width="440" Height="290" Title="!(loc.NovaExitWindowTitle)" NoMinimize="yes">
+        <Control Id="InstallBackground" Type="Bitmap" X="0" Y="0" Width="440" Height="290"
+                 TabSkip="no" Text="NovaInstallExitBmp">
+          <Condition Action="show">NOVA_IS_INSTALL = "1"</Condition>
+          <Condition Action="hide">NOVA_IS_INSTALL &lt;&gt; "1"</Condition>
+        </Control>
+        <Control Id="DoneBackground" Type="Bitmap" X="0" Y="0" Width="440" Height="290"
+                 TabSkip="no" Hidden="yes" Text="NovaInstallDoneBmp">
+          <Condition Action="show">NOVA_IS_INSTALL &lt;&gt; "1"</Condition>
+          <Condition Action="hide">NOVA_IS_INSTALL = "1"</Condition>
+        </Control>
+        <Control Id="Launch" Type="CheckBox" X="33" Y="158" Width="250" Height="16"
+                 Hidden="yes" CheckBoxValue="1" Property="NOVA_LAUNCH" Text="!(loc.NovaLaunchCheckbox)">
+          <Condition Action="show">NOVA_IS_INSTALL = "1"</Condition>
+          <Condition Action="hide">NOVA_IS_INSTALL &lt;&gt; "1"</Condition>
+        </Control>
+        <Control Id="Finish" Type="PushButton" X="334" Y="260" Width="80" Height="18"
+                 Default="yes" Cancel="yes" Text="!(loc.NovaFinishButton)">
+          <Publish Event="DoAction" Value="LaunchNova" Order="1">NOVA_IS_INSTALL = "1" AND NOVA_LAUNCH = "1"</Publish>
+          <Publish Event="EndDialog" Value="Return" Order="2">1</Publish>
+        </Control>
+      </Dialog>
+
+      <!-- Уже установлено: восстановить или удалить. -->
+      <Dialog Id="NovaMaintenanceDlg" Width="440" Height="290" Title="!(loc.NovaMaintenanceWindowTitle)" NoMinimize="yes">
+        <Control Id="Background" Type="Bitmap" X="0" Y="0" Width="440" Height="290"
+                 TabSkip="no" Text="NovaInstallMaintenanceBmp" />
+        <Control Id="Cancel" Type="PushButton" X="28" Y="260" Width="68" Height="18"
+                 Cancel="yes" Text="!(loc.NovaCancelButton)">
+          <Publish Event="SpawnDialog" Value="CancelDlg">1</Publish>
+        </Control>
+        <Control Id="Remove" Type="PushButton" X="246" Y="260" Width="78" Height="18"
+                 Text="!(loc.NovaRemoveButton)">
+          <Publish Event="Remove" Value="All" Order="1">1</Publish>
+          <Publish Event="EndDialog" Value="Return" Order="2">1</Publish>
+        </Control>
+        <Control Id="Repair" Type="PushButton" X="332" Y="260" Width="82" Height="18"
+                 Default="yes" Text="!(loc.NovaRepairButton)">
+          <Publish Event="ReinstallMode" Value="ecmus" Order="1">1</Publish>
+          <Publish Event="Reinstall" Value="All" Order="2">1</Publish>
+          <Publish Event="EndDialog" Value="Return" Order="3">1</Publish>
+        </Control>
+      </Dialog>
+
+      <AdminUISequence>
+        <Show Dialog="NovaExitDlg" OnExit="success" Overridable="yes" />
+      </AdminUISequence>
+
+      <InstallUISequence>
+        <Show Dialog="NovaWelcomeDlg" Before="NovaMaintenanceDlg" Overridable="yes">NOT Installed OR PATCH</Show>
+        <Show Dialog="NovaMaintenanceDlg" Before="NovaProgressDlg" Overridable="yes">Installed AND NOT PATCH</Show>
+        <Show Dialog="NovaProgressDlg" Before="ExecuteAction" Overridable="yes" />
+        <Show Dialog="NovaExitDlg" OnExit="success" Overridable="yes" />
+      </InstallUISequence>
+    </UI>
+
+    <UIRef Id="WixUI_Common" />
+  </Fragment>
+</Wix>

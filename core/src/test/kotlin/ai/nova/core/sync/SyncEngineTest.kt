@@ -409,4 +409,39 @@ class SyncEngineTest {
         override suspend fun applyRemote(profile: JsonObject) = Unit
         override suspend fun markSynced(updatedAt: Instant) { dirty = false }
     }
+
+    @Test fun legacyLocalDataFromAnotherAccountIsWipedBeforeFirstSync() = runTest {
+        val server = FakeSupabase()
+        val phone = device()
+        val old = phone.notes.create(NoteKind.NOTE, "Заметка старого аккаунта", "текст")
+        assertTrue(engine(phone, server.remoteFor("user-a")).sync().ok)
+
+        // Старая сборка не хранила метку аккаунта, но курсор таблицы уже был.
+        phone.db.syncStateQueries.deleteAll()
+        phone.setCursor("notes", Instant.parse("2026-09-25T09:00:00Z").toString())
+
+        val asB = SyncEngine(phone, server.remoteFor("user-b"), userId = { "user-b" }).sync()
+        assertTrue(asB.ok, "старые данные не должны давать RLS 403: ${asB.error}")
+        assertTrue(phone.notes.all().isEmpty(), "заметки прежнего аккаунта не остаются у нового")
+        assertEquals("user-a", (server.tables["notes"]!![old.id]!!["user_id"] as JsonPrimitive).content)
+    }
+
+    @Test fun foreignDirtyRowIsHiddenAndDoesNotBlockOtherNotes() = runTest {
+        val server = FakeSupabase()
+        val phone = device()
+        val foreign = phone.notes.create(NoteKind.NOTE, "Чужая заметка", "текст")
+        assertTrue(engine(phone, server.remoteFor("user-a")).sync().ok)
+
+        // Аккаунт уже помечен как новый, но в локальной базе осталась изменённая строка прежнего.
+        phone.notes.append(foreign.id, "правка")
+        phone.setCursor(SyncEngine.ACCOUNT_KEY, "user-b")
+        phone.notes.create(NoteKind.NOTE, "Своя заметка", "текст")
+        val report = SyncEngine(phone, server.remoteFor("user-b"), userId = { "user-b" }).sync()
+
+        assertTrue(report.ok, "RLS одной строки не должен ломать синхронизацию: ${report.error}")
+        assertEquals(listOf("Своя заметка"), phone.notes.all().map { it.title })
+        assertEquals(0, phone.pendingChanges(), "скрытая чужая строка не должна снова и снова отправляться")
+        assertEquals(2, server.tables["notes"]!!.size)
+        assertEquals("user-a", (server.tables["notes"]!![foreign.id]!!["user_id"] as JsonPrimitive).content)
+    }
 }

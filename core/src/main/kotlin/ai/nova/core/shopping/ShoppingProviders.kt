@@ -149,7 +149,23 @@ class OzonProvider : ShoppingProvider {
         MarketplaceResult(
             marketplace,
             status = IntegrationStatus.SEARCH_ONLY,
-            error = "каталог Ozon не отдаётся приложениям — открываю поиск в приложении Ozon",
+            error = "каталог Ozon не отдаётся приложениям — ищу карточки через сайт",
+        )
+}
+
+/**
+ * Авито: отдельного открытого каталога для приложений нет. Карточки объявлений ищем через
+ * страницу поиска или обычный интернет-поиск; ссылка ведёт на конкретное объявление.
+ */
+class AvitoProvider : ShoppingProvider {
+    override val marketplace = Marketplace.AVITO
+    override val status = IntegrationStatus.SEARCH_ONLY
+
+    override suspend fun search(query: ShoppingQuery, limit: Int): MarketplaceResult =
+        MarketplaceResult(
+            marketplace,
+            status = IntegrationStatus.SEARCH_ONLY,
+            error = "каталог Авито не отдаётся приложениям — ищу объявления через сайт",
         )
 }
 
@@ -159,7 +175,7 @@ class OzonProvider : ShoppingProvider {
  */
 class ShoppingSearchService(private val http: HttpClient?) {
 
-    private val providers: List<ShoppingProvider> = listOf(WildberriesProvider(http), OzonProvider())
+    private val providers: List<ShoppingProvider> = listOf(WildberriesProvider(http), OzonProvider(), AvitoProvider())
 
     suspend fun search(query: ShoppingQuery): ShoppingSearchResult {
         val wanted = providers.filter { query.marketplaces.isEmpty() || it.marketplace in query.marketplaces }

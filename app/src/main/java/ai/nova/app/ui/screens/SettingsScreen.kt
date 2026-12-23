@@ -101,7 +101,6 @@ enum class SettingsPage(val route: String, val title: String, val subtitle: Stri
     ROUTINES("settings/routines", "Сценарии", "Свои фразы-команды, разговор и сводки", Icons.Rounded.Bolt),
     ACTIONS("settings/actions", "Действия", "Ссылки, музыка, видео, Telegram и траты из уведомлений", Icons.AutoMirrored.Rounded.OpenInNew),
     HEALTH("settings/health", "Здоровье", "Шаги, сон, пульс: телефон, часы, Health Connect", Icons.Rounded.FavoriteBorder),
-    WATCHES("settings/watches", "Отслеживания", "Цены на товары и всё, что уже нашлось", Icons.Rounded.Notifications),
     ACCESS("settings/access", "Безопасность и разрешения", "Экран блокировки, вход по отпечатку, доступы", Icons.Rounded.Shield),
     ACCOUNT("settings/account", "Аккаунт", "Синхронизация между устройствами", Icons.Rounded.Cloud),
     SHEETS("settings/sheets", "Google Таблицы", "Напоминания и заметки в вашей таблице", Icons.Rounded.TableChart),
@@ -121,10 +120,8 @@ fun SettingsScreen(
     openRoute: (String) -> Unit,
     onBack: () -> Unit,
     onOpenAuth: () -> Unit,
-    watchId: String? = null,
 ) {
     when (page) {
-        SettingsPage.WATCHES -> WatchesPage(c, initialWatchId = watchId, onBack = onBack)
         null -> SettingsRoot(c, open)
         SettingsPage.PROFILE -> ProfilePage(c, onBack)
         SettingsPage.VOICE -> VoiceSpeechPage(c, onBack)

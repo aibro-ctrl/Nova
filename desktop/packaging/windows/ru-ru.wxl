@@ -1,9 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Русские строки установщика. jpackage добавляет каждый *.wxl из корня каталога, указанного в параметре
-  resource-dir, как файл локализации и просит WiX собрать культуру из атрибута Culture. Отсюда список
-  культур ru-ru и en-us: на русской Windows мастер установки идёт по-русски, на остальных остаётся английский.
-  Стандартные окна WiX (приветствие, выбор папки, ход установки) переводятся средствами WixUIExtension.
+  Русские строки установщика. Штатный мастер jpackage берёт тексты окон из WixUIExtension (ru-ru),
+  а наш мастер (nova-ui.wxs) — из этого файла. Кодировка 1251: так MSI хранит кириллицу без сюрпризов
+  на русской и английской Windows.
 -->
 <WixLocalization Culture="ru-ru" Codepage="1251" xmlns="http://schemas.microsoft.com/wix/2006/localization">
   <String Id="MainFeatureTitle">Основные компоненты</String>
@@ -23,4 +22,24 @@
 
   <String Id="ContextMenuCommandLabel">Открыть с помощью [ProductName]</String>
   <String Id="OsConditionMessage">[ProductName] [ProductVersion] не поддерживается этой версией Windows</String>
+
+  <!-- Окна нашего мастера (nova-ui.wxs). -->
+  <String Id="NovaWindowTitle">Установка Новы</String>
+  <String Id="NovaMaintenanceWindowTitle">Нова уже установлена</String>
+  <String Id="NovaExitWindowTitle">Нова</String>
+  <String Id="NovaBrowseWindowTitle">Выбор папки</String>
+  <String Id="NovaProgressWindowTitle">Установка Новы</String>
+
+  <String Id="NovaVersionLabel">{\NovaFontSmall}Версия [ProductVersion]</String>
+  <String Id="NovaInstallButton">Установить</String>
+  <String Id="NovaCancelButton">Отмена</String>
+  <String Id="NovaOkButton">ОК</String>
+  <String Id="NovaChangeFolderButton">Обзор…</String>
+  <String Id="NovaFinishButton">Готово</String>
+  <String Id="NovaRepairButton">Восстановить</String>
+  <String Id="NovaRemoveButton">Удалить</String>
+  <String Id="NovaLaunchCheckbox">Запустить Нову</String>
+  <String Id="NovaBrowseUpTooltip">На уровень вверх</String>
+  <String Id="NovaBrowseNewFolderTooltip">Новая папка</String>
+  <String Id="NovaProgressBarText">Ход установки</String>
 </WixLocalization>

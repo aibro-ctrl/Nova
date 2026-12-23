@@ -9,25 +9,28 @@ package ai.nova.core.shopping
 enum class Marketplace(val id: String, val title: String, val host: String) {
     OZON("ozon", "Ozon", "ozon.ru"),
     WB("wb", "Wildberries", "wildberries.ru"),
+    AVITO("avito", "Авито", "avito.ru"),
     ;
 
     /** Страница поиска в браузере или приложении: запасной путь, когда каталог не ответил. */
     fun searchUrl(encodedQuery: String): String = when (this) {
         OZON -> "https://www.ozon.ru/search/?text=$encodedQuery"
         WB -> "https://www.wildberries.ru/catalog/0/search.aspx?search=$encodedQuery"
+        AVITO -> "https://www.avito.ru/all?q=$encodedQuery"
     }
 
     companion object {
         /** Площадка по адресу ссылки: так одна и та же карточка открывается в своём приложении. */
         fun byUrl(url: String): Marketplace? = entries.firstOrNull { it.host in url }
 
-        /** «на озоне», «в вайлдберриз», «на вб» — по словам человека. */
+        /** «на озоне», «в вайлдберриз», «на вб», «на авито» — по словам человека. */
         fun of(text: String): Marketplace? {
             val t = " " + text.lowercase().trim() + " "
             return when {
                 "озон" in t || "ozon" in t -> OZON
                 "вайлдберриз" in t || "вайлдберри" in t || "wildberries" in t ||
                     " вб " in t -> WB
+                "авито" in t || "avito" in t -> AVITO
                 else -> null
             }
         }

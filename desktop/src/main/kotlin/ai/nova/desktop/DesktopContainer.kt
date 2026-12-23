@@ -211,21 +211,25 @@ class DesktopContainer(val dataDir: File = defaultDataDir()) {
                     ai.nova.core.util.Logger.w("Shopping", "каталог площадок не ответил", e)
                     ai.nova.core.shopping.ShoppingSearchResult(query = query, results = emptyList())
                 }
-                if (direct.products.isNotEmpty()) return@withContext direct
-                // Каталог закрыт: ищем карточки обычным поиском в интернете — человеку нужен список, а не окно.
                 val wanted = query.marketplaces.ifEmpty { ai.nova.core.shopping.Marketplace.entries.toSet() }
-                val fromWeb = runCatching { shoppingWeb.search(query, wanted) }.getOrElse { e ->
+                val directBy = direct.results.associateBy { it.marketplace }
+                // Добираем площадки, которые не отдали карточки напрямую: иначе при работающем
+                // Wildberries терялись бы Ozon и Авито.
+                val need = wanted.filter { directBy[it]?.products.isNullOrEmpty() }
+                val fromWeb = if (need.isEmpty()) emptyList() else runCatching {
+                    shoppingWeb.search(query.copy(marketplaces = need.toSet()), need.toSet())
+                }.getOrElse { e ->
                     ai.nova.core.util.Logger.w("Shopping", "поиск в интернете не удался", e)
                     emptyList()
                 }
                 val results = wanted.map { marketplace ->
+                    val known = directBy[marketplace]
                     val web = fromWeb.firstOrNull { it.marketplace == marketplace }
-                    val known = direct.results.firstOrNull { it.marketplace == marketplace }
+                    val products = known?.products.orEmpty() + web?.products.orEmpty()
                     ai.nova.core.shopping.MarketplaceResult(
                         marketplace = marketplace,
-                        products = known?.products.orEmpty() + web?.products.orEmpty(),
-                        // Товары нашлись — значит площадка ответила, и жаловаться не на что.
-                        error = if (!web?.products.isNullOrEmpty()) null else known?.error,
+                        products = products,
+                        error = if (products.isEmpty()) known?.error ?: web?.error else null,
                         status = known?.status ?: ai.nova.core.shopping.IntegrationStatus.SEARCH_ONLY,
                     )
                 }

@@ -1,6 +1,9 @@
 package ai.nova.core.shopping
 
 import ai.nova.core.web.WebHit
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 
 /**
  * Поиск товаров через интернет — для площадок, которые закрыли каталог для приложений.
@@ -22,15 +25,20 @@ class ShoppingWebFallback(
     suspend fun search(query: ShoppingQuery, marketplaces: Set<Marketplace>, perMarketplace: Int = PER_MARKETPLACE): List<MarketplaceResult> {
         val text = query.searchText()
         if (text.isBlank() || marketplaces.isEmpty()) return emptyList()
-        return marketplaces.map { marketplace ->
-            val hits = runCatching { hitsFor(text, marketplace, perMarketplace) }.getOrDefault(emptyList())
-            MarketplaceResult(
-                marketplace = marketplace,
-                products = products(marketplace, hits),
-                // Ошибку не повторяем: раз товары нашлись, площадка ответила.
-                error = if (hits.isEmpty()) "ничего не нашлось" else null,
-                status = IntegrationStatus.SEARCH_ONLY,
-            )
+        return coroutineScope {
+            marketplaces.map { marketplace ->
+                async {
+                    val hits = runCatching { hitsFor(text, marketplace, perMarketplace) }.getOrDefault(emptyList())
+                    val found = products(marketplace, hits)
+                    MarketplaceResult(
+                        marketplace = marketplace,
+                        products = found,
+                        // Ошибку не повторяем: раз товары нашлись, площадка ответила.
+                        error = if (found.isEmpty()) "ничего не нашлось" else null,
+                        status = IntegrationStatus.SEARCH_ONLY,
+                    )
+                }
+            }.awaitAll()
         }
     }
 
@@ -50,7 +58,7 @@ class ShoppingWebFallback(
 
     /** Карточки товаров из ссылок: адрес, название и цена, если она названа в подписи. */
     fun products(marketplace: Marketplace, hits: List<WebHit>): List<ShoppingProduct> = hits.mapNotNull { hit ->
-        if (!hit.url.contains(marketplace.host)) return@mapNotNull null
+        if (!isProductUrl(hit.url, marketplace)) return@mapNotNull null
         val title = title(hit.title) ?: return@mapNotNull null
         ShoppingProduct(
             id = id(hit.url),
@@ -62,6 +70,18 @@ class ShoppingWebFallback(
             // Со страницы выдачи размеров нет: «наличие неизвестно» — честнее, чем «нет в наличии».
             available = null,
         )
+    }
+
+    /** Только прямая ссылка на карточку/объявление, не поиск и не главная страница площадки. */
+    fun isProductUrl(url: String, marketplace: Marketplace): Boolean {
+        if (!url.contains(marketplace.host)) return false
+        val lower = url.lowercase()
+        if (Regex("""/(?:search|all)(?:[/?#]|$)|[?&](?:q|text|search|query)=""", RegexOption.IGNORE_CASE).containsMatchIn(lower)) return false
+        return when (marketplace) {
+            Marketplace.WB -> Regex("""/catalog/\d+/""", RegexOption.IGNORE_CASE).containsMatchIn(lower)
+            Marketplace.OZON -> Regex("""/product/""", RegexOption.IGNORE_CASE).containsMatchIn(lower)
+            Marketplace.AVITO -> Regex("""/items/|_\d{6,}""", RegexOption.IGNORE_CASE).containsMatchIn(lower)
+        }
     }
 
     /** Название без рекламных хвостов площадки: «Кроссовки Nike — купить в интернет-магазине». */
@@ -92,6 +112,7 @@ class ShoppingWebFallback(
     private fun id(url: String): String =
         Regex("""/catalog/(\d+)""").find(url)?.groupValues?.get(1)
             ?: Regex("""/product/[^/]*?(\d{5,})""").find(url)?.groupValues?.get(1)
+            ?: Regex("""_(\d{6,})(?:[?#]|$)""").find(url)?.groupValues?.get(1)
             ?: url.hashCode().toString()
 
     companion object {
@@ -102,7 +123,7 @@ class ShoppingWebFallback(
 
         private val TAILS = listOf(
             Regex("""\s*[—–-]\s*купить.*$""", RegexOption.IGNORE_CASE),
-            Regex("""\s*\|?\s*(Wildberries|Ozon|OZON|Вайлдберриз).*$""", RegexOption.IGNORE_CASE),
+            Regex("""\s*\|?\s*(Wildberries|Ozon|OZON|Вайлдберриз|Авито|Avito|AVITO).*$""", RegexOption.IGNORE_CASE),
             Regex("""\s*купить (в|на).*$""", RegexOption.IGNORE_CASE),
             Regex("""\s*интернет-магазин.*$""", RegexOption.IGNORE_CASE),
             Regex("""\s*цена,? (отзывы|фото|характеристики).*$""", RegexOption.IGNORE_CASE),

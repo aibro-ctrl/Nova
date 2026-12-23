@@ -90,22 +90,22 @@ object DesktopInstaller {
         if (!isWindows()) error("обновление устанавливается только в Windows-версии Нова")
         val exe = exePath.takeIf { it.isNotBlank() && File(it).isFile }
             ?: error("не удалось найти запущенную программу — обновите вручную из релиза")
-        val script = File(installer.parentFile, "apply-update.cmd")
-        // Установщик ставит MSI поверх, /passive — без вопросов, но с полоской прогресса Windows.
-        script.writeText(
-            """
-            @echo off
-            rem Ждём, пока Нова закроет свои файлы, ставим обновление и запускаем её снова.
-            timeout /t 2 /nobreak >nul
-            msiexec /i "$installer" /passive /norestart
-            start "" "$exe"
-            """.trimIndent(),
-            Charsets.UTF_8,
-        )
+        // WScript — программа с оконным интерфейсом: в отличие от cmd/powershell она не открывает
+        // консольное окно. Скрипт ждёт завершения msiexec и снова запускает Нову, а сам тихо закрывается.
+        val script = File(installer.parentFile, "apply-update.vbs")
+        File(installer.parentFile, "apply-update.cmd").delete()
+        // VBScript читает Unicode только из файла UTF-16LE с BOM; иначе путь с кириллицей ломается.
+        val vbs = buildString {
+            appendLine("Option Explicit")
+            appendLine("Dim shell")
+            appendLine("WScript.Sleep 2000")
+            appendLine("Set shell = CreateObject(\"WScript.Shell\")")
+            appendLine("shell.Run \"msiexec.exe /i \"\"${installer.absolutePath}\"\" /passive /norestart\", 1, True")
+            appendLine("shell.Run \"\"\"$exe\"\"\", 1, False")
+        }
+        script.writeBytes(byteArrayOf(0xFF.toByte(), 0xFE.toByte()) + vbs.toByteArray(Charsets.UTF_16LE))
         Logger.i(TAG, "запуск установки обновления: ${installer.name}")
-        ProcessBuilder("cmd", "/c", "start", "", "/min", script.absolutePath)
-            .redirectErrorStream(true)
-            .start()
+        ProcessBuilder("wscript.exe", "//B", "//NoLogo", script.absolutePath).start()
         onExit()
     }
 

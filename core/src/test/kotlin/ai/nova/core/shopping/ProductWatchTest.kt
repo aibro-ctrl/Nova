@@ -190,6 +190,83 @@ class ProductWatchTest {
         assertEquals(4000, found.single().priceDrops["wb:1"])
     }
 
+
+    @Test
+    fun `старое отслеживание без категории и бренда тоже не приносит пленки`() = runTest {
+        val host = Host(
+            listOf(
+                product("1", 3500, "Samsung Galaxy Watch 4 44 мм"),
+                product("2", 490, "Защитная плёнка для Samsung Galaxy Watch 4"),
+                product("3", 700, "Ремешок для часов Samsung Galaxy Watch"),
+                product("4", 2500, "Аккумулятор для часов Samsung"),
+                product("5", 3500, "Samsung Galaxy S24 256 ГБ"),
+                product("6", 4000, "Смарт-часы Samsung Galaxy Watch 6"),
+            ),
+        )
+        // Как у отслеживаний, созданных до появления колонок: категория OTHER, бренд не сохранён.
+        val old = ProductWatch(
+            id = "watch:old", text = "часы самсунг", priceTo = 5000,
+            marketplaces = Marketplace.entries.toSet(), createdAt = time.now(),
+        )
+        val store = InMemoryWatchStore(listOf(old))
+
+        val found = ProductWatchRunner(store, host, time).check()
+
+        assertEquals(setOf("1", "6"), found.single().products.map { it.id }.toSet())
+        assertEquals(setOf("1", "6"), store.hitsOf("watch:old").map { it.productId }.toSet())
+    }
+
+    @Test
+    fun `ссылка на выдачу или главную не считается товаром`() = runTest {
+        val host = Host(
+            listOf(
+                product("1", 3000, "Часы Samsung Galaxy Watch").copy(url = "https://www.wildberries.ru/catalog/0/search.aspx?search=часы"),
+                product("2", 3000, "Часы Samsung Galaxy Watch").copy(url = "https://www.wildberries.ru/"),
+                product("3", 3000, "Часы Samsung Galaxy Watch"),
+            ),
+        )
+        val store = InMemoryWatchStore(listOf(watch(category = ShoppingCategory.TECH, brand = "samsung")))
+
+        val found = ProductWatchRunner(store, host, time).check()
+
+        assertEquals(listOf("3"), found.single().products.map { it.id })
+    }
+
+    @Test
+    fun `отслеживание пробует несколько формулировок и собирает Ozon и Авито`() = runTest {
+        val queries = ArrayList<String>()
+        val foundProducts = listOf(
+            ShoppingProduct(
+                id = "wb1", marketplace = Marketplace.WB, title = "Samsung Galaxy Watch 4",
+                price = 3900, url = "https://www.wildberries.ru/catalog/1/detail.aspx",
+            ),
+            ShoppingProduct(
+                id = "oz1", marketplace = Marketplace.OZON, title = "Смарт-часы Samsung Galaxy Watch 5",
+                price = 4500, url = "https://www.ozon.ru/product/smart-chasy-samsung-123456789/",
+            ),
+            ShoppingProduct(
+                id = "av1", marketplace = Marketplace.AVITO, title = "Часы Samsung Galaxy Watch 4 б/у",
+                price = 3200, url = "https://www.avito.ru/moskva/chasy/samsung_galaxy_watch_4_1234567890",
+            ),
+        )
+        val host = object : SkillHost {
+            override suspend fun searchProducts(query: ShoppingQuery): ShoppingSearchResult {
+                queries += query.searchText()
+                return ShoppingSearchResult(query, foundProducts.map { MarketplaceResult(it.marketplace, products = listOf(it)) }, foundProducts)
+            }
+            override suspend fun productWatches(): List<ProductWatch> = emptyList()
+            override suspend fun saveProductWatch(watch: ProductWatch): Boolean = true
+            override val showsProductCards: Boolean get() = true
+        }
+        val store = InMemoryWatchStore(listOf(watch(category = ShoppingCategory.TECH, brand = "Samsung")))
+
+        val found = ProductWatchRunner(store, host, time).check()
+
+        assertEquals(setOf("wb1", "oz1", "av1"), found.single().products.map { it.id }.toSet())
+        assertTrue(queries.any { it.contains("Samsung Galaxy Watch", ignoreCase = true) }, queries.toString())
+        assertTrue(queries.all { it.isNotBlank() })
+    }
+
     private fun watch(
         priceTo: Int? = null,
         seen: Set<String> = emptySet(),

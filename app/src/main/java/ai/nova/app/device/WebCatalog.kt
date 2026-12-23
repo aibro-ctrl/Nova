@@ -131,7 +131,7 @@ class WebCatalog(private val context: Context) {
         for (element in array) {
             val item = element as? JsonObject ?: continue
             val id = item.string("id") ?: continue
-            val url = item.string("url")?.takeIf { it.startsWith("http") } ?: productUrl(marketplace, id)
+            val url = item.string("url")?.takeIf { it.startsWith("http") } ?: productUrl(marketplace, id) ?: continue
             val title = item.string("title")?.trim()?.takeIf { it.length > 2 } ?: continue
             out += ShoppingProduct(
                 id = id,
@@ -161,10 +161,11 @@ class WebCatalog(private val context: Context) {
         return item.string("html")?.take(500) ?: "—"
     }
 
-    /** Адрес карточки по номеру — на случай, если страница его не отдала. */
-    private fun productUrl(marketplace: Marketplace, id: String): String = when (marketplace) {
+    /** Адрес карточки по номеру — на случай, если страница его не отдала (для Авито адрес не угадываем). */
+    private fun productUrl(marketplace: Marketplace, id: String): String? = when (marketplace) {
         Marketplace.WB -> "https://www.wildberries.ru/catalog/$id/detail.aspx"
         Marketplace.OZON -> "https://www.ozon.ru/product/$id/"
+        Marketplace.AVITO -> null
     }
 
     private fun JsonObject.string(name: String): String? =
@@ -179,6 +180,7 @@ class WebCatalog(private val context: Context) {
     private fun scriptFor(marketplace: Marketplace, limit: Int): String = when (marketplace) {
         Marketplace.WB -> WB_SCRIPT.replace("LIMIT", limit.toString())
         Marketplace.OZON -> OZON_SCRIPT.replace("LIMIT", limit.toString())
+        Marketplace.AVITO -> AVITO_SCRIPT.replace("LIMIT", limit.toString())
     }
 
     private companion object {
@@ -316,6 +318,48 @@ class WebCatalog(private val context: Context) {
                   price: pm ? parseInt(pm[1].replace(/\s/g, ''), 10) : null,
                   rating: rm ? parseFloat(rm[1].replace(',', '.')) : null,
                   reviews: om ? parseInt(om[1].replace(/\s/g, ''), 10) : null
+                });
+              }
+              return JSON.stringify(out);
+            })()
+        """.trimIndent()
+
+        /** Чтение объявлений Авито: постоянная часть ссылки — `/items/..._<номер>`. */
+        val AVITO_SCRIPT = """
+            (function(){
+              var out = [], seen = {};
+              var txtOf = function(el){ return ((el && el.innerText) || (el && el.textContent) || '').replace(/\u00a0/g, ' '); };
+              var imgSrc = function(img){
+                if (!img) return '';
+                var s = img.currentSrc || img.src || img.getAttribute('data-src') || img.getAttribute('data-img') || '';
+                return s && s.indexOf('http') === 0 ? s : '';
+              };
+              var priceOf = function(card){
+                var p = card.querySelector('[itemprop="price"], [data-marker="item-price"], [class*="price"]');
+                if (p) {
+                  var v = p.getAttribute('content') || p.getAttribute('data-price') || txtOf(p);
+                  var m = ('' + v).match(/(\d[\d\s]{2,9})/);
+                  if (m) return parseInt(m[1].replace(/\s/g, ''), 10);
+                }
+                var m2 = txtOf(card).match(/(\d[\d\s]{2,9})\s*₽/);
+                return m2 ? parseInt(m2[1].replace(/\s/g, ''), 10) : null;
+              };
+              var links = document.querySelectorAll('a[data-marker="item-title"], a[itemprop="url"], a[href*="/items/"]');
+              for (var i = 0; i < links.length && out.length < LIMIT; i++) {
+                var a = links[i], href = a.href || '';
+                var m = href.match(/_(\d{6,})(?:[?#]|$)/) || href.match(/\/items\/[^/]*?(\d{6,})/);
+                if (!m || seen[m[1]]) continue;
+                seen[m[1]] = 1;
+                var card = a.closest('[data-marker="item"]') || a.closest('article') || a.closest('div[class*="item"]') || a.parentElement || a;
+                var titleEl = card.querySelector('[itemprop="name"], h3, [data-marker="item-title"]');
+                var title = (titleEl ? txtOf(titleEl).trim() : '') || a.getAttribute('title') || txtOf(a).trim();
+                if (!title || title.length < 4) continue;
+                var img = a.querySelector('img') || card.querySelector('img');
+                var sellerEl = card.querySelector('[data-marker="seller-info/name"], [data-marker="seller-info"]');
+                out.push({
+                  id: m[1], url: href, title: title, html: out.length ? '' : card.outerHTML.slice(0, 500),
+                  img: imgSrc(img), price: priceOf(card), rating: null, reviews: null,
+                  seller: sellerEl ? txtOf(sellerEl).trim() : null
                 });
               }
               return JSON.stringify(out);

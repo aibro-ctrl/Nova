@@ -413,19 +413,22 @@ class AndroidSkillHost(
      */
     override suspend fun searchProducts(query: ai.nova.core.shopping.ShoppingQuery): ai.nova.core.shopping.ShoppingSearchResult {
         val direct = withContext(Dispatchers.IO) { shoppingSearch.search(query) }
-        if (direct.products.isNotEmpty()) {
+        val wanted = query.marketplaces.ifEmpty { ai.nova.core.shopping.Marketplace.entries.toSet() }
+        val directBy = direct.results.associateBy { it.marketplace }
+        // Прямой каталог есть не у всех площадок: если Wildberries ответил, Ozon и Авито всё равно
+        // нужно искать отдельно, иначе список молча теряет два источника.
+        val need = wanted.filter { directBy[it]?.products.isNullOrEmpty() }
+        if (need.isEmpty()) {
             Logger.i("Shopping", "поиск: каталог ответил, товаров ${direct.products.size}")
             return direct
         }
-        val wanted = query.marketplaces.ifEmpty { ai.nova.core.shopping.Marketplace.entries.toSet() }
-        val keys = wanted.map { it to query.searchText() }
+        val keys = need.map { it to query.searchText() }
         val cached = keys.mapNotNull { (m, text) -> webCache[m to text]?.let { m to it } }.toMap()
-        val need = wanted - cached.keys
+        val load = need - cached.keys
         val fromWeb = java.util.concurrent.ConcurrentHashMap<ai.nova.core.shopping.Marketplace, List<ai.nova.core.shopping.ShoppingProduct>>(cached)
-        // Площадки ищем одновременно: у каждой свой WebView, и ждать их по очереди вдвое дольше.
         val encoded = java.net.URLEncoder.encode(query.searchText(), "UTF-8")
         coroutineScope {
-            need.forEach { marketplace ->
+            load.forEach { marketplace ->
                 launch {
                     val found = webCatalog.search(marketplace, marketplace.searchUrl(encoded), WEB_PER_MARKET)
                     if (found.isNotEmpty()) {
@@ -435,29 +438,23 @@ class AndroidSkillHost(
                 }
             }
         }
-        if (fromWeb.isEmpty()) {
-            // Страница площадки не разобралась: остаётся обычный поиск в интернете — список ссылок лучше пустоты.
-            val byWeb = runCatching { shoppingWeb?.search(query, wanted) }.getOrNull().orEmpty()
-            if (byWeb.none { it.products.isNotEmpty() }) {
-                Logger.w("Shopping", "поиск: каталог, страницы площадок и поиск в интернете не ответили")
-                return direct
-            }
-            Logger.i("Shopping", "поиск: товары нашлись обычным поиском в интернете")
-            return ai.nova.core.shopping.ShoppingSearchResult(
-                query = query,
-                results = byWeb,
-                products = byWeb.flatMap { it.products },
-            )
-        }
-        // Что нашлось на странице — то и показываем: прямые ответы идут первыми, страница их дополняет.
+        val stillMissing = need.filter { fromWeb[it].isNullOrEmpty() }
+        // Страница площадки не разобралась — добираем карточки обычным поиском в интернете.
+        val google = if (stillMissing.isNotEmpty()) {
+            runCatching { shoppingWeb?.search(query.copy(marketplaces = stillMissing.toSet()), stillMissing.toSet()) }.getOrNull().orEmpty()
+        } else emptyList()
+        val webBy = HashMap<ai.nova.core.shopping.Marketplace, List<ai.nova.core.shopping.ShoppingProduct>>()
+        fromWeb.forEach { (m, list) -> webBy[m] = list }
+        google.forEach { r -> if (r.products.isNotEmpty()) webBy[r.marketplace] = webBy[r.marketplace].orEmpty() + r.products }
+
         val results = wanted.map { marketplace ->
-            val web = fromWeb[marketplace].orEmpty()
-            val known = direct.results.firstOrNull { it.marketplace == marketplace }
+            val known = directBy[marketplace]
+            val web = webBy[marketplace].orEmpty()
+            val products = known?.products.orEmpty() + web
             ai.nova.core.shopping.MarketplaceResult(
                 marketplace = marketplace,
-                products = known?.products.orEmpty() + web,
-                // Со страницы товары пришли — значит площадка ответила, и ошибку про закрытый каталог не показываем.
-                error = if (web.isNotEmpty()) null else known?.error,
+                products = products,
+                error = if (products.isEmpty()) known?.error ?: "ничего не нашлось" else null,
                 status = known?.status ?: ai.nova.core.shopping.IntegrationStatus.SEARCH_ONLY,
             )
         }
@@ -510,6 +507,7 @@ class AndroidSkillHost(
         val packages = when (marketplace) {
             ai.nova.core.shopping.Marketplace.OZON -> listOf("ru.ozon.app.android")
             ai.nova.core.shopping.Marketplace.WB -> listOf("com.wildberries.ru")
+            ai.nova.core.shopping.Marketplace.AVITO -> listOf("com.avito.android")
             null -> emptyList()
         }
         val view = Intent(Intent.ACTION_VIEW, Uri.parse(url))

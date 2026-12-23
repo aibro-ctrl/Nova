@@ -6,8 +6,9 @@
 # jpackage alone cannot localize either: it hands light.exe both its English wxl and ours in one culture
 # chain (-cultures:ru-ru;en-us), and WiX builds a single MSI out of that chain, where every repeated id is
 # a hard error (LGHT0100). So we let jpackage produce the WiX intermediate files and link the MSI from them
-# ourselves with a single Russian culture: the stock wizard texts then come from WixUIExtension's ru-ru
-# resources, and everything jpackage adds comes from desktop/packaging/windows/ru-ru.wxl.
+# ourselves with a single Russian culture. We also replace jpackage's stock wizard object with our own
+# nova-ui.wxs (warm-paper Nova design, Russian strings in ru-ru.wxl); files, shortcuts, registry and
+# upgrades still come from jpackage's objects.
 #
 # The values below must match the windows { } block in desktop/build.gradle.kts.
 #
@@ -18,6 +19,8 @@ param(
     [string]$AppImage = "desktop/build/compose/binaries/main/app/Nova",
     [string]$OutDir = "desktop/build/compose/binaries/main/msi",
     [string]$Wxl = "desktop/packaging/windows/ru-ru.wxl",
+    [string]$UiWxs = "desktop/packaging/windows/nova-ui.wxs",
+    [string]$ArtDir = "desktop/packaging/windows",
     [string]$Culture = "ru-ru"
 )
 
@@ -28,6 +31,8 @@ $jpackage = if ($env:JAVA_HOME) { Join-Path $env:JAVA_HOME "bin\jpackage.exe" } 
 if ($env:JAVA_HOME -and -not (Test-Path $jpackage)) { throw "jpackage not found: $jpackage" }
 if (-not (Test-Path $AppImage)) { throw "App image not found: $AppImage. Run :desktop:createDistributable first" }
 if (-not (Test-Path $Wxl)) { throw "Localization file not found: $Wxl" }
+if (-not (Test-Path $UiWxs)) { throw "UI source not found: $UiWxs" }
+if (-not (Test-Path $ArtDir)) { throw "Installer art directory not found: $ArtDir" }
 
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 Get-ChildItem -Path $OutDir -Filter *.msi -ErrorAction SilentlyContinue | Remove-Item -Force
@@ -73,12 +78,31 @@ foreach ($dir in @($config, $wixobj, $workDir)) {
 }
 
 # WiX 3 is on PATH in CI; otherwise fall back to the default install location.
-$light = (Get-Command light.exe -ErrorAction SilentlyContinue).Source
-if (-not $light) {
-    $light = Get-ChildItem "C:\Program Files (x86)\WiX Toolset*\bin\light.exe" -ErrorAction SilentlyContinue |
-        Select-Object -Last 1 -ExpandProperty FullName
+function Find-WixTool([string]$Name) {
+    $path = (Get-Command $Name -ErrorAction SilentlyContinue).Source
+    if (-not $path) {
+        $path = Get-ChildItem "C:\Program Files (x86)\WiX Toolset*\bin\$Name" -ErrorAction SilentlyContinue |
+            Select-Object -Last 1 -ExpandProperty FullName
+    }
+    if (-not $path) { throw "$Name not found: install WiX Toolset 3" }
+    return $path
 }
-if (-not $light) { throw "light.exe not found: install WiX Toolset 3" }
+
+$candle = Find-WixTool "candle.exe"
+$light = Find-WixTool "light.exe"
+
+# Replace jpackage's stock English wizard with our Nova-styled one. The rest of the WiX objects
+# (files, shortcuts, registry, upgrades) stay exactly as jpackage built them.
+$uiWxsPath = (Resolve-Path $UiWxs).Path
+$artPath = (Resolve-Path $ArtDir).Path
+$uiObj = Join-Path $wixobj "ui.wixobj"
+& $candle -nologo $uiWxsPath `
+    -ext WixUtilExtension `
+    -arch x64 `
+    -out $uiObj `
+    "-dNovaArtDir=$artPath"
+if ($LASTEXITCODE -ne 0) { throw "candle.exe exited with code $LASTEXITCODE" }
+if (-not (Test-Path $uiObj)) { throw "candle.exe produced no UI object at $uiObj" }
 
 $objects = Get-ChildItem -Path $wixobj -Filter *.wixobj | Select-Object -ExpandProperty FullName
 if (-not $objects) { throw "jpackage produced no .wixobj files in $wixobj" }

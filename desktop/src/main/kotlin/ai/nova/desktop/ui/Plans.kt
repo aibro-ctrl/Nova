@@ -50,8 +50,13 @@ import ai.nova.core.assistant.TaskReminders
 import ai.nova.core.model.Reminder
 import ai.nova.core.model.ShoppingItem
 import ai.nova.core.model.TaskItem
+import ai.nova.core.shopping.ProductWatch
+import ai.nova.core.shopping.ProductWatchHit
+import ai.nova.core.shopping.ProductWatchRunner
+import ai.nova.core.shopping.ShoppingProduct
 import ai.nova.core.nlp.RuDateTimeParser
 import ai.nova.desktop.DesktopContainer
+import ai.nova.desktop.DeviceBrowser
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.LocalDate
@@ -82,6 +87,12 @@ fun PlansScreen(c: DesktopContainer) {
     var remMode by remember { mutableStateOf(0) }
     var calMonth by remember { mutableStateOf(YearMonth.now()) }
     var calDay by remember { mutableStateOf<LocalDate?>(LocalDate.now()) }
+    // Отслеживания товаров: список проверок и найденное по выбранной проверке.
+    var watches by remember { mutableStateOf<List<ProductWatch>>(emptyList()) }
+    var watchHits by remember { mutableStateOf<List<ProductWatchHit>>(emptyList()) }
+    var selectedWatchId by remember { mutableStateOf<String?>(null) }
+    var watchReload by remember { mutableStateOf(0) }
+    var checkingWatches by remember { mutableStateOf(false) }
     val marks = remember(tasks, reminders) { dayMarks(tasks, reminders, ZoneId.systemDefault()) }
     val scope = rememberCoroutineScope()
     val today = LocalDate.now()
@@ -99,22 +110,55 @@ fun PlansScreen(c: DesktopContainer) {
     val shown = remember(reminders) { reminders.filter { !it.isRoutineSchedule } }
     val upcoming = remember(shown) { shown.filter { it.active }.sortedBy { it.triggerAt } }
     val past = remember(shown) { shown.filter { !it.active }.sortedByDescending { it.lastFiredAt ?: it.triggerAt }.take(30) }
+    LaunchedEffect(segment, watchReload, selectedWatchId) {
+        if (segment != 3) return@LaunchedEffect
+        val list = runCatching { c.store.productWatches.watches() }.getOrDefault(emptyList())
+        watches = list
+        val id = selectedWatchId?.takeIf { sid -> list.any { it.id == sid } }
+        if (id == null) {
+            selectedWatchId = null
+            watchHits = emptyList()
+        } else {
+            watchHits = runCatching { c.store.productWatches.hits(id) }.getOrDefault(emptyList())
+        }
+    }
     WithToast { toast ->
         Page {
             LazyColumn(contentPadding = PaddingValues(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 item {
                     PageHeader(
                         "Планы",
-                        "${RuFormat.count(open.size, "задача", "задачи", "задач")} · ${RuFormat.count(upcoming.size, "напоминание", "напоминания", "напоминаний")}" +
-                            " · ${RuFormat.count(shopping.count { !it.done }, "покупка", "покупки", "покупок")}",
+                        if (segment == 3) {
+                            val selected = watches.firstOrNull { it.id == selectedWatchId }
+                            selected?.let { "Отслеживание · ${it.speech()}" }
+                                ?: "${RuFormat.count(watches.size, "отслеживание", "отслеживания", "отслеживаний")} · найденное и ссылки"
+                        } else {
+                            "${RuFormat.count(open.size, "задача", "задачи", "задач")} · ${RuFormat.count(upcoming.size, "напоминание", "напоминания", "напоминаний")}" +
+                                " · ${RuFormat.count(shopping.count { !it.done }, "покупка", "покупки", "покупок")}"
+                        },
                     ) {
                         when (segment) {
                             0 -> AccentButton("Новая задача", { newTask = true }, icon = Icons.Rounded.Add)
                             1 -> AccentButton("Новое напоминание", { newReminder = true }, icon = Icons.Rounded.Add)
                             2 -> AccentButton("Добавить в список", { newItems = true }, icon = Icons.Rounded.Add)
+                            3 -> {
+                                GhostButton(if (checkingWatches) "Проверяю…" else "Проверить сейчас", {
+                                    if (checkingWatches) return@GhostButton
+                                    checkingWatches = true
+                                    scope.launch {
+                                        val found = runCatching { ProductWatchRunner(c.store.productWatches, c.skillHost, c.time).check() }
+                                        checkingWatches = false
+                                        watchReload++
+                                        found.onSuccess { list ->
+                                            val count = list.sumOf { it.products.size }
+                                            toast(true to if (count == 0) "Новых подходящих товаров нет." else "Проверила отслеживания: новинок — $count.")
+                                        }.onFailure { toast(false to "Проверить отслеживания не удалось.") }
+                                    }
+                                }, enabled = !checkingWatches)
+                            }
                         }
                     }
-                    Segmented(listOf(0 to "Задачи", 1 to "Напоминания", 2 to "Покупки"), segment, { segment = it })
+                    Segmented(listOf(0 to "Задачи", 1 to "Напоминания", 2 to "Покупки", 3 to "Отслеживания"), segment, { segment = it })
                 }
                 when (segment) {
                     0 -> {
@@ -228,7 +272,7 @@ fun PlansScreen(c: DesktopContainer) {
                             )
                         }
                     }
-                    else -> {
+                    2 -> {
                         if (shopping.isEmpty()) item {
                             EmptyState(Icons.Rounded.ShoppingCart, "Список покупок пуст", "Нажмите «Добавить в список» или скажите: «$name, добавь в покупки молоко, хлеб и яйца».")
                         }
@@ -247,6 +291,72 @@ fun PlansScreen(c: DesktopContainer) {
                             }
                         }
                     }
+                    else -> {
+                        val selected = watches.firstOrNull { it.id == selectedWatchId }
+                        if (selected != null) {
+                            val shownHits = watchHits.filter { it.isRelevantFor(selected) }
+                            item(key = "watch-head") {
+                                Panel {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        GhostButton("← Все отслеживания", { selectedWatchId = null })
+                                        Column(Modifier.weight(1f)) {
+                                            Text(selected.speech(), style = MaterialTheme.typography.titleMedium)
+                                            Text(
+                                                selected.lastCheckedAt?.let { "Проверено ${RuFormat.dateTime(it, c.time.zone(), c.time.now())}" } ?: "Ещё не проверялось",
+                                                style = MaterialTheme.typography.bodySmall.copy(color = p.muted),
+                                            )
+                                        }
+                                        GhostButton("Больше не следить", {
+                                            scope.launch {
+                                                c.store.productWatches.remove(selected.id)
+                                                selectedWatchId = null
+                                                watchReload++
+                                                toast(true to "Больше не слежу за «${selected.text}».")
+                                            }
+                                        }, icon = Icons.Rounded.DeleteOutline, danger = true)
+                                    }
+                                }
+                            }
+                            item(key = "watch-hits") {
+                                Panel {
+                                    SectionLabel("Найденное · ${shownHits.size}")
+                                    if (shownHits.isEmpty()) Text(
+                                        "Пока ничего подходящего не нашлось. Нова проверяет это отслеживание в фоне и пришлёт уведомление, когда появится товар.",
+                                        style = MaterialTheme.typography.bodyMedium.copy(color = p.muted),
+                                    )
+                                    shownHits.forEachIndexed { i, hit ->
+                                        if (i > 0) Divider(Modifier.padding(vertical = 6.dp))
+                                        WatchHitRow(hit, today)
+                                    }
+                                }
+                            }
+                        } else if (watches.isEmpty()) {
+                            item(key = "watches-empty") {
+                                EmptyState(
+                                    Icons.Rounded.NotificationsNone,
+                                    "Пока ничего не отслеживаю",
+                                    "Скажите Нове: «Следи за часами Samsung не дороже 5000» — найденное появится здесь и в уведомлениях.",
+                                )
+                            }
+                        } else {
+                            item(key = "watches-list") {
+                                Panel {
+                                    SectionLabel("Слежу · ${watches.size}")
+                                    watches.forEachIndexed { i, w ->
+                                        if (i > 0) Divider(Modifier.padding(vertical = 2.dp))
+                                        WatchRow(w, onClick = { selectedWatchId = w.id })
+                                    }
+                                }
+                            }
+                            item(key = "watches-hint") {
+                                Text(
+                                    "Всё, что нашла Нова, остаётся здесь — даже если уведомление закрыли или пропустили. " +
+                                        "Нажмите на отслеживание, чтобы открыть найденные товары с ценами и ссылками.",
+                                    style = MaterialTheme.typography.bodySmall.copy(color = p.muted),
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -259,6 +369,68 @@ fun PlansScreen(c: DesktopContainer) {
         )
         openReminder?.let { r -> ReminderDetails(c, r, onDone = toast, onDismiss = { openReminder = null }) }
         if (newItems) ShoppingAdder(c, onDone = toast, onDismiss = { newItems = false })
+    }
+}
+
+@Composable
+private fun WatchRow(w: ProductWatch, onClick: () -> Unit) {
+    val p = palette
+    val src = remember { MutableInteractionSource() }
+    val hovered by src.collectIsHoveredAsState()
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(if (hovered) p.surfaceHigh else Color.Transparent)
+            .hoverable(src).clickable(onClick = onClick).padding(horizontal = 8.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier.size(32.dp).clip(RoundedCornerShape(10.dp)).background(p.accent.copy(alpha = 0.12f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(Icons.Rounded.NotificationsNone, null, tint = p.accent, modifier = Modifier.size(17.dp))
+        }
+        Column(Modifier.weight(1f).padding(start = 12.dp)) {
+            Text(w.speech(), style = MaterialTheme.typography.bodyMedium.copy(color = p.text))
+            Text(
+                w.lastCheckedAt?.let { "Проверено ${RuFormat.dateTime(it, ZoneId.systemDefault(), Instant.now())}" } ?: "Ещё не проверялось",
+                style = MaterialTheme.typography.bodySmall.copy(color = p.muted),
+            )
+        }
+        Text("›", style = MaterialTheme.typography.titleMedium.copy(color = p.muted))
+    }
+}
+
+@Composable
+private fun WatchHitRow(hit: ProductWatchHit, today: LocalDate) {
+    val p = palette
+    val src = remember { MutableInteractionSource() }
+    val hovered by src.collectIsHoveredAsState()
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(if (hovered) p.surfaceHigh else Color.Transparent)
+            .hoverable(src).clickable { DeviceBrowser.open(hit.url) }.padding(horizontal = 8.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(hit.title, style = MaterialTheme.typography.bodyMedium.copy(color = p.text), maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp)) {
+                Text(
+                    hit.price?.let { "${ShoppingProduct.formatMoney(it)} ₽" } ?: "цена не указана",
+                    style = MaterialTheme.typography.titleSmall.copy(color = p.accent),
+                )
+                val old = hit.oldPrice
+                val price = hit.price
+                if (old != null && price != null && old > price) {
+                    Text(
+                        "${ShoppingProduct.formatMoney(old)} ₽",
+                        style = MaterialTheme.typography.bodySmall.copy(color = p.muted, textDecoration = TextDecoration.LineThrough),
+                    )
+                }
+                Text(
+                    "${hit.marketplaceTitle()} · ${RuFormat.date(hit.foundAt.atZone(ZoneId.systemDefault()).toLocalDate(), today).removePrefix("в ")}",
+                    style = MaterialTheme.typography.bodySmall.copy(color = p.muted),
+                )
+            }
+        }
+        Text("Открыть ↗", style = MaterialTheme.typography.labelMedium.copy(color = p.accent), modifier = Modifier.padding(start = 12.dp))
     }
 }
 

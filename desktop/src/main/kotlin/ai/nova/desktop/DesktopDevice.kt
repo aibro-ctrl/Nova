@@ -63,7 +63,7 @@ class DesktopDevice(
         // поэтому ярлык из меню «Пуск» отдаём оболочке — она запускает программу как двойной клик.
         // «start» с пустым заголовком окна — единственный надёжный способ для .lnk.
         if (file.extension.equals("lnk", true) || file.extension.equals("url", true)) {
-            ProcessBuilder("cmd.exe", "/c", "start", "", file.absolutePath).start()
+            HiddenProcess.start(listOf("cmd.exe", "/c", "start", "", file.absolutePath))
             return true
         }
         if (!Desktop.isDesktopSupported()) return false
@@ -71,14 +71,15 @@ class DesktopDevice(
     }.onFailure { Logger.w(TAG, "Не открылось: ${file.name}", it) }.getOrDefault(false)
 
     /** Запуск системной программы по фиксированному имени — пользовательский текст в командную строку не попадает. */
-    private fun run(vararg command: String): Boolean = runCatching { ProcessBuilder(*command).start(); true }
+    private fun run(vararg command: String): Boolean = runCatching { HiddenProcess.start(command.toList()); true }
         .onFailure { Logger.w(TAG, "Не запустилось: ${command.first()}", it) }.getOrDefault(false)
 
     /** PowerShell с заранее написанным скриптом (в скрипт подставляются только числа). */
     private fun powershell(script: String): String? = runCatching {
         val encoded = Base64.getEncoder().encodeToString(script.toByteArray(Charsets.UTF_16LE))
-        val p = ProcessBuilder("powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded)
-            .redirectErrorStream(true).start()
+        val p = HiddenProcess.start(
+            listOf("powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded),
+        )
         val out = p.inputStream.bufferedReader().readText()
         p.waitFor(15, TimeUnit.SECONDS)
         out

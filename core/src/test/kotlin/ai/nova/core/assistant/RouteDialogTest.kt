@@ -8,9 +8,9 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * Маршрут голосом: вид места («аптека», «кафе») Нова отдаёт картам — у них полный справочник,
- * а название и адрес находит сама и строит путь до точки. Без карт и интернета — на подставном
- * телефоне: здесь важно поведение разговора.
+ * Маршрут голосом: вид места («аптека», «кафе») Нова ищет рядом сама, выбирает ближайшее открытое
+ * и строит путь до точки; картам слово уходит только если рядом ничего не нашлось. Без карт и
+ * интернета — на подставном телефоне: здесь важно поведение разговора.
  */
 class RouteDialogTest {
 
@@ -72,30 +72,62 @@ class RouteDialogTest {
     }
 
     /**
-     * У аптек порог строже: в открытой карте аптека на первом этаже дома часто не отмечена.
-     * Аптека в 150 метрах — уже повод спросить карты, а не вести в соседнее здание.
+     * Аптека в 150 метрах — это ближайшая аптека, а не повод отдать слово картам:
+     * карты по слову выбирали раскрученную сеть за час-два езды.
      */
     @Test
-    fun pharmacyBeyondAHundredMetersIsSearchedByMaps() = runTest {
+    fun pharmacyBeyondAHundredMetersIsRoutedByPoint() = runTest {
         val device = FakeDevice()
         device.found["аптека"] = listOf(place("Сибирский лекарь", 150))
         val e = TestEnv(device = device)
 
-        e.engine.handle("найди ближайшую аптеку")
-        assertTrue(device.routed.isEmpty(), "аптека в 150 м — сверяемся с картами: ${device.routed}")
-        assertEquals("аптека", device.performed.filterIsInstance<DeviceCommand.Navigate>().single().destination)
+        val reply = e.engine.handle("найди ближайшую аптеку").text
+        assertEquals("Сибирский лекарь", device.routed.single().name)
+        assertTrue(device.performed.isEmpty(), "карты не нужны: ${device.performed}")
+        assertTrue(reply.contains("150 метр"), reply)
     }
 
-    /** Дальше «совсем рядом» — отдаём слово картам: соседняя аптека может оказаться не ближайшей. */
+    /** Даже аптека в 900 метрах — всё ещё ближайшая: ведём к её точке, а не ищем слово в картах. */
     @Test
-    fun farPharmacyIsSearchedByMaps() = runTest {
+    fun farPharmacyIsStillRoutedByPoint() = runTest {
         val device = FakeDevice()
         device.found["аптека"] = listOf(place("Дальняя аптека", 900))
         val e = TestEnv(device = device)
 
         e.engine.handle("построй маршрут до аптеки")
-        assertTrue(device.routed.isEmpty(), "маршрут по точке не строим: ${device.routed}")
-        assertEquals("аптека", device.performed.filterIsInstance<DeviceCommand.Navigate>().single().destination)
+        assertEquals("Дальняя аптека", device.routed.single().name)
+        assertTrue(device.performed.isEmpty(), "карты не нужны: ${device.performed}")
+    }
+
+    /** Рядом аптека закрыта, чуть дальше открыта — ведём к открытой и говорим об этом. */
+    @Test
+    fun closedNearbyIsSkippedForOpenOne() = runTest {
+        val device = FakeDevice()
+        device.found["аптека"] = listOf(
+            place("Закрытая", 80).copy(openNow = false, openingHours = "Mo-Fr 08:00-20:00"),
+            place("Открытая", 350).copy(openNow = true, openingHours = "24/7"),
+        )
+        val e = TestEnv(device = device)
+
+        val reply = e.engine.handle("найди ближайшую аптеку").text
+        assertEquals("Открытая", device.routed.single().name)
+        assertTrue(reply.contains("сейчас открыто"), reply)
+        assertTrue(!reply.contains("Закрытая"), reply)
+    }
+
+    /** Даже если список пришёл не по порядку, Нова выбирает ближайшее и листает «ещё» по расстоянию. */
+    @Test
+    fun choosesNearestAndListsNextByDistance() = runTest {
+        val device = FakeDevice()
+        device.found["аптека"] = listOf(place("Дальняя", 400), place("Ближняя", 90))
+        val e = TestEnv(device = device)
+
+        val reply = e.engine.handle("найди ближайшую аптеку").text
+        assertEquals("Ближняя", device.routed.single().name)
+        assertTrue(reply.contains("ещё"), reply)
+
+        e.engine.handle("ещё")
+        assertEquals(listOf("Ближняя", "Дальняя"), device.routed.map { it.name })
     }
 
     /** До заправки и парковки едут: пеший маршрут до них бессмыслен. */
@@ -134,10 +166,9 @@ class RouteDialogTest {
         assertTrue(device.searched.isEmpty(), "до ответа ничего не ищем: ${device.searched}")
 
         val reply = e.engine.handle("хочу суши").text
-        val command = device.performed.filterIsInstance<DeviceCommand.Navigate>().single()
-        assertEquals("суши-бар", command.destination)
-        assertTrue(command.walking, "до суши-бара идут пешком")
-        assertTrue(reply.contains("суши-бар"), reply)
+        assertTrue(device.performed.isEmpty(), "нашли точку — карты не ищем: ${device.performed}")
+        assertEquals("Суши Wok", device.routed.single().name)
+        assertTrue(reply.contains("Суши Wok"), reply)
     }
 
     /** Название — не вид места: его Нова находит сама и ведёт по координатам. */

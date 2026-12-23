@@ -9,6 +9,7 @@ import ai.nova.core.ai.AIResponse
 import ai.nova.core.ai.ChatMessage
 import ai.nova.core.ai.LocalChat
 import ai.nova.core.util.Logger
+import ai.nova.desktop.HiddenProcess
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.java.Java
 import io.ktor.client.plugins.HttpTimeout
@@ -216,11 +217,7 @@ class LocalLlm(private val root: File) {
         root.mkdirs()
         // Журнал сервера не должен расти бесконечно: перед каждым запуском начинаем заново.
         if (logFile.length() > 1L shl 20) logFile.delete()
-        val pb = ProcessBuilder(command)
-            .directory(exe.parentFile)
-            .redirectErrorStream(true)
-            .redirectOutput(ProcessBuilder.Redirect.appendTo(logFile))
-        val p = pb.start()
+        val p = HiddenProcess.start(command, directory = exe.parentFile, appendOutput = logFile)
         process = p
         port = free
         lastUsed = System.currentTimeMillis()

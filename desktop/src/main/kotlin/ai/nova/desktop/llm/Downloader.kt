@@ -1,6 +1,7 @@
 package ai.nova.desktop.llm
 
 import ai.nova.core.util.Logger
+import ai.nova.desktop.HiddenProcess
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -148,8 +149,7 @@ object Downloader {
                 }
             }
             Archive.TAR_GZ -> {
-                val p = ProcessBuilder("tar", "-xzf", archive.absolutePath, "-C", dest.absolutePath)
-                    .redirectErrorStream(true).start()
+                val p = HiddenProcess.start(listOf("tar", "-xzf", archive.absolutePath, "-C", dest.absolutePath))
                 val log = p.inputStream.bufferedReader().readText()
                 if (!p.waitFor(5, java.util.concurrent.TimeUnit.MINUTES) || p.exitValue() != 0) {
                     throw IllegalStateException("Не удалось распаковать архив: ${log.take(300)}")

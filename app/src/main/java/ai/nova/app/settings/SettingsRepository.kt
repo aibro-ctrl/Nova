@@ -296,7 +296,7 @@ data class AppSettings(
     val searchEngine: String = "",
     /** Где включать музыку: имя MusicApp; пусто — спросим один раз и запомним. */
     val musicApp: String = "",
-    /** Маркетплейсы для покупок: "wb", "ozon" через запятую; пусто — обе площадки. */
+    /** Маркетплейсы для покупок: "ozon", "wb", "avito" через запятую; пусто — все площадки. */
     val shoppingMarketplaces: String = "",
     /** Новости: регион — world, country или city. */
     val newsScope: String = "world",

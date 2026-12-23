@@ -329,9 +329,11 @@ class ShoppingSkills(
         if (!saved) return SkillOutcome.Say("Отслеживание сейчас недоступно: хранилище не отвечает. Попробуйте позже.")
         val head = "Слежу за «${watch.speech()}». Проверяю раз в день и говорю, что появилось нового."
         // Проверка сразу: человек должен увидеть, что уже есть по этой просьбе.
-        val result = runCatching { withTimeoutOrNull(SEARCH_TIMEOUT_MS) { host.searchProducts(base.copy(marketplaces = marketplaces)) } }
-            .getOrNull() ?: ShoppingSearchResult(query = base, results = emptyList())
-        val relevant = ShoppingRanking.best(result.products.filter { watch.matches(it) }, base, limit = ProductWatch.HIT_LIMIT)
+        val relevant = runCatching {
+            withTimeoutOrNull(SEARCH_TIMEOUT_MS) {
+                ai.nova.core.shopping.ProductWatchSearch.find(host, watch.copy(marketplaces = marketplaces), limit = ProductWatch.HIT_LIMIT)
+            }
+        }.getOrNull().orEmpty()
         val found = relevant
             .distinctBy { ProductWatch.key(it) }
             .take(5)
