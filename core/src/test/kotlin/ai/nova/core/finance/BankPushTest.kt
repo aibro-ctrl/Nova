@@ -174,9 +174,70 @@ class BankPushTest {
         assertEquals("Транспорт", parse("СберБанк", "Списание 400 ₽\nОплата такси")?.category)
     }
 
+
+    /** Яндекс Пэй: магазин в заголовке, сумма и остаток в тексте — покупка должна записаться. */
+    @Test fun yandexPayPurchaseWithAvailableBalance() {
+        val push = parse(
+            "Солнечный день",
+            "Покупка на 314.00 RUB, карта *1509.\nНачислим баллов +3. Доступно 312.55 RUB.",
+            "Яндекс Пэй",
+        ) ?: error("не разобрано")
+        assertFalse(push.isIncome)
+        assertEquals(31_400, push.amountMinor)
+        assertEquals("Солнечный день", push.merchant)
+        assertEquals("1509", push.card)
+        assertEquals("Солнечный день · карта 1509", push.description)
+    }
+
+    @Test fun yandexPayTransportAndTitleWithInitials() {
+        val transport = parse(
+            "Транспорт Новосибирска",
+            "Покупка на 33.00 RUB, карта *1509.\nДоступно 299.59 RUB",
+            "Яндекс Пэй",
+        ) ?: error("не разобрано")
+        assertEquals(3_300, transport.amountMinor)
+        assertEquals("Транспорт", transport.category)
+
+        val shop = parse(
+            "EVO_GOLUSHKO E.A.",
+            "Покупка на 90.00 RUB, карта *1509.\nНачислим баллов +1. Доступно 386.03 RUB.",
+            "Яндекс Пэй",
+        ) ?: error("не разобрано")
+        assertEquals(9_000, shop.amountMinor)
+        assertTrue(shop.merchant.startsWith("EVO_GOLUSHKO"), shop.merchant)
+        assertEquals("1509", shop.card)
+    }
+
+    /** Даже если баланс написан раньше покупки, берём сумму покупки, а не «Доступно». */
+    @Test fun purchaseAmountIsTakenEvenWhenBalanceComesFirst() {
+        val push = parse(
+            "Солнечный день",
+            "Доступно 386.03 RUB. Покупка на 90.00 RUB, карта *1509.",
+            "Яндекс Пэй",
+        ) ?: error("не разобрано")
+        assertEquals(9_000, push.amountMinor)
+        assertEquals("Солнечный день", push.merchant)
+    }
+
+    @Test fun purchaseAndBalanceInSameSentence() {
+        val push = parse(
+            "Транспорт Новосибирска",
+            "Покупка на 33.00 RUB, доступно 299.59 RUB",
+            "Яндекс Пэй",
+        ) ?: error("не разобрано")
+        assertEquals(3_300, push.amountMinor)
+        assertEquals("Транспорт", push.category)
+    }
+
+    /** «Доступно … RUB» без покупки — это остаток, а не трата. */
+    @Test fun availableBalanceAloneIsNotAnExpense() {
+        assertNull(parse("Яндекс Пэй", "Доступно 386.03 RUB", "Яндекс Пэй"))
+    }
+
     @Test fun knownBanksAreMapped() {
         assertEquals("Сбер", BankPushParser.bank("ru.sberbankmobile"))
         assertEquals("Т-Банк", BankPushParser.bank("com.idamob.tinkoff.android"))
+        assertEquals("Яндекс Пэй", BankPushParser.bank("com.yandex.bank"))
         assertNull(BankPushParser.bank("org.telegram.messenger"))
         assertTrue(BankPushParser.supportedBanks.size >= 10)
     }

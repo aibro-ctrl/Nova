@@ -85,7 +85,7 @@ object BankPushParser {
         "ru.openbank.mobile" to "Открытие",
         "ru.ozon.ozonbank" to "Озон Банк",
         "ru.ozon.finance" to "Озон Банк",
-        "com.yandex.bank" to "Яндекс Банк",
+        "com.yandex.bank" to "Яндекс Пэй",
         "ru.yandex.mobilebank" to "Яндекс Банк",
         "ru.psbank.mobile" to "ПСБ",
         "ru.promsvyazbank.mobilebank" to "ПСБ",
@@ -142,11 +142,11 @@ object BankPushParser {
 
     // Служебные пуши: сумма есть, но траты нет. Никогда не пишем.
     private val HARD_SKIP = Regex(
-        """(?iu)(код подтвержд|пароль|выписк|кэшбэк|кешбэк|бонус|акци|предложен|тариф|лимит|доступн|рейтинг|страховк|инвест|ставк|одобрен|заявк|подписк|напомин|между своими|между счетами|между вашими|внутрибанковск)""",
+        """(?iu)(код подтвержд|пароль|выписк|кэшбэк|кешбэк|бонус|акци|предложен|тариф|лимит|рейтинг|страховк|инвест|ставк|одобрен|заявк|подписк|напомин|между своими|между счетами|между вашими|внутрибанковск)""",
     )
 
     // «Баланс 12 340 ₽» — служебное, но в настоящей покупке банк пишет его рядом: гасим только без признаков операции.
-    private val SOFT_SKIP = Regex("""(?iu)(баланс|остаток)""")
+    private val SOFT_SKIP = Regex("""(?iu)(баланс|остаток|доступн)""")
 
     private val CARD = Regex("""[*•·]{1,}\s?(\d{4})""")
 
@@ -166,15 +166,15 @@ object BankPushParser {
         if (isSecret(title, text) || HARD_SKIP.containsMatchIn(raw)) return null
         val saysIncome = INCOME_WORDS.containsMatchIn(raw)
         val saysExpense = EXPENSE_WORDS.containsMatchIn(raw)
-        val amount = AMOUNT.find(raw) ?: return null
+        val amount = operationAmount(raw) ?: return null
         // Знак перед суммой: «+5000 ₽» — поступление, «−500 ₽» — списание. Банки пишут так почти всегда.
-        val sign = signOf(raw, amount.range.first)
+        val sign = amount.sign
         if (SOFT_SKIP.containsMatchIn(raw) && !saysIncome && !saysExpense && sign == 0) return null
         // У незнакомого пакета без явного «покупка/оплата/списание» или знака не рискуем.
         if (knownBank == null && !saysIncome && !saysExpense && sign == 0) return null
-        val amountMinor = toMinor(amount.groupValues[1]) ?: return null
+        val amountMinor = toMinor(amount.value) ?: return null
         if (amountMinor <= 0) return null
-        val merchant = merchant(text.ifBlank { raw }, amount.value).orEmpty()
+        val merchant = (merchant(text.ifBlank { raw }, amount.value) ?: merchantFromTitle(title)).orEmpty()
         if (knownBank == null && merchant.isBlank()) return null
         // «Перевод 23 000 ₽» без получателя — это поступление или перевод между своими счетами,
         // а не трата. Раньше такие пуши попадали в расходы и портили статистику.
@@ -196,6 +196,39 @@ object BankPushParser {
             bank = knownBank ?: "Банк",
             raw = raw,
         )
+    }
+
+    /** Выбранная сумма операции и знак перед ней. */
+    private data class AmountChoice(val value: String, val sign: Int)
+
+    /** Границы смысловых кусков: запятая не внутри числа («90.00», «1 250,50»), точка в конце предложения. */
+    private val CLAUSE_SPLIT = Regex("""[·•|;\n]+|,(?!\d)|\.(?=\s|$)""")
+
+    /**
+     * Сумма именно операции, а не остатка. В пушах часто рядом две суммы:
+     * «Покупка на 90.00 RUB … Доступно 386.03 RUB» — «Доступно» это баланс, его брать нельзя.
+     * Смотрим на ближайшее слово перед каждой суммой: покупка/оплата/списание/перевод важнее остатка.
+     */
+    private fun operationAmount(raw: String): AmountChoice? {
+        var best: Pair<Int, AmountChoice>? = null
+        for (clause in CLAUSE_SPLIT.split(raw)) {
+            for (match in AMOUNT.findAll(clause)) {
+                val before = clause.substring(0, match.range.first)
+                val opAt = listOf(EXPENSE_WORDS, INCOME_WORDS, TRANSFER)
+                    .flatMap { r -> r.findAll(before).map { it.range.last } }
+                    .maxOrNull() ?: -1
+                val softAt = SOFT_SKIP.findAll(before).map { it.range.last }.maxOrNull() ?: -1
+                // Ближе к сумме стоит «Доступно/Баланс», а не операция — это остаток.
+                if (softAt > opAt) continue
+                val score = when {
+                    opAt >= 0 -> 3
+                    else -> 1
+                }
+                val choice = AmountChoice(match.groupValues[1], signOf(clause, match.range.first))
+                if (best == null || score > best.first) best = score to choice
+            }
+        }
+        return best?.second
     }
 
     /** 1 — перед суммой «+», −1 — «−»/«-», 0 — знака нет. */
@@ -224,7 +257,7 @@ object BankPushParser {
      * «Покупка 850 ₽ · ПЯТЁРОЧКА», «Оплата 1 250 ₽ в YANDEX GO», «Покупка в магазине МАГНИТ: 500 ₽».
      */
     private fun merchant(text: String, amountText: String): String? {
-        val segments = text.split('·', '•', '|', '\n', ';', '.')
+        val segments = SEGMENT_SPLIT.split(text)
             .map { it.trim() }
             .filter { it.isNotBlank() }
         // «Сбер · карта 8123» — это банк и карта, а не магазин: такие строки пропускаем целиком.
@@ -248,15 +281,40 @@ object BankPushParser {
         return null
     }
 
+    /**
+     * Разделители частей пуша. Точка внутри суммы («90.00 RUB») или инициалов — не граница:
+     * делим только по точке в конце предложения, иначе сумма «90.00 RUB» разваливалась на куски.
+     */
+    private val SEGMENT_SPLIT = Regex("""[·•|;\n]+|\.(?=\s|$)""")
+
+    /** Название приложения/банка в заголовке — не магазин: «Яндекс Пэй», «СберБанк», «Уведомление». */
+    private val TITLE_NOT_MERCHANT = Regex(
+        """(?iu)^(?:яндекс\s*пэй|yandex\s*pay|яндекс\s*банк|банк[\p{L}]*|уведомлени[\p{L}]*|операци[\p{L}]*|платеж[\p{L}]*|платёж[\p{L}]*|""" +
+            """покупк[\p{L}]*|оплат[\p{L}]*|списани[\p{L}]*|зачислени[\p{L}]*|перевод[\p{L}]*|доступно|баланс|остаток|карта|картой)$""",
+    )
+
+    /**
+     * Магазин из заголовка уведомления. У Яндекс Пэй и некоторых банков в заголовке именно магазин
+     * («Солнечный день», «Транспорт Новосибирска»), а в тексте — только сумма и остаток.
+     */
+    private fun merchantFromTitle(title: String): String? {
+        val t = title.trim()
+        if (t.length < 3) return null
+        if (AMOUNT.containsMatchIn(t)) return null
+        if (TITLE_NOT_MERCHANT.matches(t)) return null
+        if (SERVICE_START.containsMatchIn(t)) return null
+        return cleanMerchant(t)
+    }
+
     /** Служебное начало строки: «Баланс 100 ₽», «Карта *8123», «Операция 08:45». */
     private val SERVICE_START = Regex(
-        """(?iu)^(?:баланс|остаток|доступно|карта|картой|счет|счёт|код|дата|время|операция|сумма|комисси|лимит|платеж|платёж|перевод|списание|покупка|оплата)\b""",
+        """(?iu)^(?:баланс|остаток|доступно|карта|картой|счет|счёт|код|дата|время|операция|сумма|комисси|лимит|платеж|платёж|перевод|списание|покупка|оплата)(?![\p{L}])""",
     )
 
     /** Имя банка с номером карты: «Sber 8013», «Тинькофф ••8123» — это не магазин. */
     private val BANK_LABEL = Regex(
-        """(?iu)^(?:сбер\w*|sber\w*|тинькофф\w*|tinkoff\w*|т-?банк\w*|альфа\w*|alfa\w*|втб\w*|vtb\w*|""" +
-            """райф\w*|газпромбанк\w*|росбанк\w*|совкомбанк\w*|открытие|озон|яндекс|псб|мтс|почта|хоум|уралсиб\w*|ак\s*барс|рнкб|бспб)\b""",
+        """(?iu)^(?:сбер[\p{L}]*|sber[\p{L}]*|тинькофф[\p{L}]*|tinkoff[\p{L}]*|т-?банк[\p{L}]*|альфа[\p{L}]*|alfa[\p{L}]*|втб[\p{L}]*|vtb[\p{L}]*|""" +
+            """райф[\p{L}]*|газпромбанк[\p{L}]*|росбанк[\p{L}]*|совкомбанк[\p{L}]*|открытие|озон|яндекс|псб|мтс|почта|хоум|уралсиб[\p{L}]*|ак\s*барс|рнкб|бспб)(?![\p{L}])""",
     )
 
     /** «ПЯТЁРОЧКА 1234», «АЗС 42» — название точки с номером, а не служебная строка с цифрами. */
@@ -279,7 +337,7 @@ object BankPushParser {
         val words = v.split(Regex("""[\s·•*&/,.]+""")).filter { it.isNotBlank() }
         // Остались только банк, карта, цифры и служебные слова — это не магазин.
         val rest = words.filterNot { w ->
-            w.any { it.isDigit() } || Regex("""(?iu)^(?:карта|картой|карту|счет|счёт|счету|баланс|остаток|операция|сбер\w*|sber\w*|тинькофф\w*|tinkoff\w*|т-?банк\w*|альфа\w*|альфабанк|alfa\w*|втб\w*|vtb\w*|райф\w*|газпромбанк\w*|росбанк\w*|совкомбанк\w*|открытие|озон|яндекс|псб|мтс|почта|хоум|уралсиб\w*|ак|барс|рнкб|бспб|банк)$""").matches(w)
+            w.any { it.isDigit() } || Regex("""(?iu)^(?:карта|картой|карту|счет|счёт|счету|баланс|остаток|операция|сбер[\p{L}]*|sber[\p{L}]*|тинькофф[\p{L}]*|tinkoff[\p{L}]*|т-?банк[\p{L}]*|альфа[\p{L}]*|альфабанк|alfa[\p{L}]*|втб[\p{L}]*|vtb[\p{L}]*|райф[\p{L}]*|газпромбанк[\p{L}]*|росбанк[\p{L}]*|совкомбанк[\p{L}]*|открытие|озон|яндекс|псб|мтс|почта|хоум|уралсиб[\p{L}]*|ак|барс|рнкб|бспб|банк)$""").matches(w)
         }
         return rest.isEmpty()
     }
@@ -289,9 +347,9 @@ object BankPushParser {
 
     private fun cleanMerchant(raw: String): String? {
         var v = raw.trim().trim('"', '«', '»', '\'', ':', ',', '—', '-', '.')
-        v = Regex("""(?iu)\s+(?:прошл\w*|успешн\w*|выполнен\w*|одобрен\w*|подтвержден\w*|зачислен\w*)(?:\s.*)?$""").replace(v, "")
+        v = Regex("""(?iu)\s+(?:прошл[\p{L}]*|успешн[\p{L}]*|выполнен[\p{L}]*|одобрен[\p{L}]*|подтвержден[\p{L}]*|зачислен[\p{L}]*)(?:\s.*)?$""").replace(v, "")
         v = Regex("""(?iu)^(?:в\s+)?(магазине|магазин|аптеке|аптека|кафе|ресторане|сервисе|сайте)\s+""").replace(v, "")
-        v = Regex("""(?iu)\s+(?:по карте|картой|карта)\b.*$""").replace(v, "")
+        v = Regex("""(?iu)\s+(?:по карте|картой|карта)(?![\p{L}]).*$""").replace(v, "")
         v = Regex("""\s*[*•·]{1,}\s?\d{4}\s*$""").replace(v, "")
         v = Regex("""\s{2,}""").replace(v.trim(), " ")
         if (v.length < 3) return null
