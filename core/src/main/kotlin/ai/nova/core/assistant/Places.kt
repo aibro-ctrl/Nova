@@ -256,14 +256,17 @@ object Places {
     }
 
     /**
-     * Порядок для выбора места: сначала открытые сейчас, потом с неизвестными часами,
+     * Порядок для выбора места: сначала не закрытые (открытые и с неизвестными часами),
      * затем закрытые; внутри группы — от ближнего к дальнему. Дубликаты одной точки убираем.
+     *
+     * Неизвестные часы не отодвигаем за подтверждённо открытые: в OpenStreetMap часы есть
+     * далеко не у всех аптек, и ближайшая аптека в 20 метрах проигрывала дальней в 170 метрах.
      */
     fun nearestFirst(list: List<PlaceCandidate>): List<PlaceCandidate> =
         list.distinctBy { "%.5f,%.5f".format(java.util.Locale.US, it.lat, it.lon) }
             .sortedWith(
                 compareBy<PlaceCandidate>(
-                    { when (it.openNow) { true -> 0; null -> 1; false -> 2 } },
+                    { if (it.openNow == false) 1 else 0 },
                     { it.meters ?: Int.MAX_VALUE },
                 ),
             )

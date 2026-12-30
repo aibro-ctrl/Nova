@@ -113,7 +113,7 @@ interface DeviceController {
     suspend fun findPlaces(query: String, limit: Int = 6): List<PlaceCandidate> = emptyList()
 
     /** Маршрут до найденного места: карты строят путь от текущего места до точки. */
-    fun routeTo(place: PlaceCandidate, app: MapsApp?): DeviceResult =
+    fun routeTo(place: PlaceCandidate, app: MapsApp?, walking: Boolean = false): DeviceResult =
         DeviceResult("Не получилось построить маршрут.", ok = false)
 }
 

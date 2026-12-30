@@ -32,7 +32,7 @@ class RouteCategoriesTest {
             return found[query].orEmpty()
         }
 
-        override fun routeTo(place: PlaceCandidate, app: MapsApp?): DeviceResult {
+        override fun routeTo(place: PlaceCandidate, app: MapsApp?, walking: Boolean): DeviceResult {
             routed += place
             return DeviceResult("Строю маршрут.")
         }

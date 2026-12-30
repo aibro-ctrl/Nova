@@ -17,6 +17,7 @@ class RouteDialogTest {
     private class FakeDevice : DeviceController {
         val found = mutableMapOf<String, List<PlaceCandidate>>()
         val routed = mutableListOf<PlaceCandidate>()
+        val routedWalking = mutableListOf<Boolean>()
         val searched = mutableListOf<String>()
         val performed = mutableListOf<DeviceCommand>()
 
@@ -30,8 +31,9 @@ class RouteDialogTest {
             return found[query].orEmpty()
         }
 
-        override fun routeTo(place: PlaceCandidate, app: MapsApp?): DeviceResult {
+        override fun routeTo(place: PlaceCandidate, app: MapsApp?, walking: Boolean): DeviceResult {
             routed += place
+            routedWalking += walking
             return DeviceResult("Строю маршрут в Google Картах.")
         }
     }
@@ -66,6 +68,7 @@ class RouteDialogTest {
 
         val reply = e.engine.handle("построй маршрут до аптеки").text
         assertEquals("Аптека Вита", device.routed.single().name)
+        assertEquals(listOf(true), device.routedWalking, "до аптеки идут пешком, а не на машине")
         assertTrue(device.performed.isEmpty(), "карты не нужны — точка рядом: ${device.performed}")
         assertTrue(reply.contains("Аптека Вита"), reply)
         assertTrue(reply.contains("90 метр"), reply)

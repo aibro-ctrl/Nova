@@ -641,7 +641,8 @@ class AndroidDeviceController(
         return searcher.search(query, city(), point, limit)
     }
 
-    override fun routeTo(place: PlaceCandidate, app: MapsApp?): DeviceResult = route(place.title, place.lat, place.lon, app)
+    override fun routeTo(place: PlaceCandidate, app: MapsApp?, walking: Boolean): DeviceResult =
+        route(place.title, place.lat, place.lon, app, walking)
 
     private fun resolves(intent: Intent): Boolean = intent.resolveActivity(context.packageManager) != null
 

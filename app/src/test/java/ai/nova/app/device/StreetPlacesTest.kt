@@ -87,6 +87,17 @@ class StreetPlacesTest {
         assertEquals("24/7", found.first().openingHours)
     }
 
+    /** Ближайшая аптека без часов работы не должна проигрывать дальней с часами. */
+    @Test
+    fun nearerPlaceWithUnknownHoursStaysFirst() {
+        val body = "[${hit("Дальняя открытая", "amenity", "pharmacy", "55.0015", "82.900", "24/7")}," +
+            "${hit("Ближняя без часов", "amenity", "pharmacy", "55.0002", "82.900")}]"
+
+        val found = Nominatim.places(body, PlaceKind.PHARMACY, here = 55.0 to 82.9)
+
+        assertEquals(listOf("Ближняя без часов", "Дальняя открытая"), found.map { it.name })
+    }
+
     /** Вечером та же аптека уже закрыта, а круглосуточная по-прежнему открыта. */
     @Test
     fun closedInTheEveningIsMarkedClosed() {

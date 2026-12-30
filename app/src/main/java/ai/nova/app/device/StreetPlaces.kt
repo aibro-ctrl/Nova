@@ -49,6 +49,8 @@ class StreetPlaces(private val http: HttpClient) {
         val q = clean(query)
         if (q.isBlank()) return emptyList()
         val kind = Places.kind(query)
+        // Округление — только для ключа кэша (шаг около 11 метров). Сам поиск и расстояния
+        // считаются от настоящей точки: округление до сотых уводило «ближайшее» на 150 метров.
         val at = here?.let { round(it.first) to round(it.second) }
         val key = "$q|${city.orEmpty().lowercase()}|${at?.first ?: ""},${at?.second ?: ""}"
         val now = LocalDateTime.now()
@@ -56,7 +58,7 @@ class StreetPlaces(private val http: HttpClient) {
             // Часы работы могли смениться за время жизни кэша: пересчитываем «открыто сейчас».
             return refresh(hit.list, now).take(limit)
         }
-        val list = if (kind != null) byKind(kind, city, at, limit, now) else byName(q, city, here, limit, now)
+        val list = if (kind != null) byKind(kind, city, here, limit, now) else byName(q, city, here, limit, now)
         if (list.isNotEmpty()) cache[key] = Hit(System.currentTimeMillis(), list)
         if (cache.size > 40) cache.entries.removeIf { System.currentTimeMillis() - it.value.at > TTL_MS }
         return list
@@ -135,7 +137,10 @@ class StreetPlaces(private val http: HttpClient) {
         meters: Int?,
         now: LocalDateTime,
     ): List<PlaceCandidate> {
-        val text = if (city != null && !query.contains(city, ignoreCase = true)) "$query, $city" else query
+        // Город добавляем только когда ищем без рамки вокруг телефона (или по названию).
+        // Для вида места «аптека, Новосибирск» ломает распознавание категории в справочнике:
+        // вместо всех аптек района приходят только две, чьё название содержит слово «аптека».
+        val text = if (meters == null && city != null && !query.contains(city, ignoreCase = true)) "$query, $city" else query
         // Кольцо вокруг телефона: двор, квартал, район. Рамка на полгорода отвечала чем угодно,
         // кроме ближайшего: свободный поиск сортирует по релевантности, а не по расстоянию.
         val halfLat = meters?.let { it / METERS_PER_DEGREE } ?: BOX_LAT
@@ -171,7 +176,8 @@ class StreetPlaces(private val http: HttpClient) {
 
     private fun enc(text: String) = java.net.URLEncoder.encode(text, "UTF-8").replace("+", "%20")
 
-    private fun round(v: Double) = Math.round(v * 100.0) / 100.0
+    /** Ячейка кэша: четыре знака после запятой — около 11 метров, чтобы не путать соседние дома. */
+    private fun round(v: Double) = Math.round(v * 10_000.0) / 10_000.0
 
     private companion object {
         const val TAG = "Nova/Places"

@@ -203,7 +203,7 @@ internal class RouteFlows(
         lead: String,
         hint: Boolean = false,
     ): Outcome {
-        val r = device.routeTo(place, app)
+        val r = device.routeTo(place, app, walking = kind != null && !kind.byCar)
         val head = buildString {
             append(lead)
             append(" — «")
