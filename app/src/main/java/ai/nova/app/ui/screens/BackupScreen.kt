@@ -63,6 +63,9 @@ fun BackupPage(c: AppContainer, onBack: () -> Unit) {
             busy = true
             try {
                 withContext(Dispatchers.IO) {
+                    // В копию должны попасть свежие шаги и данные, пришедшие с других устройств.
+                    runCatching { c.refreshHealth() }
+                    if (auth is AuthState.SignedIn) runCatching { c.syncNow() }
                     val bytes = c.backup.export(password.toCharArray(), includeChat = s.syncChat)
                     (context.contentResolver.openOutputStream(uri, "w") ?: error("не удалось открыть файл")).use { it.write(bytes) }
                 }

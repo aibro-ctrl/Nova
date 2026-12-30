@@ -111,14 +111,20 @@ class ProvidersTest {
             bodies += (r.body as TextContent).text
             respond("""{"choices":[{"message":{"content":"ok"}}]}""", HttpStatusCode.OK, json)
         })
-        listOf("gpt-6-luna", "gpt-6.2-sol", "gpt-5.6-sol", "o4-mini", "gpt-oss-120b", "gemini-4-hydrogen").forEach { model ->
+        listOf("gpt-6-luna", "gpt-6.2-sol", "gpt-6.3-astra", "gpt-5.6-sol", "o4-mini", "gpt-oss-120b", "gemini-4-hydrogen").forEach { model ->
             OpenAiCompatibleProvider(http, AIConfig(AIProviderType.OPENAI, null, model, "sk-test-123456789"))
                 .complete(AIRequest("s", listOf(ChatMessage(ChatMessage.Role.USER, "привет"))))
         }
         val reasoning = bodies.map { it.contains("\"reasoning_effort\"") }
-        assertEquals(listOf(true, true, true, true, false, false), reasoning, bodies.toString())
+        assertEquals(listOf(true, true, true, true, true, false, false), reasoning, bodies.toString())
         assertTrue(bodies[0].contains("\"max_completion_tokens\""), bodies[0])
-        assertTrue(bodies[4].contains("\"max_tokens\""), bodies[4])
+        assertTrue(bodies[5].contains("\"max_tokens\""), bodies[5])
+    }
+
+    /** GPT Astra 6.3 доступна и в OpenAI, и в OpenRouter под своим префиксом. */
+    @Test fun gptAstra63IsSuggestedForOpenAiAndOpenRouter() {
+        assertTrue("gpt-6.3-astra" in AIProviderType.OPENAI.suggestedModels)
+        assertTrue("openai/gpt-6.3-astra" in AIProviderType.OPENROUTER.suggestedModels)
     }
 
     @Test fun geminiUsesOpenAiCompatibleEndpoint() = runTest {

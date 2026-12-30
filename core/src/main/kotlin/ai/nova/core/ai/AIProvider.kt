@@ -102,7 +102,7 @@ enum class AIProviderType(
         // По умолчанию — быстрая и недорогая модель поколения 6: голосовому ассистенту нужна скорость.
         "openai", "OpenAI", "https://api.openai.com/v1", "gpt-6-luna",
         listOf(
-            "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra", "gpt-6.1-sol", "gpt-6-luna", "gpt-6-sol", "gpt-6-astra",
+            "gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra", "gpt-6.1-sol", "gpt-6-luna", "gpt-6-sol", "gpt-6-astra",
             "gpt-5.6-sol", "gpt-5.5", "gpt-5.4-mini", "gpt-5-mini", "gpt-4.1-mini",
         ), "text-embedding-3-small", false,
     ),
@@ -123,7 +123,7 @@ enum class AIProviderType(
     OPENROUTER(
         "openrouter", "OpenRouter", "https://openrouter.ai/api/v1", "openai/gpt-6-luna",
         listOf(
-            "openai/gpt-6.2-sol", "openai/gpt-6.2-astra", "openai/gpt-6.1-sol", "openai/gpt-6-luna",
+            "openai/gpt-6.3-astra", "openai/gpt-6.2-sol", "openai/gpt-6.2-astra", "openai/gpt-6.1-sol", "openai/gpt-6-luna",
             "anthropic/claude-opus-5.5", "anthropic/claude-sonnet-5.5", "anthropic/claude-haiku-5.5",
             "google/gemini-4-hydrogen", "google/gemini-3.8-flash", "x-ai/grok-4.7",
             "deepseek/deepseek-v4.1-flash", "meta-llama/llama-3.3-70b-instruct", "mistralai/mistral-small-2603",

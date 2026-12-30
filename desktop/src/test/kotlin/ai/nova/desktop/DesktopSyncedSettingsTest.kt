@@ -62,6 +62,16 @@ class DesktopSyncedSettingsTest {
     }
 
     @Test
+    fun cloudAiSwitchUsesSharedKeyAndReadsLegacyKey() {
+        val json = DesktopSyncedSettings.toJson(Values(aiEnabled = true))
+        assertTrue("телефон и компьютер синхронизируют переключатель по общему ключу use_ai", "use_ai" in json)
+        assertEquals(true, DesktopSyncedSettings.apply(Values(aiEnabled = false), json).aiEnabled)
+
+        val legacy = JsonObject(mapOf("ai_enabled" to JsonPrimitive(false)))
+        assertEquals(false, DesktopSyncedSettings.apply(Values(aiEnabled = true), legacy).aiEnabled)
+    }
+
+    @Test
     fun keepsDeviceOnlyValuesAndIgnoresUnknownFields() {
         val local = Values(
             microphone = "mic-1",

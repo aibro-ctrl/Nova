@@ -190,6 +190,8 @@ class AssistantEngine(
     internal val web: ai.nova.core.web.ResearchManager? = null,
     /** Вода, лекарства, привычки, дыхание. */
     internal val habits: ai.nova.core.health.Habits? = null,
+    /** Обновить здоровье перед ответом по шагам/сну/пульсу и итогами. На десктопе и в тестах пусто. */
+    internal val onHealthRefresh: suspend () -> Unit = {},
     /** Строка про траты за день для «итогов дня» (null — не показывать). */
     internal val daySpend: suspend (java.time.LocalDate) -> String? = { null },
     /** «Будь деловой» — приложение сохраняет новый характер. */
@@ -214,7 +216,10 @@ class AssistantEngine(
 ) {
     internal val review = ai.nova.core.review.Review(
         notes, tasks, reminders,
-        habitLog = { a, b -> habits?.log(a, b).orEmpty() },
+        habitLog = { a, b ->
+            if (habits != null) onHealthRefresh()
+            habits?.log(a, b).orEmpty()
+        },
         expenses = expensesBetween, time = time,
     )
 
@@ -1103,6 +1108,8 @@ class AssistantEngine(
     /** Давление, вес, сон, показания счётчиков. Запись — как создание записей, просмотр — личное. */
     internal suspend fun vitalsTurn(text: String, cfg: AssistantSettings): AssistantReply? {
         val v = habits?.vitals ?: return null
+        // Свежие шаги/сон/пульс из Health Connect и с часов — до того, как читаем журнал.
+        if (ai.nova.core.health.Vitals.looksRelated(text)) runCatching { onHealthRefresh() }
         // Сначала только разбор: на заблокированном экране не записываем и не показываем лишнего.
         val policy = cfg.lockPolicy ?: if (cfg.locked) LockPolicy.SAFE else null
         val r = v.handle(text) ?: return null

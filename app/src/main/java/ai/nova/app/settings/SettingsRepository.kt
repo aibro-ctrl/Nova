@@ -591,7 +591,8 @@ class SettingsRepository private constructor(
         o.bool("screen_ai_consent")?.let { p[K.screenAiConsent] = it }
         o.bool("sync_chat")?.let { p[K.syncChat] = it }
         o.bool("embeddings")?.let { p[K.embeddings] = it }
-        o.bool("use_ai")?.let { p[K.useAI] = it }
+        // use_ai — основной ключ; ai_enabled приходит со старых сборок компьютера.
+        (o.bool("use_ai") ?: o.bool("ai_enabled"))?.let { p[K.useAI] = it }
         o.string("maps_app")?.let { p[K.mapsApp] = it }
         o.string("search_engine")?.let { p[K.searchEngine] = it }
         o.string("music_app")?.let { p[K.musicApp] = it }

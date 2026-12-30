@@ -88,6 +88,38 @@ class ProductWatchTest {
     }
 
     @Test
+    fun `товар без рейтинга не проходит фильтр минимального рейтинга`() = runTest {
+        val noRating = product("1", 3000).copy(rating = null)
+        val good = product("2", 3000).copy(rating = 4.8)
+        val host = Host(listOf(noRating, good))
+        val store = InMemoryWatchStore(listOf(watch().copy(minRating = 4.5)))
+
+        val found = ProductWatchRunner(store, host, time).check()
+
+        assertEquals(listOf("2"), found.single().products.map { it.id })
+    }
+
+    @Test
+    fun `история цены не путает одинаковые id с разных площадок`() = runTest {
+        val host = Host(listOf(product("1", 900)))
+        val store = InMemoryWatchStore(
+            listOf(watch(seen = setOf("wb:1"))),
+            listOf(
+                ProductWatchHit(
+                    id = "watch:test:ozon:1", watchId = "watch:test", marketplace = "ozon", productId = "1",
+                    title = "Часы Samsung 1", url = "https://www.ozon.ru/product/1/",
+                    imageUrl = null, price = 1000, oldPrice = null, rating = 4.5, foundAt = time.now(),
+                ),
+            ),
+        )
+
+        // Товар WB с тем же id ещё не имел истории: снижения цены относительно Ozon быть не должно.
+        val found = ProductWatchRunner(store, host, time).check()
+
+        assertTrue(found.isEmpty(), "цена Ozon не должна считаться прежней ценой товара WB")
+    }
+
+    @Test
     fun `дешёвые показываются первыми`() = runTest {
         val host = Host(listOf(product("1", 8000), product("2", 2000), product("3", 5000)))
         val store = InMemoryWatchStore(listOf(watch()))

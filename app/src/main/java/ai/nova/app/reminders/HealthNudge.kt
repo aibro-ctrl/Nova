@@ -31,7 +31,7 @@ object HealthNudge {
         var next = now.with(at).withSecond(0).withNano(0)
         if (!next.isAfter(now)) next = next.plusDays(1)
         val request = PeriodicWorkRequestBuilder<Worker>(24, TimeUnit.HOURS)
-            .setInitialDelay(Duration.between(now, next).toMinutes(), TimeUnit.MINUTES)
+            .setInitialDelay(Duration.between(now, next).toMillis(), TimeUnit.MILLISECONDS)
             .build()
         val policy = if (replace) ExistingPeriodicWorkPolicy.REPLACE else ExistingPeriodicWorkPolicy.KEEP
         wm.enqueueUniquePeriodicWork(WORK, policy, request)
@@ -44,6 +44,9 @@ object HealthNudge {
             val settings = c.settings.current()
             if (!settings.healthNudges || !settings.healthSync) return Result.success()
             c.awaitReady()
+            // Свежие шаги за сегодня: без обновления журнал мог остаться со вчерашнего открытия приложения,
+            // и вечерняя подсказка говорила «шагов нет», хотя человек прошёл свою норму.
+            runCatching { c.refreshHealth() }
             val now = c.time.now()
             val from = c.time.today().minusDays(2).atStartOfDay(c.time.zone()).toInstant()
             val entries = c.store.habits.since(from).filter {

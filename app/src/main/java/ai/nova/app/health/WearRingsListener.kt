@@ -12,6 +12,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
 
 /**
@@ -29,15 +30,14 @@ class WearRingsListener : WearableListenerService() {
         val node = event.sourceNodeId ?: return
         val container = (application as? NovaApp)?.container ?: return
         scope.launch {
-            // Отвечаем тем, что уже посчитано: экран часов не должен ждать Health Connect.
             runCatching { container.awaitReady() }
+            // Сначала обновляем цифры, но не держим экран часов дольше нескольких секунд.
+            runCatching { withTimeoutOrNull(6_000) { container.refreshHealth() } }
             val state = WearRings.of(container.lastHealthDay)
             runCatching {
                 Wearable.getMessageClient(this@WearRingsListener)
                     .sendMessage(node, WearRings.STATE, WearRings.encode(state)).await()
             }.onFailure { Logger.w(TAG, "Кольца не ушли на часы", it) }
-            // А цифры обновляем следом: следующий взгляд на часы покажет свежие шаги.
-            runCatching { container.refreshHealth() }
         }
     }
 

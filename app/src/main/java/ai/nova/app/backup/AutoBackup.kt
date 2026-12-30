@@ -16,6 +16,7 @@ import ai.nova.app.NovaApp
 import ai.nova.app.R
 import ai.nova.app.reminders.Notifications
 import ai.nova.app.ui.MainActivity
+import ai.nova.core.auth.AuthState
 import ai.nova.core.backup.BackupCodec
 import ai.nova.core.util.Logger
 import java.time.LocalDate
@@ -70,6 +71,9 @@ object AutoBackup {
     suspend fun runNow(context: Context): String {
         val c = (context.applicationContext as NovaApp).container
         c.awaitReady()
+        // Свежие шаги и сон из Health Connect и данные аккаунта должны попасть в копию, а не вчерашние.
+        runCatching { c.refreshHealth() }
+        if (c.auth.state.value is AuthState.SignedIn) runCatching { c.syncNow() }
         val tree = folder(context) ?: error("папка не выбрана")
         val password = c.secrets.get(SECRET) ?: error("пароль автокопии недоступен — включите автокопию заново")
         val bytes = c.backup.export(password.toCharArray(), includeChat = c.settings.current().syncChat)

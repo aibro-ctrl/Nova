@@ -87,6 +87,16 @@ class RuDateTimeParserTest {
         assertEquals(LocalDate.of(2026, 12, 31), parser.parse("31.12", today).spec.date)
     }
 
+    @Test fun feb29RollsToNextLeapYear() {
+        // В невисокосный 2026-й «29 февраля» — ближайший високосный 2028 год.
+        assertEquals(LocalDate.of(2028, 2, 29), parser.parse("29 февраля", today).spec.date)
+        assertEquals(LocalDate.of(2028, 2, 29), parser.parse("29.02", today).spec.date)
+        // Если високосный год уже прошёл — следующий високосный, а не пустота.
+        assertEquals(LocalDate.of(2032, 2, 29), parser.parse("29 февраля", LocalDate.of(2028, 3, 1)).spec.date)
+        // 31 февраля по-прежнему не существует.
+        assertNull(parser.parse("31 февраля", today).spec.date)
+    }
+
     @Test fun weeklyRecurrence() {
         val r = parser.parse("каждый понедельник в 9 утра напоминай проверить почту", today)
         val rec = assertNotNull(r.spec.recurrence)

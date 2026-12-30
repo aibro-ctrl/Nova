@@ -27,12 +27,19 @@ import kotlinx.coroutines.launch
 class NovaHealthWidget : AppWidgetProvider() {
 
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
-        refresh(context, manager, ids)
+        // Система будит виджет раз в 30 минут: сначала обновляем журнал здоровья, потом рисуем.
+        val c = (context.applicationContext as? NovaApp)?.container
+        if (c == null) { refresh(context, manager, ids); return }
+        scope.launch {
+            runCatching { c.refreshHealth() }
+            refreshNow(context, manager, ids)
+        }
     }
 
     companion object {
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+        /** Перерисовать виджет по уже обновлённому журналу (вызывается из HealthController без рекурсии). */
         fun refreshAll(context: Context) {
             val manager = AppWidgetManager.getInstance(context) ?: return
             val ids = runCatching { manager.getAppWidgetIds(ComponentName(context, NovaHealthWidget::class.java)) }
@@ -42,17 +49,19 @@ class NovaHealthWidget : AppWidgetProvider() {
         }
 
         private fun refresh(context: Context, manager: AppWidgetManager, ids: IntArray) {
+            scope.launch { refreshNow(context, manager, ids) }
+        }
+
+        private suspend fun refreshNow(context: Context, manager: AppWidgetManager, ids: IntArray) {
             val app = context.applicationContext as? NovaApp ?: return
             val c = app.container
-            scope.launch {
-                val day = runCatching {
-                    val start = c.time.today().atStartOfDay(c.time.zone()).toInstant()
-                    val entries = c.store.habits.since(start)
-                    HealthDays.byDate(entries, c.time.zone())[c.time.today()]
-                }.getOrNull() ?: HealthDay(c.time.today())
-                val views = views(context, day)
-                ids.forEach { runCatching { manager.updateAppWidget(it, views) } }
-            }
+            val day = runCatching {
+                val start = c.time.today().atStartOfDay(c.time.zone()).toInstant()
+                val entries = c.store.habits.since(start)
+                HealthDays.byDate(entries, c.time.zone())[c.time.today()]
+            }.getOrNull() ?: HealthDay(c.time.today())
+            val views = views(context, day)
+            ids.forEach { runCatching { manager.updateAppWidget(it, views) } }
         }
 
         private fun views(context: Context, day: HealthDay): RemoteViews {

@@ -22,12 +22,14 @@ object TaskReminders {
 
     /** Ставит напоминание к сроку, если у задачи есть и дата, и время, и они ещё впереди. */
     suspend fun schedule(task: TaskItem, reminders: ReminderRepository, scheduler: ReminderScheduler, zone: ZoneId, now: Instant): Reminder? {
+        // Прежнее напоминание снимаем всегда: задача могла стать выполненной, потерять срок
+        // или переехать в прошлое — старое всё равно не должно сработать.
+        cancel(task.title, reminders, scheduler)
         if (task.done) return null
         val date = task.dueDate ?: return null
         val time = task.dueTime ?: return null
         val at = ZonedDateTime.of(date, time, zone).toInstant()
         if (!at.isAfter(now)) return null
-        cancel(task.title, reminders, scheduler)
         return reminders.create(PREFIX + task.title, at, null, zone.id).also { scheduler.schedule(it) }
     }
 

@@ -105,8 +105,11 @@ internal fun VoiceSpeechPage(c: AppContainer, onBack: () -> Unit) {
                     s.bargeIn,
                 ) { v -> scope.launch { c.settings.setBargeIn(v) } }
             }
+        }
+        item(key = "mic-sound") {
             Group(Modifier.padding(top = 12.dp)) {
                 // Щелчок микрофона сбивал и разговор, и песню: теперь его можно выключить совсем.
+                // Настройка относится к самому слушанию, поэтому доступна и без голосовых ответов.
                 SwitchItem(
                     "Звук микрофона",
                     if (s.micSound) "Короткий щелчок, когда ${s.assistantName} начинает слушать"

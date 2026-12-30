@@ -341,11 +341,15 @@ class AppContainer(private val context: Context) {
      * Объявлено до [network]: сетевой колбэк приходит из системного потока сразу после регистрации,
      * и обращение к ещё не созданному полю уронило бы приложение.
      */
-    val healthAuto = ai.nova.app.health.HealthAutoSync(
+    val healthAuto: ai.nova.app.health.HealthAutoSync = ai.nova.app.health.HealthAutoSync(
         scope = appScope,
         signedIn = { auth.userId != null },
         enabled = { settings.settings.value.healthLan },
-        send = { healthSend.autoSend() },
+        send = {
+            // Сначала свежие шаги/сон/пульс, потом отпечаток и отправка на компьютер.
+            runCatching { refreshHealth() }
+            healthSend.autoSend()
+        },
     )
 
     val network = NetworkMonitor(
@@ -858,6 +862,7 @@ class AppContainer(private val context: Context) {
         research = research,
         web = webResearch,
         habits = health,
+        onHealthRefresh = { runCatching { refreshHealth() } },
         daySpend = ::daySpend,
         onPersona = { p -> appScope.launch { settings.setPersona(p.wire) } },
         // «Нова, выключись»: гасим ползунок «Слышать Нову без нажатия» и отпускаем микрофон.
@@ -937,7 +942,9 @@ class AppContainer(private val context: Context) {
     val lastHealthDay: ai.nova.core.health.ActivityRings.Rings get() = healthController.lastDay
 
     /** Здоровье и привычки: «Мой день» знает, сколько напоминаний сегодня пропущено. */
-    val health: ai.nova.core.health.Habits by lazy { ai.nova.core.health.Habits(store.habits, time) { missedToday() } }
+    val health: ai.nova.core.health.Habits by lazy {
+        ai.nova.core.health.Habits(store.habits, time, { missedToday() }, beforeHealthRead = { refreshHealth() })
+    }
 
     init {
         // Настройка «Уведомления Нова» гейтит информационные пуши: траты из банков, сводки, результаты.

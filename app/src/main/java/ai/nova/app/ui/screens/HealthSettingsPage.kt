@@ -232,6 +232,7 @@ fun HealthSettingsPage(c: AppContainer, onBack: () -> Unit) {
                         {
                             scope.launch {
                                 sending = true
+                                runCatching { c.refreshHealth() }
                                 result = c.healthSend.send(code)
                                 sending = false
                             }
@@ -264,6 +265,7 @@ fun HealthSettingsPage(c: AppContainer, onBack: () -> Unit) {
                                             scanning = false
                                             scope.launch {
                                                 sending = true
+                                                runCatching { c.refreshHealth() }
                                                 result = c.healthSend.send(parsed)
                                                 sending = false
                                             }
@@ -309,7 +311,7 @@ fun HealthSettingsPage(c: AppContainer, onBack: () -> Unit) {
             source = s.healthSource,
             onTakeFromWatch = { on ->
                 scope.launch {
-                    c.settings.setHealthSource(if (on) ai.nova.app.settings.HealthSource.WATCH else ai.nova.app.settings.HealthSource.AUTO)
+                    c.settings.setHealthSource(if (on) ai.nova.app.settings.HealthSource.WATCH else ai.nova.app.settings.HealthSource.PHONE)
                     c.refreshHealth()
                 }
             },

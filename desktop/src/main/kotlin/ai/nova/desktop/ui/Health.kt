@@ -22,7 +22,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -70,9 +72,15 @@ fun HealthScreen(c: DesktopContainer, receiverCode: String?, lastReceived: Strin
     var syncOn by remember { mutableStateOf(settingsState.healthShare) }
     var code by remember { mutableStateOf(receiverCode) }
 
+    val scope = rememberCoroutineScope()
     LaunchedEffect(tick) {
         val from = Instant.now().minusSeconds(30L * 24 * 3600)
         entries = c.store.habits.since(from)
+    }
+    // При открытии экрана подтягиваем свежие данные с телефона и перечитываем журнал.
+    LaunchedEffect(Unit) {
+        runCatching { c.syncNow() }
+        tick++
     }
 
     val today = LocalDate.now()
@@ -91,7 +99,12 @@ fun HealthScreen(c: DesktopContainer, receiverCode: String?, lastReceived: Strin
         LazyColumn(contentPadding = PaddingValues(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             item {
                 PageHeader("Здоровье", "Активность, сон и пульс с телефона и часов") {
-                    GhostButton("Обновить", { tick++ })
+                    GhostButton("Обновить", {
+                        scope.launch {
+                            runCatching { c.syncNow() }
+                            tick++
+                        }
+                    })
                 }
             }
             item {

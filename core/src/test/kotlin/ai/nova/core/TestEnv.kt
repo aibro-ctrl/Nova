@@ -36,6 +36,8 @@ class TestEnv(
     private val research: ai.nova.core.skills.ResearchService? = null,
     /** Обёртка над тратами (например, передача в Финансовый помощник). */
     wrapExpenses: (ai.nova.core.domain.ExpenseRepository) -> ai.nova.core.domain.ExpenseRepository = { it },
+    /** Обновление здоровья перед чтением шагов/сна/пульса и итогами (в тестах — счётчик вызовов). */
+    private val healthRefresh: suspend () -> Unit = {},
 ) {
     val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY).also { NovaDatabase.Schema.create(it) }
     val store = LocalStore(driver, time, Dispatchers.Unconfined)
@@ -101,7 +103,8 @@ class TestEnv(
         skills = skillsFactory?.invoke(time),
         localChat = localChat,
         research = research,
-        habits = Habits(store.habits, time),
+        habits = Habits(store.habits, time, beforeHealthRead = healthRefresh),
+        onHealthRefresh = healthRefresh,
         daySpend = { d -> store.expenses.between(d, d).takeIf { it.isNotEmpty() }?.let { "Потрачено: ${it.sumOf { e -> e.amountMinor } / 100} ₽." } },
         onPersona = { onPersona(it) },
         onWakeWordOff = { onWakeWordOff() },

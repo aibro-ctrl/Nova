@@ -21,6 +21,8 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         val c = (applicationContext as NovaApp).container
         c.awaitReady()
         if (c.auth.state.value !is AuthState.SignedIn) return Result.success()
+        // Перед синхронизацией подтягиваем свежие шаги, сон и пульс из Health Connect и с часов.
+        runCatching { c.refreshHealth() }
         val report = c.syncNow()
         if (report.pulled > 0) c.rescheduleReminders()
         // «Найди телефон»: команда пришла с компьютера — отзываемся.

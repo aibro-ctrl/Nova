@@ -137,7 +137,8 @@ internal object ProductRelevance {
         if (product.title.isBlank()) return false
         if (product.available == false) return false
         if (watch.priceTo != null && (product.price == null || product.price > watch.priceTo)) return false
-        if (watch.minRating != null && product.rating != null && product.rating < watch.minRating) return false
+        // Если площадка рейтинг не сообщила, он не может подтвердить требование «не ниже …».
+        if (watch.minRating != null && (product.rating == null || product.rating < watch.minRating)) return false
         if (!isDirectProductUrl(product)) return false
 
         val brand = watch.effectiveBrand()
@@ -426,19 +427,20 @@ class ProductWatchRunner(
 
     private suspend fun checkOne(watch: ProductWatch, limit: Int): Found {
         val relevant = ProductWatchSearch.find(host, watch, limit = HIT_LIMIT)
-        val history = store.hits(watch.id).associateBy { it.productId }
+        // История хранится по паре «площадка + id товара»: одинаковые id с разных площадок не путаются.
+        val history = store.hits(watch.id).associateBy { "${it.marketplace}:${it.productId}" }
         val fresh = relevant
             .distinctBy { ProductWatch.key(it) }
             .filter { ProductWatch.key(it) !in watch.seen }
             .take(limit)
         val drops = relevant.filter { p ->
-            val old = history[p.id]?.price
+            val old = history[ProductWatch.key(p)]?.price
             old != null && p.price != null && p.price < old
         }
         val now = time.now()
         val saved = ArrayList<ShoppingProduct>()
         for (p in (fresh + drops).distinctBy { ProductWatch.key(it) }) {
-            val prev = history[p.id]
+            val prev = history[ProductWatch.key(p)]
             val oldPrice = when {
                 prev?.price != null && p.price != null && p.price < prev.price -> prev.price
                 else -> p.oldPrice
@@ -459,7 +461,7 @@ class ProductWatchRunner(
             runCatching { store.saveHit(hit) }.onFailure { Logger.w(TAG, "Не удалось сохранить находку", it) }
             saved += p
         }
-        val dropsMap = drops.mapNotNull { p -> history[p.id]?.price?.takeIf { p.price != null && p.price < it }?.let { p to it } }
+        val dropsMap = drops.mapNotNull { p -> history[ProductWatch.key(p)]?.price?.takeIf { p.price != null && p.price < it }?.let { p to it } }
             .associate { (p, old) -> ProductWatch.key(p) to old }
         // Показанное запоминаем всегда — даже когда новинок нет: иначе старые товары всплывут завтра.
         val seen = (watch.seen + relevant.map { ProductWatch.key(it) })

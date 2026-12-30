@@ -326,13 +326,14 @@ class ActionExecutor(
                 if (action.commands.isEmpty()) return error("Не поняла, что делать по этой фразе.")
                 val r = repo.save(action.trigger, action.commands)
                 val rule = action.schedule
+                val text = ai.nova.core.model.Routine.SCHEDULE_PREFIX + r.trigger
+                val key = ai.nova.core.model.Routine.normalize(r.trigger)
+                // Старое расписание того же сценария снимаем всегда: человек мог убрать повтор.
+                reminders.all().filter {
+                    it.text.startsWith(ai.nova.core.model.Routine.SCHEDULE_PREFIX) &&
+                        ai.nova.core.model.Routine.normalize(it.text.removePrefix(ai.nova.core.model.Routine.SCHEDULE_PREFIX)) == key
+                }.forEach { reminders.delete(it.id); scheduler.cancel(it.id) }
                 if (rule != null) {
-                    val text = ai.nova.core.model.Routine.SCHEDULE_PREFIX + r.trigger
-                    val key = ai.nova.core.model.Routine.normalize(r.trigger)
-                    reminders.all().filter {
-                        it.text.startsWith(ai.nova.core.model.Routine.SCHEDULE_PREFIX) &&
-                            ai.nova.core.model.Routine.normalize(it.text.removePrefix(ai.nova.core.model.Routine.SCHEDULE_PREFIX)) == key
-                    }.forEach { reminders.delete(it.id); scheduler.cancel(it.id) }
                     val rem = reminders.create(text, rule.nextAfter(now, zone, now), rule, zone.id)
                     scheduler.schedule(rem)
                     return changed(

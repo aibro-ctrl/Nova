@@ -476,9 +476,16 @@ class RuDateTimeParser {
 
     private fun safeDate(today: LocalDate, day: Int, month: Int, year: Int?): LocalDate? {
         if (month !in 1..12) return null
-        val y = year ?: today.year
-        val date = runCatching { LocalDate.of(y, month, day) }.getOrNull() ?: return null
-        return if (year == null && date.isBefore(today)) runCatching { LocalDate.of(y + 1, month, day) }.getOrNull() else date
+        if (year != null) return runCatching { LocalDate.of(year, month, day) }.getOrNull()
+        val y = today.year
+        val same = runCatching { LocalDate.of(y, month, day) }.getOrNull()
+        if (same != null && !same.isBefore(today)) return same
+        // 29 февраля бывает не каждый год: берём ближайший високосный, а не сдаёмся.
+        for (delta in 1..8) {
+            val d = runCatching { LocalDate.of(y + delta, month, day) }.getOrNull()
+            if (d != null && !d.isBefore(today)) return d
+        }
+        return null
     }
 
     private fun remainder(text: String, tokens: List<Tok>, consumed: BooleanArray): String {

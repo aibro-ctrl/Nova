@@ -117,6 +117,34 @@ class SettingsProfileSyncTest {
     }
 
     @Test
+    fun cloudAiMasterSwitchSyncsBothWaysWithLegacyKey() = runTest {
+        val (scopeA, fileA) = resources()
+        val (scopeB, fileB) = resources()
+        try {
+            val phone = repository(scopeA, fileA)
+            val desktop = repository(scopeB, fileB)
+            phone.setUseAI(true)
+            // Телефон и компьютер пишут общий ключ use_ai.
+            desktop.applyRemote(phone.local()!!)
+            assertTrue("включённый облачный AI доехал до компьютера", desktop.current().useAI)
+
+            // Старая сборка компьютера присылает ai_enabled вместо use_ai.
+            val oldSettings = kotlinx.serialization.json.JsonObject(
+                phone.local()!!["settings"]!!.jsonObject.filterKeys { it != "use_ai" } +
+                    ("ai_enabled" to kotlinx.serialization.json.JsonPrimitive(false)),
+            )
+            val legacy = kotlinx.serialization.json.JsonObject(phone.local()!! + ("settings" to oldSettings))
+            desktop.applyRemote(legacy)
+            assertFalse("старый ключ ai_enabled тоже понимается", desktop.current().useAI)
+        } finally {
+            scopeA.cancel()
+            scopeB.cancel()
+            fileA.delete()
+            fileB.delete()
+        }
+    }
+
+    @Test
     fun neverPutsDeviceSecretsIntoSharedSettings() = runTest {
         val (scope, file) = resources()
         try {

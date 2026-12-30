@@ -33,7 +33,7 @@ object MorningBrief {
         var next = now.with(at(context)).withSecond(0).withNano(0)
         if (!next.isAfter(now)) next = next.plusDays(1)
         val request = PeriodicWorkRequestBuilder<Worker>(24, TimeUnit.HOURS)
-            .setInitialDelay(Duration.between(now, next).toMinutes(), TimeUnit.MINUTES)
+            .setInitialDelay(Duration.between(now, next).toMillis(), TimeUnit.MILLISECONDS)
             .build()
         // KEEP: не сдвигаем уже запланированное время при каждом запуске приложения.
         // REPLACE: человек сменил время в настройках — пересобираем расписание.

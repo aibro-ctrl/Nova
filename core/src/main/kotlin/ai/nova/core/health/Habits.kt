@@ -97,9 +97,15 @@ class HabitStore(
         val end = day.plusDays(1).atStartOfDay(zone()).toInstant().toEpochMilli()
         // Один показатель дня — одна строка. Старые записи (в том числе случайные id из облака)
         // помечаем удалёнными, чтобы при синхронизации они не прибавились к новой цифре.
-        q.selectKindSince(kind, from.toEpochMilli()).executeAsList()
-            .filter { it.at < end }
-            .forEach { row -> q.upsert(row.copy(deleted = 1, dirty = 1, updated_at = nowMs())) }
+        val rows = q.selectKindSince(kind, from.toEpochMilli()).executeAsList().filter { it.at < end }
+        val id = dailyId(kind, day)
+        // Та же цифра за тот же день — не переписываем строку: иначе каждое обновление здоровья
+        // помечало бы запись изменённой и заново гнало её в синхронизацию.
+        val same = rows.singleOrNull()?.takeIf {
+            it.id == id && it.deleted == 0L && it.name == name && Math.abs(it.amount - amount) < 1e-9
+        }
+        if (same != null) return@io same.toDomain()
+        rows.forEach { row -> q.upsert(row.copy(deleted = 1, dirty = 1, updated_at = nowMs())) }
         if (amount <= 0.0) null else insertDaily(kind, name, amount, day, at).also { changed() }
     }
 
@@ -436,6 +442,8 @@ class Habits(
     private val time: TimeSource,
     /** Сколько напоминаний сработало и осталось без «Готово» — попадает в «Мой день». В тестах и на десктопе ноль. */
     private val missedReminders: suspend () -> Int = { 0 },
+    /** Обновить здоровье перед «Итогами дня», чтобы шаги и сон были свежими. В тестах и на десктопе пусто. */
+    private val beforeHealthRead: suspend () -> Unit = {},
 ) {
     /** Давление, вес, сон, счётчики — в том же журнале. */
     val vitals: Vitals by lazy { Vitals(store, time) }
@@ -687,6 +695,7 @@ class Habits(
             return Reply(saveMood(score, ""), changed = true)
         }
         if (Regex("""^(?:итоги\s+дня|мой\s+день|как\s+(?:мой\s+)?день|сводка\s+дня|подведи\s+итоги(?:\s+дня)?|как\s+я\s+провел[аи]?\s+день|что\s+(?:я\s+)?сегодня\s+сделал[аи]?)$""").containsMatchIn(t)) {
+            beforeHealthRead()
             return Reply(daySummary(tasksDone(), spend(), BriefBlocks.ALL, missedReminders()))
         }
         return null
@@ -725,7 +734,7 @@ class Habits(
             if (BriefBlocks.on(blocks, BriefBlocks.TASKS)) {
                 add(if (tasksDone > 0) "Закрыто задач: $tasksDone." else "Закрытых задач сегодня нет.")
             }
-            if (missed > 0) add("Не подтверждено напоминаний: $missed.")
+            if (BriefBlocks.on(blocks, BriefBlocks.REMINDERS) && missed > 0) add("Не подтверждено напоминаний: $missed.")
             if (BriefBlocks.on(blocks, BriefBlocks.SPEND)) spend?.let { add(it) }
         }
         if (parts.isEmpty()) return ""

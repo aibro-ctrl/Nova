@@ -29,7 +29,7 @@ object DesktopSyncedSettings {
         put("theme_style", v.accent)
         put("nova_voice", v.novaVoice)
         put("nova_cloud", v.novaCloud)
-        put("ai_enabled", v.aiEnabled)
+        put("use_ai", v.aiEnabled)
         put("ai_provider", v.aiProvider)
         put("ai_model", v.aiModel)
         put("ai_endpoint", v.aiEndpoint)
@@ -53,7 +53,8 @@ object DesktopSyncedSettings {
         accent = o.string("theme_style") ?: o.string("accent") ?: v.accent,
         novaVoice = o.string("nova_voice") ?: v.novaVoice,
         novaCloud = o.bool("nova_cloud") ?: v.novaCloud,
-        aiEnabled = o.bool("ai_enabled") ?: v.aiEnabled,
+        // use_ai — общий ключ с телефоном; ai_enabled читаем для старых профилей.
+        aiEnabled = o.bool("use_ai") ?: o.bool("ai_enabled") ?: v.aiEnabled,
         aiProvider = o.string("ai_provider") ?: v.aiProvider,
         aiModel = o.string("ai_model") ?: v.aiModel,
         aiEndpoint = o.string("ai_endpoint") ?: v.aiEndpoint,

@@ -64,8 +64,19 @@ class ReminderReceiver : BroadcastReceiver() {
                         AlarmActivity.finishIfShowing(id)
                         val minutes = if (intent.action == ACTION_SNOOZE_HOUR) 60L else SNOOZE_MINUTES
                         c.store.reminders.get(id)?.let { r ->
-                            val snoozed = c.store.reminders.update(r.copy(triggerAt = Instant.now().plusSeconds(minutes * 60), active = true))
-                            c.reminderScheduler.schedule(snoozed)
+                            val until = Instant.now().plusSeconds(minutes * 60)
+                            if (r.recurrence == null) {
+                                val snoozed = c.store.reminders.update(r.copy(triggerAt = until, active = true))
+                                c.reminderScheduler.schedule(snoozed)
+                            } else {
+                                // Повторяющееся уже перенесено на следующий срок по своему правилу.
+                                // Сдвигать его triggerAt нельзя: иначе отложенный показ навсегда сдвинет
+                                // якорь повтора (например, «каждый час» начнёт срабатывать в :10).
+                                val snoozed = c.store.reminders.create(r.text, until, null, r.timeZone)
+                                if (c.nags.isCritical(r.id)) c.nags.markCritical(snoozed.id)
+                                if (c.nags.repeats(r.id) != null) c.nags.mark(snoozed.id)
+                                c.reminderScheduler.schedule(snoozed)
+                            }
                         }
                     }
                     ACTION_TOMORROW -> {

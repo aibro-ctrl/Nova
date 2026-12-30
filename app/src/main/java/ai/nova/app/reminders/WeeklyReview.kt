@@ -30,7 +30,7 @@ object WeeklyReview {
         var next = now.with(TemporalAdjusters.nextOrSame(DayOfWeek.SUNDAY)).with(at(context)).withSecond(0).withNano(0)
         if (!next.isAfter(now)) next = next.plusWeeks(1)
         val request = PeriodicWorkRequestBuilder<Worker>(7, TimeUnit.DAYS)
-            .setInitialDelay(Duration.between(now, next).toMinutes(), TimeUnit.MINUTES)
+            .setInitialDelay(Duration.between(now, next).toMillis(), TimeUnit.MILLISECONDS)
             .build()
         val policy = if (replace) ExistingPeriodicWorkPolicy.REPLACE else ExistingPeriodicWorkPolicy.KEEP
         wm.enqueueUniquePeriodicWork(WORK, policy, request)
