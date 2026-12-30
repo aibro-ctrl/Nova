@@ -2,7 +2,7 @@
 <resources>
     <color name="nova_background">#F8F8FA</color>
     <color name="nova_accent">#6366F1</color>
-    <color name="ic_launcher_background">#F9F2E9</color>
+    <color name="ic_launcher_background">#102F35</color>
 
     <!-- Общие цвета виджетов: одна карточка и одна типографика на все виды. -->
     <color name="widget_ink">#FF22282A</color>

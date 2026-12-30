@@ -36,6 +36,7 @@ import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Feedback
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lightbulb
@@ -858,6 +859,20 @@ private fun AboutSection(c: DesktopContainer, s: DesktopSettings.Values) {
             WhatsNewDialog(Changelog.releases, c.updates.current) { whatsNew = false }
         }
         Panel {
+            SectionLabel("Связь с разработчиком")
+            Text(
+                "Пожелания, предложения или ошибки в ПО — откроется новая заявка на GitHub, её можно дополнить и отправить.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 12.dp)) {
+                GhostButton(
+                    "Написать разработчику",
+                    { openUrl(feedbackUrl(AppVersion.current, System.getProperty("os.name").orEmpty())) },
+                    icon = Icons.Rounded.Feedback,
+                )
+            }
+        }
+        Panel {
             SectionLabel("Данные")
             Text("Папка: ${c.dataDir.absolutePath}", style = MaterialTheme.typography.bodyMedium)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 12.dp)) {
@@ -886,6 +901,20 @@ private fun openPath(dir: File) {
 /** Открыть ссылку в браузере. */
 internal fun openUrl(url: String) {
     runCatching { if (java.awt.Desktop.isDesktopSupported()) java.awt.Desktop.getDesktop().browse(java.net.URI(url)) }
+}
+
+/** Ссылка на новую заявку в GitHub с версией и системой — как «Написать разработчику» на телефоне. */
+internal fun feedbackUrl(version: String, os: String): String {
+    fun enc(text: String) = java.net.URLEncoder.encode(text, Charsets.UTF_8.name()).replace("+", "%20")
+    val title = "Пожелание или ошибка в Нова"
+    val body = buildString {
+        appendLine("Что хотелось бы изменить или что не работает:")
+        appendLine()
+        appendLine()
+        appendLine("---")
+        append("Нова $version · Windows${if (os.isNotBlank()) " · $os" else ""}")
+    }
+    return "https://github.com/aibro-ctrl/Nova/issues/new?title=${enc(title)}&body=${enc(body)}"
 }
 
 @Composable

@@ -155,6 +155,23 @@ class RouteDialogTest {
         assertEquals(1, device.performed.size, "места не перелистываем повторно: ${device.performed}")
     }
 
+    /** «Ещё ещё ещё» после маршрута — это следующее место, а не новая заметка «Ещё». */
+    @Test
+    fun repeatedEshyoAfterRouteShowsNextPlaceWithoutCreatingNote() = runTest {
+        val device = FakeDevice()
+        device.found["фастфуд"] = listOf(place("Кафе Любимое", 504), place("Вкусно и точка", 650))
+        val e = TestEnv(device = device)
+
+        e.engine.handle("где поесть")
+        e.engine.handle("быстро перекусить")
+        assertEquals("Кафе Любимое", device.routed.single().name)
+
+        val reply = e.engine.handle("ещё ещё ещё").text
+        assertEquals(listOf("Кафе Любимое", "Вкусно и точка"), device.routed.map { it.name })
+        assertTrue(reply.contains("Вкусно и точка"), reply)
+        assertTrue(e.store.notes.all().isEmpty(), "заметка не создаётся: ${e.store.notes.all().map { it.title }}")
+    }
+
     @Test
     fun vagueFoodAsksFirstAndThenRoutes() = runTest {
         val device = FakeDevice()

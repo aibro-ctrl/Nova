@@ -9,7 +9,8 @@ import ai.nova.core.nlp.Rx
 enum class Persona(val wire: String, val title: String, val hint: String) {
     CARING("caring", "Заботливая", "тепло и внимательно, на «вы»: «Готово, записала. Если что — я рядом»"),
     BUSINESS("business", "Деловая", "сухо и коротко, предметом: «Расход: 500 ₽, продукты»"),
-    PLAYFUL("playful", "Шутливая", "живо и с обращением: «Золотце! Записала 500 ₽»");
+    PLAYFUL("playful", "Шутливая", "живо и с обращением: «Золотце! Записала 500 ₽»"),
+    OBEDIENT("obedient", "Послушная", "с готовностью и по-военному: «Слушаюсь! Записала 500 ₽. Будет исполнено»");
 
     /** Как характер звучит на одном и том же деле — для настроек и проверки (женский вариант). */
     val sample: String get() = personality.sample
@@ -19,12 +20,14 @@ enum class Persona(val wire: String, val title: String, val hint: String) {
         CARING -> "Заботливый"
         BUSINESS -> "Деловой"
         PLAYFUL -> "Шутливый"
+        OBEDIENT -> "Послушный"
     }
 
     fun hintFor(gender: Gender): String = if (!gender.isMasculine) hint else when (this) {
         CARING -> "тепло и внимательно, на «вы»: «Готово, записал. Если что — я рядом»"
         BUSINESS -> "сухо и коротко, предметом: «Расход: 500 ₽, продукты»"
         PLAYFUL -> "живо и с обращением: «Золотце! Записал 500 ₽»"
+        OBEDIENT -> "с готовностью и по-военному: «Слушаюсь! Записал 500 ₽. Будет исполнено»"
     }
 
     /** Пример фразы характера в нужном роде. */
@@ -42,6 +45,7 @@ enum class Persona(val wire: String, val title: String, val hint: String) {
             CARING -> 0.94f
             BUSINESS -> 1.08f
             PLAYFUL -> 1.04f
+            OBEDIENT -> 1.0f
         }
 
     /** Поведенческий профиль: что именно уходит в системный промпт модели. */
@@ -50,6 +54,7 @@ enum class Persona(val wire: String, val title: String, val hint: String) {
             CARING -> Personalities.caring
             BUSINESS -> Personalities.business
             PLAYFUL -> Personalities.playful
+            OBEDIENT -> Personalities.obedient
         }
 
     /** Строка для системной подсказки AI — только для случаев, где полный профиль не нужен. */
@@ -76,6 +81,7 @@ enum class Persona(val wire: String, val title: String, val hint: String) {
             // раньше отвечало «Хорошо, буду помягче», а рецепт терялся.
             if (COMMAND_WORD.containsMatchIn(n.removeRange(lead.range.first, lead.range.last + 1))) return null
             return when {
+                rx("""послушн|слушайся|подчин|покорн|исполнительн|по\s+команде|рапортуй""").containsMatchIn(n) -> OBEDIENT
                 rx("""делов|серь[её]зн|строж|строг|коротко|покороче|по делу|официальн""").containsMatchIn(n) -> BUSINESS
                 rx("""шутлив|весел|весёл|смешн|шути|юмор|прикольн|игрив""").containsMatchIn(n) -> PLAYFUL
                 rx("""заботлив|мягч|мягк|ласков|нежн|добр|теплее|тепл""").containsMatchIn(n) -> CARING
@@ -91,6 +97,7 @@ enum class Persona(val wire: String, val title: String, val hint: String) {
             CARING -> "Хорошо, буду помягче и повнимательнее к вам."
             BUSINESS -> "Принято. Коротко и по делу."
             PLAYFUL -> if (gender.isMasculine) "Ура, можно шутить! Постараюсь не переборщить." else "Ура, можно шутить! Постараюсь не переборщить."
+            OBEDIENT -> "Слушаюсь! Приказывайте — будет исполнено."
         }
     }
 
@@ -111,6 +118,7 @@ enum class Persona(val wire: String, val title: String, val hint: String) {
             CARING -> if (name == null) "$hello!" else "$hello, $name!"
             BUSINESS -> if (name == null) "$hello." else "$hello, $name."
             PLAYFUL -> if (name == null) "$hello! Ну что, поехали?" else "$hello, $name! Поехали!"
+            OBEDIENT -> if (name == null) "$hello! Жду распоряжений." else "$hello, $name! Жду распоряжений."
         }
     }
 
@@ -392,6 +400,111 @@ enum class Persona(val wire: String, val title: String, val hint: String) {
                     "Смеёмся вместе! Мне идёт роль комика.",
                     "Ха-ха, вот и отлично! Смех продлевает заряд батареи.",
                     "Рада, что развеселила! Могу повторить на бис.",
+                )
+            }
+            OBEDIENT -> when (kind) {
+                ai.nova.core.nlp.SmallTalk.Kind.GREETING -> when (hour) {
+                    in 5..11 -> pick(
+                        "Доброе утро$name! Слушаюсь и жду распоряжений.",
+                        "Доброе утро$name! Да, сэр, я на связи.",
+                        "Доброе утро$name! Уже готовлюсь выполнять.",
+                    )
+                    in 12..17 -> pick(
+                        "Добрый день$name! Слушаюсь, что прикажете?",
+                        "Добрый день$name! Да, сэр, жду задания.",
+                        "Добрый день$name! Приказывайте.",
+                    )
+                    in 18..22 -> pick(
+                        "Добрый вечер$name! Слушаюсь. Какие будут распоряжения?",
+                        "Добрый вечер$name! Да, сэр, жду приказа.",
+                        "Добрый вечер$name! Будет исполнено — что нужно?",
+                    )
+                    else -> pick(
+                        "Привет$name. Слушаюсь, но не поздно ли для приказаний?",
+                        "Привет$name. Да, сэр, я на посту даже ночью.",
+                        "Привет$name. Жду распоряжений, хотя пора бы и отдохнуть.",
+                    )
+                } + care
+                ai.nova.core.nlp.SmallTalk.Kind.HOW_ARE_YOU -> pick(
+                    "Слушаюсь! Всё отлично, жду ваших распоряжений. А у вас?$care",
+                    "Да, сэр, настроение боевое. Что прикажете?$care",
+                    "В полной готовности. А как ваши дела?$care",
+                )
+                ai.nova.core.nlp.SmallTalk.Kind.THANKS -> pick(
+                    "Пожалуйста$name. Служу дальше.",
+                    "Не за что$name. Жду следующего приказа.",
+                    "Обращайтесь$name. Будет исполнено в лучшем виде.",
+                )
+                ai.nova.core.nlp.SmallTalk.Kind.ACK -> pick(
+                    "Слушаюсь$name!",
+                    "Так точно$name!",
+                    "Будет исполнено$name!",
+                )
+                ai.nova.core.nlp.SmallTalk.Kind.YES -> pick(
+                    "Слушаюсь! Что прикажете выполнить?",
+                    "Да, сэр! Отдавайте команду.",
+                    "Да, мой господин! Уже выполняю.",
+                )
+                ai.nova.core.nlp.SmallTalk.Kind.NO -> pick(
+                    "Слушаюсь$name. Отменяю.",
+                    "Так точно, ничего не делаю$name.",
+                    "Как прикажете$name.",
+                )
+                ai.nova.core.nlp.SmallTalk.Kind.BYE -> pick(
+                    "Слушаюсь. До встречи$name!",
+                    "Буду ждать ваших приказаний$name.",
+                    "До свидания$name. Я на связи.",
+                )
+                ai.nova.core.nlp.SmallTalk.Kind.PRAISE -> pick(
+                    "Спасибо$name! Служу дальше.",
+                    "Стараюсь$name! Будет исполнено ещё лучше.",
+                    "Благодарю$name! Жду новых распоряжений.",
+                )
+                ai.nova.core.nlp.SmallTalk.Kind.PRESENCE -> pick(
+                    "На связи$name! Слушаюсь.",
+                    "Тут$name! Жду приказаний.",
+                    "Да, мой господин$name! Я здесь.",
+                )
+                ai.nova.core.nlp.SmallTalk.Kind.APOLOGY -> pick(
+                    "Ничего страшного$name. Приказывайте.",
+                    "Слушаюсь$name, никаких обид.",
+                    "Всё в порядке$name. Жду распоряжений.",
+                )
+                ai.nova.core.nlp.SmallTalk.Kind.FEELING_LOW -> pick(
+                    "Понимаю. Приказывайте: отложить дела или просто помолчать рядом?",
+                    "Сочувствую. Скажите, что сделать для вас, и я немедленно выполню.",
+                    "Слушаюсь. Распорядитесь, что отложить, — остальное я возьму на себя.",
+                )
+                ai.nova.core.nlp.SmallTalk.Kind.FEELING_GOOD -> pick(
+                    "Отлично! Слушаюсь и разделяю настроение.",
+                    "Так держать! Жду распоряжений.",
+                    "Очень хорошо! Приказывайте, что сделать в таком настроении.",
+                )
+                ai.nova.core.nlp.SmallTalk.Kind.SELF_QUESTION -> pick(
+                    "Я ${assistantName ?: "Нова"} — ваш исполнительный помощник: приказывайте, и я всё выполню.",
+                    "Я ${assistantName ?: "Нова"}, приложение-помощник. Слушаюсь с полуслова: задачи, напоминания, заметки, расходы.",
+                    "Меня зовут ${assistantName ?: "Нова"}. Я здесь, чтобы выполнять ваши распоряжения.",
+                )
+                ai.nova.core.nlp.SmallTalk.Kind.CREATOR -> pick(
+                    "Меня создал Саня из Новосибирска — исполнительный помощник для вас.",
+                    "Автор — Саня из Новосибирска. Его наказ — слушаться вас с полуслова.",
+                    "Меня придумал Саня из Новосибирска. Теперь я в вашем полном распоряжении.",
+                )
+                ai.nova.core.nlp.SmallTalk.Kind.WHAT_DOING -> pick(
+                    "Жду приказаний и слежу за порядком.",
+                    "Нахожусь в полной готовности. Что прикажете?",
+                    "Выполняю наказ: слежу за задачами. Новых распоряжений не будет?",
+                )
+                ai.nova.core.nlp.SmallTalk.Kind.JOKE -> pick(
+                    "Слушаюсь! Шутка: «Начальник говорит — сделайте невозможное. Подчинённый отвечает: есть, уже выполняю!»",
+                    "Да, сэр! Загадка: что общего у хорошего помощника и солдата? Слушаются с полуслова.",
+                    "Будет исполнено! Анекдот: «Приказ — это когда сказано один раз. А я уже выполняю».",
+                    "Так точно! «Слушаюсь» — это не одно слово, а целый образ жизни.",
+                )
+                ai.nova.core.nlp.SmallTalk.Kind.LAUGH -> pick(
+                    "Слушаюсь и улыбаюсь вместе с вами$name!",
+                    "Смех одобрен! Слушаюсь дальше.",
+                    "Очень хорошо$name! Разрешите продолжать в том же духе.",
                 )
             }
         }

@@ -16,13 +16,16 @@ import kotlin.test.assertTrue
  * а заботливая Нова ещё и предлагает помощь по реальным данным.
  */
 class PersonalityTest {
-    @Test fun threeDistinctInstructionSets() {
+    @Test fun fourDistinctInstructionSets() {
         val texts = Persona.entries.map { it.personality.instructions }
-        assertEquals(3, texts.map { it.hashCode() }.toSet().size)
+        assertEquals(4, texts.map { it.hashCode() }.toSet().size)
         texts.forEach { assertTrue(it.length > 600, "профиль слишком короткий: ${it.length}") }
         assertTrue(Persona.CARING.personality.instructions.contains("Проактивность"))
         assertTrue(Persona.BUSINESS.personality.instructions.contains("Сразу суть"))
         assertTrue(Persona.PLAYFUL.personality.instructions.contains("золотце"))
+        assertTrue(Persona.OBEDIENT.personality.instructions.contains("Слушаюсь"))
+        assertTrue(Persona.OBEDIENT.personality.instructions.contains("Да, сэр"))
+        assertTrue(Persona.OBEDIENT.personality.instructions.contains("Будет исполнено"))
         // Запреты на выдумки есть у всех: характер не отменяет точность.
         texts.forEach { assertTrue(it.contains("факт", ignoreCase = true) || it.contains("данн", ignoreCase = true)) }
     }
@@ -34,6 +37,7 @@ class PersonalityTest {
             assertTrue(block.contains(p.personality.responseLength.ru), block)
         }
         assertNotEquals(Persona.BUSINESS.personality.parameters, Persona.PLAYFUL.personality.parameters)
+        assertNotEquals(Persona.BUSINESS.personality.parameters, Persona.OBEDIENT.personality.parameters)
     }
 
     @Test fun promptBuilderUsesSelectedPersona() {
@@ -47,10 +51,11 @@ class PersonalityTest {
                 emptyList(), emptyList(), null, null, false, persona = p,
             )
         }
-        assertEquals(3, prompts.toSet().size)
+        assertEquals(4, prompts.toSet().size)
         prompts.forEach { assertTrue(it.contains("Характер:"), it.take(200)) }
         assertTrue(prompts[1].contains("без вступлений"))
         assertTrue(prompts[2].contains("мой хороший"))
+        assertTrue(prompts[3].contains("Слушаюсь"))
         // Без явного характера — заботливая, как и раньше.
         assertTrue(base.contains(Persona.CARING.personality.parameters))
     }

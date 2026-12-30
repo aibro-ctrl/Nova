@@ -112,8 +112,8 @@ internal class Narration(
             return AssistantReply(Persona.switched(p, gender), personaStyled = true)
         }
         if (Persona.isAsk(text)) {
-            val change = if (gender.isMasculine) "«будь заботливым», «будь деловым» или «будь шутливым»"
-            else "«будь заботливой», «будь деловой» или «будь шутливой»"
+            val change = if (gender.isMasculine) "«будь заботливым», «будь деловым», «будь шутливым» или «будь послушным»"
+            else "«будь заботливой», «будь деловой», «будь шутливой» или «будь послушной»"
             return AssistantReply(
                 "Сейчас я ${cfg.persona.titleFor(gender).lowercase()}: ${cfg.persona.hintFor(gender)}. Можно сменить: $change.",
                 personaStyled = true,
@@ -134,6 +134,7 @@ internal class Narration(
         val text = when (cfg.persona) {
             Persona.BUSINESS -> "Слушаю. О чём поговорим?"
             Persona.PLAYFUL -> "Обожаю поболтать! О чём поговорим?"
+            Persona.OBEDIENT -> "Слушаюсь! О чём поговорим?"
             Persona.CARING -> when (hour) {
                 in 5..11 -> "Доброе утро! Давайте поговорим — как вы?"
                 in 12..17 -> "Добрый день! Давайте поговорим — как вы?"
@@ -179,6 +180,7 @@ internal class Narration(
         Persona.CARING -> "Этого я ещё не умею. Загляните в раздел «Что умеет Нова» — там мои команды."
         Persona.BUSINESS -> "Этого я ещё не умею. Список команд — в разделе «Что умеет Нова»."
         Persona.PLAYFUL -> "Этого я ещё не умею. А вот что умею — в разделе «Что умеет Нова»."
+        Persona.OBEDIENT -> "Такого приказа я пока не знаю. Список команд — в разделе «Что умеет Нова»."
     }
 
 }

@@ -16,6 +16,7 @@ class PersonaMasculineTest {
         """(?iu)\b(записала|нашла|поняла|готова|рада|проверила|сделала|сказала|спросила|ответила|показала|""" +
             """сохранила|забыла|поставила|получилась|развеселила|подняла|добыла|разложила|придумала|""" +
             """свежая|бодрая|обидчивая|электронная|умная|полезная|согласна|занята|сама|была|стала|""" +
+            """послушная|исполнительная|расслышала|""" +
             """смогла|хотела|успела|закончила|рассказала|создала|убрала|включила|выключила|""" +
             """отправила|попросила|предложила|предупредила|уточнила|решила|подумала|вспомнила)\b""",
     )
@@ -37,9 +38,11 @@ class PersonaMasculineTest {
         }
         assertTrue(Persona.CARING.personality.sampleFor(Gender.MASCULINE).contains("записал"))
         assertTrue(Persona.PLAYFUL.personality.sampleFor(Gender.MASCULINE).contains("Записал"))
+        assertTrue(Persona.OBEDIENT.personality.sampleFor(Gender.MASCULINE).contains("Записал"))
         assertEquals("Заботливый", Persona.CARING.titleFor(Gender.MASCULINE))
         assertEquals("Деловой", Persona.BUSINESS.titleFor(Gender.MASCULINE))
         assertEquals("Шутливый", Persona.PLAYFUL.titleFor(Gender.MASCULINE))
+        assertEquals("Послушный", Persona.OBEDIENT.titleFor(Gender.MASCULINE))
     }
 
     @Test
@@ -86,5 +89,20 @@ class PersonaMasculineTest {
         assertTrue(reply.contains("будь заботливым"), reply)
         assertFalse(feminineForms.containsMatchIn(reply), reply)
         assertTrue(e.engine.handle("спасибо").text.let { !feminineForms.containsMatchIn(it) })
+    }
+
+    @Test
+    fun `послушный характер в мужском роде`() = runTest {
+        val e = TestEnv().apply {
+            settings = AssistantSettings(useAI = false, assistantName = "Соло", assistantGender = "male", persona = Persona.OBEDIENT)
+        }
+        val switched = e.engine.handle("будь послушным").text
+        assertTrue(switched.startsWith("Слушаюсь!"), switched)
+        assertFalse(feminineForms.containsMatchIn(switched), switched)
+        val error = e.engine.handle("абракадабра фывапролд").text
+        assertFalse(feminineForms.containsMatchIn(error), error)
+        val task = e.engine.handle("добавь задачу купить хлеб").text
+        assertTrue(task.contains("Слушаюсь") || task.contains("Да, сэр") || task.contains("Будет исполнено"), task)
+        assertFalse(feminineForms.containsMatchIn(task), task)
     }
 }

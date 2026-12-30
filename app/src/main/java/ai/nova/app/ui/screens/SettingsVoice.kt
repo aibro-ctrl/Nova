@@ -480,5 +480,6 @@ internal fun PlacesDialog(c: AppContainer, onDismiss: () -> Unit) {
 internal fun ai.nova.core.assistant.Personality.about(): String = when (id) {
     "business" -> "Коротко и по делу: одно предложение, без шуток и лишних советов"
     "playful" -> "Живо и с юмором: ласковые обращения, но факты и действия точные"
+    "obedient" -> "С готовностью и по-военному: «Да, сэр», «Слушаюсь», «Будет исполнено»"
     else -> "Тепло и внимательно: замечает поводы и предлагает помощь по делу"
 }
