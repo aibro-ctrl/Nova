@@ -61,20 +61,53 @@ object Workout {
 
     private val START = Rx.of("""^(?:давай\s+|давайте\s+)?(?:начни|начн[её]м|включи|запусти|делаем|сделаем|проведи|хочу|будем\s+делать|давай\s+сделаем)?\s*(?:мне\s+)?(?:утреннюю\s+)?(зарядк\p{L}*|тренировк\p{L}*|потренируемся|разминк\p{L}*|растяжк\p{L}*|упражнени\p{L}*\s+для\s+спины|упражнени\p{L}*\s+на\s+пресс|пресс|тренировк\p{L}*\s+на\s+пресс)(?:\s+(?:на|для)\s+(\S+(?:\s+\S+)?))?$""")
 
-    /** Какую программу начать; null — это не про тренировку. */
-    fun start(text: String): Program? {
+    /** Что начать и на сколько секунд, если длительность назвали голосом («на 10 минут»). */
+    data class Request(val program: Program, val seconds: Int? = null)
+
+    /** Какую программу начать и с какой длительностью; null — это не про тренировку. */
+    fun request(text: String): Request? {
         val t = RuTokenizer.normalize(text).trim().trimEnd('.', '!', '?')
         // «Я сделала зарядку» — отметка привычки, а не начало.
         if (Rx.of("""^(?:я\s+)?(?:сделал|сделала|сделали|закончил|закончила)\b""").containsMatchIn(t)) return null
         val m = START.find(t) ?: return null
         // Голое «зарядка» без глагола — тоже начало, но «тренировка завтра в 7» — нет (там хвост).
         val what = m.groupValues[1] + " " + m.groupValues[2]
-        return when {
+        val program = when {
             Rx.of("""пресс""").containsMatchIn(what) -> ABS
             Rx.of("""растяжк""").containsMatchIn(what) -> STRETCH
             Rx.of("""спин|разминк|офис|шею|шеи""").containsMatchIn(what) -> OFFICE
             else -> MORNING
         }
+        // «на пресс» — это программа, а не длительность: duration() вернёт null, и её не трогаем.
+        val seconds = m.groupValues[2].let { ai.nova.core.assistant.DevicePhrases.duration(it) }
+            ?.takeIf { it > 0 }
+        return Request(program, seconds)
+    }
+
+    /** Какую программу начать; null — это не про тренировку. */
+    fun start(text: String): Program? = request(text)?.program
+
+    /**
+     * Подогнать упражнения под названное время: «зарядка на 10 минут» длится около 10 минут,
+     * а не стандартные 6 с половиной. Пропорции между упражнениями сохраняются.
+     */
+    fun fit(program: Program, seconds: Int?): Program {
+        if (seconds == null) return program
+        val total = program.exercises.sumOf { it.seconds }
+        if (total <= 0 || program.exercises.isEmpty()) return program
+        val target = seconds.coerceIn(program.exercises.size, 366 * 24 * 3600)
+        val scaled = program.exercises.map {
+            maxOf(1, Math.round(it.seconds.toDouble() * target / total).toInt())
+        }.toMutableList()
+        var diff = target - scaled.sum()
+        var i = 0
+        while (diff > 0) { scaled[i % scaled.size] += 1; diff--; i++ }
+        while (diff < 0) {
+            if (scaled[i % scaled.size] > 1) { scaled[i % scaled.size] -= 1; diff++ }
+            i++
+            if (scaled.all { it <= 1 }) break
+        }
+        return program.copy(exercises = program.exercises.mapIndexed { idx, e -> e.copy(seconds = scaled[idx]) })
     }
 
     fun isList(text: String): Boolean =

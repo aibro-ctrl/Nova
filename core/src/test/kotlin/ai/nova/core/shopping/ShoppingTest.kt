@@ -34,6 +34,27 @@ class ShoppingTest {
     }
 
     @Test
+    fun `дробный размер не теряет половину`() {
+        assertEquals("42.5", ShoppingIntent.parse("хочу кроссовки 42,5 размер").size)
+        assertEquals("42.5", ShoppingIntent.parse("хочу кроссовки размер 42,5").size)
+        assertEquals("42.5", ShoppingIntent.parse("хочу кроссовки 42,5 размера").size)
+        assertEquals("shoe_size" to "42.5", ShoppingProfile(FakeMemory()).factFrom("у меня 42,5 размер обуви", ShoppingCategory.SHOES))
+    }
+
+    @Test
+    fun `цена в миллионах и объём не обрезаются`() {
+        assertEquals(1_500_000, ShoppingIntent.priceFrom("от 1,5 млн"))
+        assertEquals(1_500_000, ShoppingIntent.priceTo("до 1,5 миллиона"))
+        assertEquals(2_000_000, ShoppingIntent.priceTo("до 2 млн"))
+        val liters = ShoppingIntent.parse("найди корм 2 литра")
+        assertEquals("2 литра", liters.volume)
+        assertFalse(liters.text.contains("итра"), liters.text)
+        val grams = ShoppingIntent.parse("найди сахар 500 грамм")
+        assertEquals("500 грамм", grams.volume)
+        assertFalse(grams.text.contains("рамм"), grams.text)
+    }
+
+    @Test
     fun `полкило и лимит цены для корма`() {
         val q = ShoppingIntent.parse("найди корм для неразлучников, не меньше полукилограмма, до 1000")
         assertEquals(ShoppingCategory.PET, q.category)

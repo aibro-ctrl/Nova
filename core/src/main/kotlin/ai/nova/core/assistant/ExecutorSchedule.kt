@@ -94,13 +94,15 @@ internal suspend fun ActionExecutor.createReminder(
     val reminder = reminders.create(action.text, action.triggerAt, action.recurrence, zone.id)
     ctx.lastWrite = LastWrite(WriteKind.REMINDER, at = time.now())
     scheduler.schedule(reminder)
-    if (action.persistent) onPersistentReminder(reminder.id)
+    if (action.persistent) onPersistentReminder(reminder.id, action.persistentMinutes)
     if (action.critical) onCriticalReminder(reminder.id)
     val whenText = RuFormat.dateTime(reminder.triggerAt, zone, now)
     val repeat = action.recurrence?.let { " Повтор: ${it.describeRu()}." } ?: ""
+    val every = if (action.persistentMinutes <= 1) "каждую минуту"
+        else "каждые ${RuFormat.count(action.persistentMinutes, "минуту", "минуты", "минут")}"
     val nag = when {
         action.critical -> " Это критичное напоминание: включу экран и буду звонить, пока не нажмёте «Готово»."
-        action.persistent -> " Буду напоминать каждые 10 минут, пока не нажмёте «Готово»."
+        action.persistent -> " Буду напоминать $every, пока не нажмёте «Готово»."
         else -> ""
     }
     if (action.recurrence == null) {

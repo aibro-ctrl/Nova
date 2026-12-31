@@ -35,8 +35,19 @@ fun LocalCommandParser.parseReminder(original: String, n: String, now: Instant, 
     // «…настойчиво», «…пока не отмечу», «…не отстану»: напоминание повторяется, пока его не отметят.
     // «…критично», «…очень важно», «…разбуди»: будильник с полным экраном и сигналом до «Готово».
     val critical = LocalCommandParser.CRITICAL.containsMatchIn(body)
-    val nag = critical || LocalCommandParser.NAG.containsMatchIn(body)
-    val cleanBody = if (nag) LocalCommandParser.NAG.replace(LocalCommandParser.CRITICAL.replace(body, " "), " ").replace(Regex("""\s{2,}"""), " ").trim() else body
+    val nagCue = critical || LocalCommandParser.NAG.containsMatchIn(body)
+    // «каждые 5 минут пока не отмечу»: запоминаем интервал, а из текста напоминания его убираем.
+    val everyMatch = if (nagCue) LocalCommandParser.EVERY_NAG.find(body) else null
+    val everyMinutes = everyMatch?.let { m ->
+        DevicePhrases.duration(m.groupValues[1])?.let { sec ->
+            ((sec + 30) / 60).coerceAtLeast(1)
+        }
+    }
+    val nag = nagCue || everyMatch != null
+    val cleanBody = if (nag) {
+        val withoutEvery = if (everyMatch != null) body.removeRange(everyMatch.range) else body
+        LocalCommandParser.NAG.replace(LocalCommandParser.CRITICAL.replace(withoutEvery, " "), " ").replace(Regex("""\s{2,}"""), " ").trim()
+    } else body
     var parsedRaw = dates.parse(cleanBody, today)
     // «Напомни позже позвонить» — без точного времени это через 2 часа.
     if (parsedRaw.spec.isEmpty && LocalCommandParser.LATER.containsMatchIn(cleanBody)) parsedRaw = dates.parse(LocalCommandParser.LATER.replace(cleanBody, " через 2 часа "), today)
@@ -81,7 +92,12 @@ fun LocalCommandParser.parseReminder(original: String, n: String, now: Instant, 
     val recurrence = dates.effectiveRecurrence(parsed.spec)
     return AssistantPlan(
         "",
-        listOf(AssistantAction.CreateReminder(text, trigger, recurrence, persistent = nag && recurrence == null, critical = critical && recurrence == null)),
+        listOf(AssistantAction.CreateReminder(
+            text, trigger, recurrence,
+            persistent = nag && recurrence == null,
+            critical = critical && recurrence == null,
+            persistentMinutes = everyMinutes ?: 10,
+        )),
     )
 }
 

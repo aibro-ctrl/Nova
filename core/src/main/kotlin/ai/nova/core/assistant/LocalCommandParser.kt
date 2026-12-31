@@ -674,6 +674,8 @@ class LocalCommandParser(internal val dates: RuDateTimeParser = RuDateTimeParser
         internal const val TIME_AT = """(?:в|к|на)\s+\d{1,2}(?::\d{2})?(?:\s+(?:утра|дня|вечера|ночи))?"""
         internal val TWO_TIMES = Regex("""^(напомни(?:те)?(?:\s+мне)?)\s+($TIME_AT)\s+и\s+($TIME_AT)\s+(.+)$""", RegexOption.IGNORE_CASE)
         internal val NAG = Regex("""[,\s]*(?:(?:каждые\s+\d+\s+минут\w*\s+)?(?:пока|до тех пор,?\s+пока)\s+(?:я\s+)?не\s+(?:отмечу|отвечу|подтвержу|нажму|скажу|сделаю|выключу)|настойчиво|не\s+отстан\w+(?:\s+от\s+меня)?)""", RegexOption.IGNORE_CASE)
+        /** «каждые 5 минут», «каждые полчаса», «каждые три с четвертью минуты» — интервал настойчивого напоминания. */
+        internal val EVERY_NAG = Regex("""\bкаждые\s+((?:полчаса|полминуты|(?:\d+(?:[.,]\d+)?|[а-яё]+)(?:\s+с\s+(?:половиной|четвертью))?\s*(?:минут[а-яё]*|мин|секунд[а-яё]*|сек)))(?![а-яё])""", RegexOption.IGNORE_CASE)
         internal val CRITICAL = Regex("""[,\s]*(?:критичн\w*|очень\s+важн\w*|срочно\s+и\s+важно|важно\s+и\s+срочно)""", RegexOption.IGNORE_CASE)
         internal val LATER = Regex("""(?:^|\s)(?:попозже|позже)(?=\s|$)""", RegexOption.IGNORE_CASE)
         internal val SUBORDINATE = Regex("""^\s*(?:что|чтобы|о том|об этом|будто|который|которая|которое|которые)(?=[\s,]|$)""", RegexOption.IGNORE_CASE)

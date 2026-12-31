@@ -61,6 +61,16 @@ class VitalsTalkTest {
         assertTrue(r.text.contains("километр", ignoreCase = true) || r.text.contains("км"), r.text)
     }
 
+    @Test fun sleepAndWeightWithFractions() = runTest {
+        val e = TestEnv()
+        val sleep = e.engine.handle("сон 6,5")
+        assertTrue(sleep.text.contains("6 с половиной часов"), sleep.text)
+        assertEquals(6.5, entriesOf(e, Vitals.SLEEP).single().amount, 0.001)
+        val weight = e.engine.handle("вес 68,55")
+        assertTrue(weight.text.contains("68"), weight.text)
+        assertEquals(68.55, entriesOf(e, Vitals.WEIGHT).single().amount, 0.001)
+    }
+
     @Test fun sleepWithHoursAndMinutes() = runTest {
         val e = TestEnv()
         val r = e.engine.handle("спала 7 часов 20 минут")

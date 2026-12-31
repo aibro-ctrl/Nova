@@ -90,6 +90,8 @@ sealed interface AssistantAction {
         val recurrence: Recurrence?,
         val persistent: Boolean = false,
         val critical: Boolean = false,
+        /** Как часто повторять настойчивое напоминание, минут («каждые 5 минут»). */
+        val persistentMinutes: Int = 10,
     ) : AssistantAction
 
     data class CancelReminder(val target: TargetRef) : AssistantAction { override val isDestructive = true }

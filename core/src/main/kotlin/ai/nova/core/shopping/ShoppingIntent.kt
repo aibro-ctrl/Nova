@@ -129,11 +129,11 @@ object ShoppingIntent {
             """^(?:найди|найти|поищи|поискать|посмотри|подбери|подбери-ка|выбери|закажи|купи|ещё|еще)\b""",
     )
 
-    private val PRICE = Rx.of("""(?:до|не\s+дороже|максимум|бюджет|в\s+пределах|за)\s*(\d[\d\s]*(?:[.,]\d+)?)\s*(тыс(?:яч\w*)?|к|тыща\w*|млн\w*|руб\w*|₽)?""")
-    private val PRICE_FROM = Rx.of("""(?:от|начиная\s+с)\s*(\d[\d\s]*(?:[.,]\d+)?)\s*(тыс(?:яч\w*)?|к|руб\w*|₽)?""")
+    private val PRICE = Rx.of("""(?:до|не\s+дороже|максимум|бюджет|в\s+пределах|за)\s*(\d[\d\s]*(?:[.,]\d+)?)\s*(тыс(?:яч\w*)?|к|тыща\w*|млн\w*|миллион\w*|руб\w*|₽)?""")
+    private val PRICE_FROM = Rx.of("""(?:от|начиная\s+с)\s*(\d[\d\s]*(?:[.,]\d+)?)\s*(тыс(?:яч\w*)?|к|млн\w*|миллион\w*|руб\w*|₽)?""")
 
-    private val SIZE = Rx.of("""(?:размер\w*|р-р)\s*(\d{2,3}|[xsml]{1,4})(?:[.,]5)?""")
-    private val SIZE_AFTER = Rx.of("""(\d{2,3})(?:[.,]5)?\s*(?:-?й\s*)?(?:размер\w*)""")
+    private val SIZE = Rx.of("""(?:размер\w*|р-р)\s*((?:\d{2,3})(?:[.,]\d+)?|[xsml]{1,4})""")
+    private val SIZE_AFTER = Rx.of("""((?:\d{2,3})(?:[.,]\d+)?)\s*(?:-?й\s*)?(?:размер\w*)""")
     /** Буквенный размер одежды: «xxl», «m», «2xl» — это размер, а не бренд. */
     private val LETTER_SIZE = Rx.of("""(?:^|[^\p{L}\p{N}])((?:[2-5]?x{0,3}[sml])|(?:[2-5]xl))(?:[^\p{L}\p{N}]|$)""")
 
@@ -170,10 +170,10 @@ object ShoppingIntent {
     /** Латинские слова, которые не бренд: служебные и размерные. */
     private val NOT_BRAND = setOf("size", "the", "and", "for", "new", "sale", "xxl", "xl")
 
-    private val VOLUME = Rx.of("""(\d+(?:[.,]\d+)?)\s*(кг|килограмм\w*|г|гр|грамм\w*|л|литр\w*|мл|миллилитр\w*)""")
+    private val VOLUME = Rx.of("""(\d+(?:[.,]\d+)?)\s*(килограмм\w*|кг|грамм\w*|гр|г|миллилитр\w*|мл|литр\w*|л)(?![а-яё])""")
     private val HALF_KILO = Rx.of("""пол(?:овина|у|)\s*кило\w*""")
 
-    private val MIN_RATING = Rx.of("""(?:рейтинг\w*\s*(?:от|не\s+ниже|выше)?|от)\s*(\d(?:[.,]\d)?)\s*(?:звезд|звёзд|балл\w*)?""")
+    private val MIN_RATING = Rx.of("""(?:рейтинг\w*\s*(?:от|не\s+ниже|выше)?|от)\s*(\d(?:[.,]\d+)?)\s*(?:звезд|звёзд|балл\w*)?""")
 
     private val QUANTITY = Rx.of("""(?:(\d+)\s*(?:шт|штук\w*)|(?:пару|два|две|три|четыре|пять)\s+(?:шт|штук\w*))""")
     private val WORDS_QTY = mapOf("пару" to 2, "два" to 2, "две" to 2, "три" to 3, "четыре" to 4, "пять" to 5)
@@ -322,7 +322,7 @@ object ShoppingIntent {
         PRICE.find(t)?.let { m ->
             val value = number(m.groupValues[1], m.groupValues[2])
             // «за 3000» — это цена, а «до 3000» — бюджет: оба ограничивают сверху.
-            if (value != null && value in 50..1_000_000) return value
+            if (value != null && value in 50..1_000_000_000) return value
         }
         return null
     }
@@ -344,8 +344,8 @@ object ShoppingIntent {
 
     fun size(text: String): String? {
         val t = RuTokenizer.normalize(text)
-        SIZE.find(t)?.let { return it.groupValues[1].uppercase() }
-        SIZE_AFTER.find(t)?.let { return it.groupValues[1] }
+        SIZE.find(t)?.let { return it.groupValues[1].uppercase().replace(',', '.') }
+        SIZE_AFTER.find(t)?.let { return it.groupValues[1].replace(',', '.') }
         LETTER_SIZE.find(t)?.let { return it.groupValues[1].uppercase() }
         // «толстовку пятьдесят шестого размера», «размер пятьдесят шесть» — размер словами.
         // Раньше такой размер терялся, и Нова переспрашивала его снова и снова.
@@ -487,7 +487,7 @@ object ShoppingIntent {
         val u = unit.lowercase()
         val multiplier = when {
             u.startsWith("тыс") || u.startsWith("тыща") || u == "к" -> 1000
-            u.startsWith("млн") -> 1_000_000
+            u.startsWith("млн") || u.startsWith("миллион") -> 1_000_000
             else -> 1
         }
         return Math.round(base * multiplier).toInt().takeIf { it > 0 }

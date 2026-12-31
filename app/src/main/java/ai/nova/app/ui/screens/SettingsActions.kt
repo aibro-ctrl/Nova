@@ -159,14 +159,12 @@ internal fun ActionsPage(c: AppContainer, onBack: () -> Unit) {
                         picked == app,
                     ) { scope.launch { c.settings.setMusicApp(app.name) } }
                 }
-                if (picked != null) {
-                    GroupDivider(inset = 66.dp)
-                    RadioRow(
-                        "Спрашивать каждый раз",
-                        "Буду уточнять, где включить, — но не чаще одного раза за разговор",
-                        false,
-                    ) { scope.launch { c.settings.setMusicApp("") } }
-                }
+                GroupDivider(inset = 66.dp)
+                RadioRow(
+                    "Спрашивать при первом включении",
+                    "Спрошу один раз и запомню выбор здесь",
+                    picked == null,
+                ) { scope.launch { c.settings.setMusicApp("") } }
             }
             Hint(
                 if (picked == null) "Пока не выбрано — спрошу в первый раз и запомню ответ здесь."
@@ -184,11 +182,9 @@ internal fun ActionsPage(c: AppContainer, onBack: () -> Unit) {
                         scope.launch { c.settings.setVideoPlatform(platform.id) }
                     }
                 }
-                if (picked != null) {
-                    GroupDivider(inset = 66.dp)
-                    RadioRow("Спрашивать каждый раз", "Буду уточнять, где искать видео", false) {
-                        scope.launch { c.settings.setVideoPlatform("") }
-                    }
+                GroupDivider(inset = 66.dp)
+                RadioRow("Спрашивать при первом включении", "Спрошу один раз и запомню выбор здесь", picked == null) {
+                    scope.launch { c.settings.setVideoPlatform("") }
                 }
             }
             Hint(

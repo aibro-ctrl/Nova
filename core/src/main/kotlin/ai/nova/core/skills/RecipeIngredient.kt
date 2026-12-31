@@ -134,6 +134,7 @@ data class RecipeIngredient(
         /** «2 головка» не бывает: для счётных единиц подставляем форму по числу. */
         fun unitPlural(unit: String, value: Double): String {
             val forms = FORMS[unit.lowercase()] ?: return unit
+            if (abs(value - value.roundToLong()) > 0.001) return forms[1]
             val n = abs(value.roundToLong())
             val last2 = n % 100
             val last = n % 10

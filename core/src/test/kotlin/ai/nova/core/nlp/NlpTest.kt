@@ -72,6 +72,11 @@ class RuDateTimeParserTest {
         assertEquals(Duration.ofMinutes(30), parser.parse("через полчаса", today).spec.offset)
         assertEquals(Duration.ofMinutes(15), parser.parse("через 15 минут", today).spec.offset)
         assertEquals(Duration.ofHours(1), parser.parse("через час", today).spec.offset)
+        assertEquals(Duration.ofSeconds(30), parser.parse("через полминуты", today).spec.offset)
+        assertEquals(Duration.ofSeconds(90), parser.parse("через 1.5 минуты", today).spec.offset)
+        assertEquals(Duration.ofSeconds(210), parser.parse("через три с половиной минуты", today).spec.offset)
+        assertEquals(Duration.ofMinutes(15), parser.parse("через четверть часа", today).spec.offset)
+        assertEquals(Duration.ofSeconds(195), parser.parse("через 3 с четвертью минуты", today).spec.offset)
     }
 
     @Test fun weekdays() {

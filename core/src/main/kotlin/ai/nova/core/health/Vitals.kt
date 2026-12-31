@@ -91,7 +91,7 @@ class Vitals(private val store: HabitStore, private val time: TimeSource) {
         private val PULSE_RX = rx("""(?:пульс|чсс)[^\d]{0,14}(\d{2,3})(?:\s*(?:удар\p{L}*|уд))?""")
 
         /** «Вес 68», «весила 68,5», «взвесился 70». */
-        private val WEIGHT_RX = rx("""(?:вес|вешу|весил\p{L}*|взвесил\p{L}*|взвесилась|взвесился)[^\d]{0,14}(\d{2,3}(?:\.\d)?)""")
+        private val WEIGHT_RX = rx("""(?:вес|вешу|весил\p{L}*|взвесил\p{L}*|взвесилась|взвесился)[^\d]{0,14}(\d{2,3}(?:\.\d+)?)""")
 
         /** «Прошёл 8000 шагов», «8 000 шагов». */
         private val STEPS_RX = rx(
@@ -350,9 +350,16 @@ class Vitals(private val store: HabitStore, private val time: TimeSource) {
             val min = m.groupValues[2].toInt()
             if (min in 0..59) return m.groupValues[1].toInt() + min / 60.0
         }
-        rx("""(\d{1,2}(?:\.\d)?)\s*(?:с\s+половиной\s+)?час\p{L}*""").find(d)?.let { m ->
+        rx("""(\d{1,2}(?:\.\d+)?)\s*(?:с\s+половиной\s+)?час\p{L}*""").find(d)?.let { m ->
             val h = num(m.groupValues[1]) ?: return@let
             return h + if (rx("""с\s+половиной""").containsMatchIn(d)) 0.5 else 0.0
+        }
+        // «сон 6,5», «спала 7.5» — часы без слова «час». «в 7» и «до 7» — это время, а не длительность.
+        rx("""(?<![\d.,])(\d{1,2}(?:\.\d+)?)(?![\d.,])""").find(d)?.let { m ->
+            val prev = d.substring(0, m.range.first).trimEnd().substringAfterLast(' ')
+            if (prev !in setOf("в", "во", "до", "к", "с", "со", "после", "около", "примерно", "на")) {
+                return num(m.groupValues[1])
+            }
         }
         return null
     }

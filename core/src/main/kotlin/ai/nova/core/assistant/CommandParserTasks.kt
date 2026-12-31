@@ -56,7 +56,7 @@ fun LocalCommandParser.parseReschedule(original: String, n: String, now: Instant
         }
     }
     // «Отложи 10 минут», «сдвинь полчаса» — без «на»: последнее напоминание на этот срок.
-    if (tail == null && !isTask && !hasNoun && Regex("""^(?:\d+|полчаса|полтора|час|пару|пол\s?часа)\b""").containsMatchIn(bn)) {
+    if (tail == null && !isTask && !hasNoun && Regex("""^(?:\d+|полчаса|полтора|полторы|полминуты|четверть|час|пару|пол\s?часа)\b""").containsMatchIn(bn)) {
         val bare = dates.parse("через $body", today)
         val off = bare.spec.offset
         if (off != null && bare.remainder.isBlank()) return AssistantAction.RescheduleReminder(TargetRef(null, null, types), shiftSeconds = off.seconds)

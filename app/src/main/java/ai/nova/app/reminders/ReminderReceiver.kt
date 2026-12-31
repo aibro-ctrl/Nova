@@ -74,7 +74,7 @@ class ReminderReceiver : BroadcastReceiver() {
                                 // якорь повтора (например, «каждый час» начнёт срабатывать в :10).
                                 val snoozed = c.store.reminders.create(r.text, until, null, r.timeZone)
                                 if (c.nags.isCritical(r.id)) c.nags.markCritical(snoozed.id)
-                                if (c.nags.repeats(r.id) != null) c.nags.mark(snoozed.id)
+                                if (c.nags.repeats(r.id) != null) c.nags.mark(snoozed.id, c.nags.intervalMinutes(r.id))
                                 c.reminderScheduler.schedule(snoozed)
                             }
                         }
@@ -209,11 +209,12 @@ class ReminderReceiver : BroadcastReceiver() {
                 c.pending.mark(id, now)
                 val fired = c.store.reminders.markFired(id, now)
                 fired?.let { if (it.active) c.reminderScheduler.schedule(it) }
-                // Настойчивое: пока не нажали «Готово», ещё раз через 10 минут (не больше MAX_REPEATS раз).
+                // Настойчивое: пока не нажали «Готово», ещё раз через свой интервал (не больше MAX_REPEATS раз).
                 if (repeatsBefore != null) {
                     if (repeatsBefore < NagStore.MAX_REPEATS) {
                         c.nags.bump(id)
-                        val again = c.store.reminders.update((fired ?: reminder).copy(active = true, triggerAt = now.plusSeconds(NagStore.INTERVAL_MINUTES * 60)))
+                        val everySeconds = c.nags.intervalMinutes(id) * 60L
+                        val again = c.store.reminders.update((fired ?: reminder).copy(active = true, triggerAt = now.plusSeconds(everySeconds)))
                         c.reminderScheduler.schedule(again)
                     } else c.nags.clear(id)
                 }

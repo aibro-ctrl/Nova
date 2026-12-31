@@ -16,6 +16,10 @@ class Focus25Test {
         assertEquals(DeviceCommand.Focus(true, 25, 5), cmd("работаем 25 минут"))
         assertEquals(DeviceCommand.Focus(true, 25, 5), cmd("помодоро"))
         assertEquals(DeviceCommand.Focus(true, 50, 10), cmd("включи фокус на 50 минут отдых 10"))
+        assertEquals(DeviceCommand.Focus(true, 4, 5), cmd("работаем 3 с половиной минуты"))
+        assertEquals(DeviceCommand.Focus(true, 60, 5), cmd("включи фокус на час"))
+        assertEquals(DeviceCommand.Focus(true, 90, 5), cmd("работаем 1,5 часа"))
+        assertEquals(DeviceCommand.Focus(true, 120, 5), cmd("работаем 2 часа"))
         assertEquals(DeviceCommand.Focus(false), cmd("хватит работать"))
         assertEquals(DeviceCommand.Focus(false), cmd("выключи помодоро"))
     }

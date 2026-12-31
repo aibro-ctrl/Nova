@@ -77,13 +77,15 @@ fun DesktopWidget(c: DesktopContainer, dark: Boolean, accent: Accent, onOpen: ()
         position = settings.widgetX?.let { x -> settings.widgetY?.let { y -> WindowPosition(x.dp, y.dp) } }
             ?: WindowPosition((area.x + area.width - width - 24).dp, (area.y + area.height - height - 24).dp),
     )
-    // Значок растянули — запоминаем размер, чтобы он вернулся таким же. Место сохраняем
-    // в содержимом окна по его реальным координатам (см. ниже).
-    DisposableEffect(Unit) {
-        onDispose {
-            val size = state.size.width.value.toInt().coerceIn(WIDGET_MIN, WIDGET_MAX)
-            c.settings.update { it.copy(widgetSize = size) }
-        }
+    // Размер из настроек (меню значка или настройки программы) применяем к окну.
+    androidx.compose.runtime.LaunchedEffect(width) {
+        if (kotlin.math.abs(state.size.width.value - width) > 1f) state.size = DpSize(width.dp, height.dp)
+    }
+    // Значок растянули краем окна — запоминаем новый размер, но не затираем размер из настроек.
+    androidx.compose.runtime.LaunchedEffect(state.size.width) {
+        val actual = state.size.width.value.toInt().coerceIn(WIDGET_MIN, WIDGET_MAX)
+        val saved = c.settings.state.value.widgetSize.coerceIn(WIDGET_MIN, WIDGET_MAX)
+        if (kotlin.math.abs(actual - saved) > 1) c.settings.update { it.copy(widgetSize = actual) }
     }
     Window(
         onCloseRequest = { c.settings.update { it.copy(widgetOn = false) } },

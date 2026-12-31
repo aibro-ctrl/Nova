@@ -33,6 +33,13 @@ class CuisineTest {
         assertTrue(!Cuisine.agrees("нет"))
     }
 
+    @Test fun fractionalUnitsUseGenitiveSingular() {
+        assertEquals("чеснок — 0,5 головки", RecipeIngredient("чеснок", 0.5, "головка").text)
+        assertEquals("чеснок — 0,4 головки", RecipeIngredient("чеснок", 0.4, "головка").text)
+        assertEquals("чеснок — 2 головки", RecipeIngredient("чеснок", 2.0, "головка").text)
+        assertEquals("чеснок — 5 головок", RecipeIngredient("чеснок", 5.0, "головка").text)
+    }
+
     @Test fun bookKnowsPopularDishes() {
         val plov = assertNotNull(Cuisine.book("плов"))
         assertEquals("плов", plov.title)

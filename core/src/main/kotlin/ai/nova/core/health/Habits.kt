@@ -354,7 +354,8 @@ object HabitPhrases {
         if (rx("""^(?:стоп|хватит|останови|закончи|прекрати)\s+(?:дыхани\S*|медитаци\S*|упражнени\S*)|^(?:останови|выключи)\s+(?:медитацию|дыхательное упражнение)""").containsMatchIn(t)) {
             return HabitCommand.Relax(RelaxKind.STOP, 0)
         }
-        val minutes = rx("""(\d+)\s*(?:минут|мин)""").find(t)?.groupValues?.get(1)?.toIntOrNull()?.coerceIn(1, 60)
+        val minutes = rx("""(?<![\d.])(\d+(?:\.\d+)?)\s*(?:минут|мин)""").find(t)?.groupValues?.get(1)
+            ?.toDoubleOrNull()?.let { Math.round(it).toInt().coerceIn(1, 60) }
         if (rx("""^(?:давай\s+)?(?:помедитируем|помедитировать|медитаци[яю]|медитируем|включи медитацию|начни медитацию|хочу помедитировать|давай медитацию)(?:\s|$)""").containsMatchIn(t) && !t.startsWith("медитация сделана")) {
             return HabitCommand.Relax(RelaxKind.MEDITATION, minutes ?: 5)
         }
@@ -743,8 +744,9 @@ class Habits(
 
     /** «7 часов», «7 с половиной часов» — как в отчёте о сне. */
     private fun hoursText(h: Double): String {
-        val whole = h.toInt()
-        return if (h - whole >= 0.25) "$whole с половиной ${RuFormat.plural(whole, "час", "часа", "часов")}"
+        val rounded = Math.round(h * 2) / 2.0
+        val whole = rounded.toInt()
+        return if (rounded - whole >= 0.5) "$whole с половиной ${RuFormat.plural(whole, "час", "часа", "часов")}"
         else RuFormat.count(whole, "час", "часа", "часов")
     }
 

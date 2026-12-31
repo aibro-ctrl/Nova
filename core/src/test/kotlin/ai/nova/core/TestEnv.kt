@@ -44,6 +44,8 @@ class TestEnv(
     val scheduler = RecordingScheduler()
     /** Напоминания, созданные как «настойчивые». */
     val persistent = mutableListOf<String>()
+    /** Интервал повтора настойчивых напоминаний: id → минуты. */
+    val persistentEvery = mutableMapOf<String, Int>()
     /** Напоминания, созданные как «критичные» (будильник с полным экраном). */
     val critical = mutableListOf<String>()
     /** Отменённые напоминания: по ним больше не звоним и не повторяем. */
@@ -64,7 +66,7 @@ class TestEnv(
     val executor = ActionExecutor(
         store.notes, expenses, store.tasks, store.reminders, store.memories, search, resolver, scheduler, time, device, lockPolicy,
         shopping = store.shopping, routines = store.routines, secrets = store.secrets,
-        onPersistentReminder = { persistent += it },
+        onPersistentReminder = { id, minutes -> persistent += id; persistentEvery[id] = minutes },
         onCriticalReminder = { critical += it },
         onReminderCancelled = { cancelled += it },
         onPlanCreated = { plans += it; engineRef?.notePlan(it) },

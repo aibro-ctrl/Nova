@@ -838,7 +838,7 @@ class AppContainer(private val context: Context) {
             },
             agendaExtras = { date -> skills.agendaExtras(date, assistantSettings()) },
             contactBirthdays = { if (assistantSettings().locked) emptyList() else skillHost.contactBirthdays() },
-            onPersistentReminder = { nags.mark(it) },
+            onPersistentReminder = { id, minutes -> nags.mark(id, minutes) },
             onCriticalReminder = { nags.mark(it); nags.markCritical(it) },
             onReminderCancelled = { nags.clear(it); nags.clearCritical(it) },
             videoPlatform = { ai.nova.core.assistant.VideoPlatform.fromId(settings.settings.value.videoPlatform) },

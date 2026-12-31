@@ -677,7 +677,7 @@ class SettingsRepository private constructor(
             speakRemindersWhenLocked = p[K.speakRemindersLocked] ?: false,
             speechRate = (p[K.rate] ?: 1.0f).coerceIn(0.85f, 1.25f),
             speechPitch = (p[K.pitch] ?: 1.0f).coerceIn(0.92f, 1.08f),
-            speechVolume = p[K.volume] ?: 1.0f,
+            speechVolume = (p[K.volume] ?: 1.0f).coerceIn(0.1f, 1f),
             speechStress = p[K.speechStress] ?: "",
             voiceName = p[K.voice].orEmpty(),
             ttsEngine = p[K.ttsEngine].orEmpty(),

@@ -80,9 +80,9 @@ class ShoppingProfile(private val memory: MemoryRepository) {
      */
     fun factFrom(text: String, category: ShoppingCategory?): Pair<String, String>? {
         val t = RuTokenizer.normalize(text)
-        val size = Regex("""(?:размер\w*|р-р)\s*(\d{2,3})|(\d{2,3})(?:[.,]5)?\s*(?:-?й\s*)?размер\w*""").find(t)
+        val size = Regex("""(?:размер\w*|р-р)\s*((?:\d{2,3})(?:[.,]\d+)?)|((?:\d{2,3})(?:[.,]\d+)?)\s*(?:-?й\s*)?размер\w*""").find(t)
         size?.let { m ->
-            val value = m.groupValues[1].ifBlank { m.groupValues[2] }
+            val value = m.groupValues[1].ifBlank { m.groupValues[2] }.replace(',', '.')
             val shoes = "обув" in t || category == ShoppingCategory.SHOES
             return (if (shoes) "shoe_size" else "clothes_size") to value
         }

@@ -53,8 +53,8 @@ class ActionExecutor(
     internal val agendaExtras: suspend (java.time.LocalDate) -> ai.nova.core.skills.AgendaExtras = { ai.nova.core.skills.AgendaExtras() },
     /** Дни рождения из контактов телефона — вместе с записанными в Нова. */
     internal val contactBirthdays: suspend () -> List<Pair<String, java.time.MonthDay>> = { emptyList() },
-    /** Напоминание «настойчиво, пока не отмечу» создано: приложение запоминает его id и повторяет срабатывание. */
-    internal val onPersistentReminder: (String) -> Unit = {},
+    /** Напоминание «настойчиво, пока не отмечу» создано: приложение запоминает его id и интервал повтора (минут). */
+    internal val onPersistentReminder: (String, Int) -> Unit = { _, _ -> },
     /** Критичное напоминание: сработает будильником с полным экраном до «Готово». */
     internal val onCriticalReminder: (String) -> Unit = {},
     /** Напоминание отменили — перестаём его повторять и звонить по нему. */

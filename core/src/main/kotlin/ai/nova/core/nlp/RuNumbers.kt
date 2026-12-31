@@ -97,6 +97,11 @@ object RuNumbers {
                     group += 0.5; hasDigits = true; i += 2
                     continue@loop
                 }
+                // «три с четвертью минуты» = 3,25 минуты
+                w == "с" && anyInGroup && !lastWasMultiplier && tokens.getOrNull(i + 1)?.norm == "четвертью" -> {
+                    group += 0.25; hasDigits = true; i += 2
+                    continue@loop
+                }
                 w in halfWords -> { if (anyInGroup) break@loop; group = 1.5; hasDigits = true }
                 w in pairWords -> { if (anyInGroup) break@loop; group = 2.0; hasDigits = true }
                 w in slang -> { if (anyInGroup) break@loop; group = slang.getValue(w).toDouble(); hasDigits = true }

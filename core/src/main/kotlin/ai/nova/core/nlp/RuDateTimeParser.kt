@@ -255,7 +255,14 @@ class RuDateTimeParser {
         if (w == "через") {
             val next = t.getOrNull(i + 1) ?: return null
             if (next.norm == "полчаса") return Match(2, spec.copy(offset = Duration.ofMinutes(30)))
-            val lead = next.number ?: SOME_WORDS[next.norm]
+            if (next.norm == "полминуты") return Match(2, spec.copy(offset = Duration.ofSeconds(30)))
+            if (next.norm == "четверть") {
+                val u = at(i + 2)
+                if (u != null && u.startsWith("час")) return Match(3, spec.copy(offset = Duration.ofMinutes(15)))
+                if (u != null && u.startsWith("мин")) return Match(3, spec.copy(offset = Duration.ofSeconds(15)))
+            }
+            // «через 1.5 минуты»: точка в дроби заставляет токенизатор принять число за дату.
+            val lead = next.number ?: SOME_WORDS[next.norm] ?: next.norm.toDoubleOrNull()?.takeIf { next.norm.contains('.') }
             val (amount, unitIdx) = if (lead != null) lead to i + 2 else 1.0 to i + 1
             // Отрицательное, дробное NaN или заведомо абсурдное число (> 100 лет в минутах) — не срок, а шум распознавания.
             if (!(amount >= 0.0 && amount <= MAX_RELATIVE_AMOUNT)) return null

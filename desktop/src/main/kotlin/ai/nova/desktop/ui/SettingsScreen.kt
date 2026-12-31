@@ -303,10 +303,15 @@ private fun ProfileSection(c: DesktopContainer, s: DesktopSettings.Values) {
             )
             val birthday = ai.nova.core.personal.Birthday.fromIso(s.birthday)
             val today = LocalDate.now()
+            var birthdayText by remember(s.birthday) { androidx.compose.runtime.mutableStateOf(birthday?.text().orEmpty()) }
+            var ageText by remember(s.birthday, s.ageYears) {
+                androidx.compose.runtime.mutableStateOf(s.ageYears.takeIf { a -> a > 0 }?.toString().orEmpty())
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.padding(top = 12.dp)) {
                 Field(
-                    birthday?.text().orEmpty(),
+                    birthdayText,
                     { v ->
+                        birthdayText = v
                         val typed = v.trim()
                         if (typed.isEmpty()) c.settings.update { it.copy(birthday = "") }
                         else ai.nova.core.personal.Birthday.parse(typed)?.let { b -> c.settings.update { it.copy(birthday = b.iso(), ageYears = 0) } }
@@ -316,10 +321,15 @@ private fun ProfileSection(c: DesktopContainer, s: DesktopSettings.Values) {
                     modifier = Modifier.weight(1f),
                 )
                 Field(
-                    s.ageYears.takeIf { a -> a > 0 }?.toString().orEmpty(),
+                    if (birthday != null) "" else ageText,
                     { v ->
-                        val years = v.filter { it.isDigit() }.take(3).toIntOrNull()?.takeIf { it in 1..120 } ?: 0
-                        c.settings.update { it.copy(ageYears = if (birthday == null) years else 0) }
+                        if (birthday == null) {
+                            ageText = v.filter { it.isDigit() }.take(3)
+                            ageText.toIntOrNull()?.takeIf { it in 1..120 }?.let { years ->
+                                c.settings.update { it.copy(ageYears = years) }
+                            }
+                            if (ageText.isEmpty()) c.settings.update { it.copy(ageYears = 0) }
+                        }
                     },
                     "Возраст",
                     if (birthday != null) "Считается из даты" else "Например: 35",

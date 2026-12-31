@@ -34,7 +34,8 @@ internal suspend fun AssistantEngine.workoutTurn(text: String, cfg: AssistantSet
 
 /** Начать программу по фразе. Фраза не про тренировку — возвращаем null и не мешаем остальным. */
 internal suspend fun AssistantEngine.startWorkout(text: String, cfg: AssistantSettings): AssistantReply? {
-    val program = ai.nova.core.skills.Workout.start(text) ?: return null
+    val request = ai.nova.core.skills.Workout.request(text) ?: return null
+    val program = ai.nova.core.skills.Workout.fit(request.program, request.seconds)
     val s = ai.nova.core.skills.WorkoutSession(program)
     workout = s; workoutAt = time.now(); cook = null
     return exerciseReply(s.intro(), s, cfg)

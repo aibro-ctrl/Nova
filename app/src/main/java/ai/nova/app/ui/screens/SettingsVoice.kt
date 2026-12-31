@@ -381,22 +381,30 @@ internal fun TextDialog(
     initial: String,
     hint: String,
     presets: List<String> = emptyList(),
+    validate: ((String) -> String?)? = null,
     onDismiss: () -> Unit,
     onSave: (String) -> Unit,
 ) {
     var value by remember { mutableStateOf(initial) }
+    var error by remember { mutableStateOf<String?>(null) }
     AlertDialog(
         onDismissRequest = onDismiss,
         shape = RoundedCornerShape(24.dp),
         title = { Text(title) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                NovaField(value, { value = it.take(40) }, title)
-                if (presets.isNotEmpty()) Pills(presets, presets.indexOf(value), { value = presets[it] })
+                NovaField(value, { value = it.take(40); error = null }, title)
+                if (presets.isNotEmpty()) Pills(presets, presets.indexOf(value), { value = presets[it]; error = null })
                 Text(hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
             }
         },
-        confirmButton = { TextButton(onClick = { onSave(value.trim()); onDismiss() }) { Text("Сохранить") } },
+        confirmButton = {
+            TextButton(onClick = {
+                val problem = validate?.invoke(value.trim())
+                if (problem != null) error = problem else { onSave(value.trim()); onDismiss() }
+            }) { Text("Сохранить") }
+        },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } },
     )
 }

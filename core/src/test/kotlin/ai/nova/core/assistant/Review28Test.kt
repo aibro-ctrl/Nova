@@ -55,6 +55,19 @@ class Review28Test {
         assertTrue(e.engine.handle("какие есть тренировки").text.startsWith("Есть тренировки"))
     }
 
+    @Test fun workoutDurationIsHonored() = runTest {
+        val e = env()
+        val intro = e.engine.handle("начни зарядку на 10 минут")
+        assertTrue(intro.text.startsWith("Зарядка: 8 упражнений") && intro.text.contains("около 10 минут"), intro.text)
+        val fitted = Workout.fit(Workout.MORNING, 600)
+        assertEquals(600, fitted.exercises.sumOf { it.seconds })
+        val half = Workout.request("начни тренировку на полчаса")
+        assertEquals(Workout.MORNING, half?.program)
+        assertEquals(1800, half?.seconds)
+        // «на пресс» — это программа, а не длительность.
+        assertNull(Workout.request("тренировка на пресс")?.seconds)
+    }
+
     @Test fun reviewParse() {
         val today = LocalDate.of(2026, 9, 25)
         assertEquals(Review.Ask.Week, Review.parse("итоги недели", today))

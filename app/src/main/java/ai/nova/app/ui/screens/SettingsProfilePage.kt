@@ -75,6 +75,10 @@ internal fun ProfilePage(c: AppContainer, onBack: () -> Unit) {
             "День рождения", birthday?.text().orEmpty(),
             hint = "Например: 5 мая 1990. Год можно не называть — тогда возраст не считается, а поздравление будет",
             onDismiss = { edit = null },
+            validate = { v ->
+                if (v.isEmpty() || Birthday.parse(v) != null) null
+                else "Не получилось разобрать дату. Напишите, например: 5 мая 1990."
+            },
         ) { v ->
             val typed = v.trim()
             scope.launch {
@@ -86,7 +90,12 @@ internal fun ProfilePage(c: AppContainer, onBack: () -> Unit) {
             "Сколько вам лет", s.ageYears.takeIf { it > 0 }?.toString().orEmpty(),
             hint = "Если день рождения указывать не хотите. Точную дату можно добавить позже",
             onDismiss = { edit = null },
-        ) { v -> scope.launch { c.settings.setAgeYears(v.filter { it.isDigit() }.take(3).toIntOrNull() ?: 0) } }
+            validate = { v ->
+                val years = v.toIntOrNull()
+                if (v.isNotEmpty() && v.all { it.isDigit() } && years != null && years in 1..120) null
+                else "Укажите возраст числом от 1 до 120."
+            },
+        ) { v -> scope.launch { c.settings.setAgeYears(v.toIntOrNull() ?: 0) } }
         // Размеры: цифры с площадок («44», «M», «48-50»), поэтому принимаем любую короткую запись.
         "shoe" -> TextDialog(
             "Размер обуви", s.shoeSize,

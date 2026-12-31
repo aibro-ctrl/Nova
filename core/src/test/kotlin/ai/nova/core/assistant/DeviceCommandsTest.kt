@@ -31,6 +31,19 @@ class DeviceCommandsTest {
         assertEquals(DeviceCommand.Timer(1800), device("таймер на полчаса"))
         assertEquals(DeviceCommand.Timer(5400), device("поставь таймер на 1 час 30 минут"))
         assertEquals(DeviceCommand.Timer(45), device("таймер 45 секунд"))
+        // Дробные минуты не должны терять целую часть: «3 с половиной» — это 210 секунд, а не 5 минут.
+        assertEquals(DeviceCommand.Timer(210), device("поставь таймер на 3 с половиной минуты"))
+        assertEquals(DeviceCommand.Timer(210), device("поставь таймер на три с половиной минуты"))
+        assertEquals(DeviceCommand.Timer(210), device("поставь таймер на 3,5 минуты"))
+        assertEquals(DeviceCommand.Timer(90), device("поставь таймер на полторы минуты"))
+        assertEquals(DeviceCommand.Timer(150), device("таймер на 2 с половиной минуты"))
+        assertEquals(DeviceCommand.Timer(30), device("таймер на полминуты"))
+        assertEquals(DeviceCommand.Timer(9000), device("поставь таймер на 2 часа с половиной"))
+        assertEquals(DeviceCommand.Timer(210), device("таймер на 3 минуты с половиной"))
+        assertEquals(DeviceCommand.Timer(5400), device("таймер на час с половиной"))
+        assertEquals(DeviceCommand.Timer(195), device("таймер на 3 с четвертью минуты"))
+        assertEquals(DeviceCommand.Timer(195), device("таймер на 3,25 минуты"))
+        assertEquals(DeviceCommand.Timer(900), device("таймер на четверть часа"))
     }
 
     @Test fun alarmOnNamedDays() {
@@ -94,6 +107,10 @@ class DeviceCommandsTest {
         assertEquals(DeviceCommand.AlarmSnooze(30), device("повтори через 30 минут"))
         assertEquals(DeviceCommand.AlarmSnooze(10), device("отложи будильник на 10 минут"))
         assertEquals(DeviceCommand.AlarmSnooze(15), device("дай поспать ещё 15 минут"))
+        assertEquals(DeviceCommand.AlarmSnooze(4), device("ещё 3 с половиной минуты"))
+        assertEquals(DeviceCommand.AlarmSnooze(4), device("отложи будильник на 3,5 минуты"))
+        assertEquals(DeviceCommand.AlarmSnooze(60), device("продли будильник на час"))
+        assertEquals(DeviceCommand.AlarmSnooze(90), device("ещё 1,5 часа"))
         // Не будильник: обычная просьба повторить песню.
         assertNull(device("повтори песню"))
     }

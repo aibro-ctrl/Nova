@@ -142,8 +142,20 @@ object DevicePhrases {
 
     /** Числительные словами → цифры: «пять минут» → «5 минут», «полчаса» → «30 минут». */
     fun digitize(n: String): String {
-        val prepared = n.replace(re("""\bполчаса\b"""), "30 минут").replace(re("""\bполминуты\b"""), "30 секунд")
+        val base = n.replace(re("""\bполчаса\b"""), "30 минут").replace(re("""\bполминуты\b"""), "30 секунд")
             .replace(re("""\bполтора часа\b"""), "90 минут").replace(re("""\bчетверть часа\b"""), "15 минут")
+            .replace(re("""\bчетверть минуты\b"""), "15 секунд")
+            .replace(re("""\bчас\s+с\s+половиной\b"""), "1.5 часа").replace(re("""\bчас\s+с\s+четвертью\b"""), "1.25 часа")
+        // «2 часа с половиной», «3 минуты с четвертью» — дробь стоит после единицы.
+        val prepared = re("""(?<![\d.])(\d+)\s+(час\w*|минут\w*|минуту|секунд\w*|сек)\s+с\s+(половиной|четвертью)""")
+            .replace(base) { m ->
+                val add = if (m.groupValues[3] == "четвертью") 0.25 else 0.5
+                "${m.groupValues[1].toInt() + add} ${m.groupValues[2]}"
+            }
+            .let { s ->
+                re("""(?<![\d.])(\d+)\s+с\s+четвертью\s+(час\w*|минут\w*|минуту|секунд\w*|сек)""")
+                    .replace(s) { m -> "${m.groupValues[1].toInt() + 0.25} ${m.groupValues[2]}" }
+            }
         val tokens = RuNumbers.mergeNumberWords(RuTokenizer.tokenize(prepared))
         return tokens.joinToString(" ") { t ->
             t.number?.let { v -> if (v % 1.0 == 0.0) v.toLong().toString() else v.toString() } ?: t.norm
@@ -160,12 +172,19 @@ object DevicePhrases {
         }
         re("""^(?:включи\s+|поставь\s+)?режим\s+сна\s+(?:с|от)\s+(\d{1,2})(?::(\d{2}))?\s*(утра|дня|вечера|ночи)?\s+(?:до|по)\s+(\d{1,2})(?::(\d{2}))?\s*(утра|дня|вечера|ночи)?$""").find(d)?.let { return sleepRange(it) }
         if (re("""^(?:включи\s+|поставь\s+)?режим\s+сна$""").containsMatchIn(d)) return DeviceCommand.SleepMode(true, LocalTime.of(23, 0), LocalTime.of(7, 0))
-        val m = re("""^(?:давай\s+)?(?:включи\s+|запусти\s+|начни\s+)?(?:(?:работаем|поработаем|работать|сосредоточимся|фокус(?:ируемся)?)\s*(?:на\s+)?(\d{1,3})?\s*(?:минут\w*)?|помодоро|режим\s+фокуса|фокус)(?:\s*(?:на\s+)?(\d{1,3})\s*(?:минут\w*)?)?(?:[,\s]+(?:отдых|перерыв)\s*(\d{1,2})\s*(?:минут\w*)?)?$""").find(d) ?: return null
-        val work = (m.groupValues[1].ifEmpty { m.groupValues[2] }).toIntOrNull() ?: 25
-        val rest = m.groupValues[3].toIntOrNull() ?: 5
+        val m = re("""^(?:давай\s+)?(?:включи\s+|запусти\s+|начни\s+)?(?:(?:работаем|поработаем|работать|сосредоточимся|фокус(?:ируемся)?)\s*(?:на\s+)?(\d{1,3}(?:\.\d+)?)?\s*(минут\w*|час\w*|ч)?|помодоро|режим\s+фокуса|фокус)(?:\s*(?:на\s+)?(\d{1,3}(?:\.\d+)?)\s*(минут\w*|час\w*|ч)?)?(?:[,\s]+(?:отдых|перерыв)\s*(\d{1,2}(?:\.\d+)?)\s*(?:минут\w*)?)?$""").find(d) ?: return null
+        fun minutes(s: String, unit: String, default: Int): Int? {
+            if (s.isEmpty() && unit.isEmpty()) return default
+            val v = (s.ifEmpty { "1" }).toDoubleOrNull() ?: return null
+            return Math.round(if (unit.startsWith("час") || unit == "ч") v * 60 else v).toInt()
+        }
+        val workRaw = m.groupValues[1].ifEmpty { m.groupValues[3] }
+        val workUnit = m.groupValues[2].ifEmpty { m.groupValues[4] }
+        val work = minutes(workRaw, workUnit, 25) ?: return null
+        val rest = minutes(m.groupValues[5], "", 5) ?: return null
         if (work !in 1..180 || rest !in 1..60) return null
         // «работаем» без числа и без слов про фокус — слишком общая фраза.
-        if (!d.contains("помодоро") && !d.contains("фокус") && m.groupValues[1].isEmpty() && m.groupValues[2].isEmpty()) return null
+        if (!d.contains("помодоро") && !d.contains("фокус") && m.groupValues[1].isEmpty() && m.groupValues[3].isEmpty()) return null
         return DeviceCommand.Focus(true, work, rest)
     }
 
@@ -207,22 +226,30 @@ object DevicePhrases {
         return DeviceCommand.SleepMode(true, a, b)
     }
 
-    /** Длительность: «5 минут», «1 час 20 минут», «90 секунд», «минуту». Абсурдные числа (не влезают в Int) — не команда. */
+    /** Длительность: «5 минут», «1 час 20 минут», «3 с половиной минуты», «90 секунд», «минуту». Абсурдные числа (не влезают в Int) — не команда. */
     fun duration(text: String): Int? {
         val d = digitize(text)
-        var total = 0L
+        var total = 0.0
         var found = false
-        re("""(\d+(?:\.\d+)?)\s*(час|часа|часов|ч)\b""").find(d)?.let { total += (it.groupValues[1].toDouble() * 3600).toLong(); found = true }
-        re("""(\d+)\s*(минут|минуты|минуту|мин)\b""").find(d)?.let { total += (it.groupValues[1].toLongOrNull() ?: return null) * 60; found = true }
-        re("""(\d+)\s*(секунд|секунды|секунду|сек)\b""").find(d)?.let { total += it.groupValues[1].toLongOrNull() ?: return null; found = true }
+        // Дробь захватываем целиком: иначе в «3.5 минуты» минуты нашлись бы как «5 минуты».
+        re("""(?<![\d.])(\d+(?:\.\d+)?)\s*(час|часа|часов|ч)\b""").find(d)?.let {
+            total += (it.groupValues[1].toDoubleOrNull() ?: return null) * 3600; found = true
+        }
+        re("""(?<![\d.])(\d+(?:\.\d+)?)\s*(минут|минуты|минуту|мин)\b""").find(d)?.let {
+            total += (it.groupValues[1].toDoubleOrNull() ?: return null) * 60; found = true
+        }
+        re("""(?<![\d.])(\d+(?:\.\d+)?)\s*(секунд|секунды|секунду|сек)\b""").find(d)?.let {
+            total += it.groupValues[1].toDoubleOrNull() ?: return null; found = true
+        }
         if (total > MAX_DURATION_SECONDS) return null
         if (!found) {
             when {
-                re("""\bминуту\b""").containsMatchIn(d) -> { total = 60; found = true }
-                re("""\bчас\b""").containsMatchIn(d) -> { total = 3600; found = true }
+                re("""\bминуту\b""").containsMatchIn(d) -> { total = 60.0; found = true }
+                re("""\bчас\b""").containsMatchIn(d) -> { total = 3600.0; found = true }
             }
         }
-        return total.toInt().takeIf { found && it > 0 }
+        val seconds = Math.round(total)
+        return seconds.toInt().takeIf { found && seconds > 0 }
     }
 
     /** Самый долгий таймер — год: больше в секундах не влезает в Int, да и таймером это уже не назвать. */
@@ -616,16 +643,22 @@ object DevicePhrases {
      */
     private fun alarmSnooze(t: String): DeviceCommand.AlarmSnooze? {
         val d = digitize(t)
-        val withAlarm = re("""^(?:продли|отложи|перенеси|добавь|повтори)\s+(?:ещё\s+)?будильник\p{L}*(?:\s+(?:на|через)\s*)?(?:(\d{1,3})\s*(?:минут\p{L}*|мин))?$""").find(d)
+        fun mins(raw: String, unit: String): Int? =
+            raw.ifEmpty { "1" }.toDoubleOrNull()?.let { v -> Math.round(if (unit.startsWith("час") || unit == "ч") v * 60 else v).toInt() }
+        val withAlarm = re("""^(?:продли|отложи|перенеси|добавь|повтори)\s+(?:ещё\s+)?будильник\p{L}*(?:\s+(?:на|через)\s*)?(?:(\d{1,3}(?:\.\d+)?)?\s*(минут\p{L}*|мин|час\p{L}*|ч))?$""").find(d)
         if (withAlarm != null) {
-            val minutes = withAlarm.groupValues[1].toIntOrNull() ?: 5
+            val raw = withAlarm.groupValues[1]
+            val unit = withAlarm.groupValues[2]
+            val minutes = if (raw.isEmpty() && unit.isEmpty()) 5 else mins(raw, unit) ?: return null
             return minutes.takeIf { it in 1..180 }?.let { DeviceCommand.AlarmSnooze(it) }
         }
         val m = re(
-            """^(?:(?:ещ[её]|дай|хочу|посплю)|дай\s+\p{L}+)\b[^\d]{0,18}(\d{1,3})\s*(?:минут\p{L}*|мин)\b(?:\s+ещ[её])?$""" +
-                """|^повтори\s+через\s+(\d{1,3})\s*(?:минут\p{L}*|мин)$""",
+            """^(?:(?:ещ[её]|дай|хочу|посплю)|дай\s+\p{L}+)\b[^\d]{0,18}(\d{1,3}(?:\.\d+)?)?\s*(минут\p{L}*|мин|час\p{L}*|ч)\b(?:\s+ещ[её])?$""" +
+                """|^повтори\s+через\s+(\d{1,3}(?:\.\d+)?)?\s*(минут\p{L}*|мин|час\p{L}*|ч)$""",
         ).find(d) ?: return null
-        val minutes = (m.groupValues[1].ifEmpty { m.groupValues[2] }).toIntOrNull() ?: return null
+        val raw = m.groupValues[1].ifEmpty { m.groupValues[3] }
+        val unit = m.groupValues[2].ifEmpty { m.groupValues[4] }
+        val minutes = mins(raw, unit) ?: return null
         return minutes.takeIf { it in 1..180 }?.let { DeviceCommand.AlarmSnooze(it) }
     }
 
@@ -878,9 +911,11 @@ object DevicePhrases {
         }
         re("""(-?\d+(?:\.\d+)?)\s*градус\w*\s*(фаренгейт\w*|цельси\w*)\s+(?:в|во)\s+(фаренгейт\w*|цельси\w*)""").find(t)?.let { m ->
             val v = m.groupValues[1].toDouble()
+            val fromC = m.groupValues[2].startsWith("цельс")
             val toC = m.groupValues[3].startsWith("цельс")
-            val r = if (toC) (v - 32) * 5 / 9 else v * 9 / 5 + 32
-            return "${fmt(v)}° ${if (toC) "F" else "C"} = ${fmt(r)}° ${if (toC) "C" else "F"}."
+            if (fromC == toC) return null
+            val r = if (fromC) v * 9 / 5 + 32 else (v - 32) * 5 / 9
+            return "${fmt(v)}° ${if (fromC) "C" else "F"} = ${fmt(r)}° ${if (toC) "C" else "F"}."
         }
         val m = re("""(?:переведи|конвертируй|сколько)?\s*(\d+(?:\.\d+)?)\s+([а-я]+)\s+(?:в|во)\s+([а-я]+)""").find(t) ?: return null
         val v = m.groupValues[1].toDouble()

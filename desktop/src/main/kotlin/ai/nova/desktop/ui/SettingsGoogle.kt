@@ -52,9 +52,17 @@ internal fun GoogleSection(c: DesktopContainer, s: DesktopSettings.Values) {
                 ToggleSwitch(s.sheetsOn && configured) { v ->
                     if (v && !configured) {
                         result = false to "Сначала заполните три поля ниже и нажмите «Проверить связь»."
+                    } else if (!v) {
+                        c.settings.update { it.copy(sheetsOn = false) }
                     } else {
-                        c.settings.update { it.copy(sheetsOn = v) }
-                        if (v) scope.launch { busy = true; val r = withContext(Dispatchers.IO) { c.sheets.sync() }; result = report(r); busy = false }
+                        c.sheets.setToken(token)
+                        scope.launch {
+                            busy = true
+                            val r = withContext(Dispatchers.IO) { c.sheets.sync() }
+                            result = report(r)
+                            c.settings.update { it.copy(sheetsOn = r.ok) }
+                            busy = false
+                        }
                     }
                 }
             }
@@ -69,7 +77,7 @@ internal fun GoogleSection(c: DesktopContainer, s: DesktopSettings.Values) {
                 modifier = Modifier.fillMaxWidth().padding(top = 14.dp),
             )
             Field(
-                token, { v -> token = v; result = null }, "Код доступа",
+                token, { v -> token = v; c.sheets.setToken(v); result = null }, "Код доступа",
                 "Тот же код, что на телефоне",
                 secret = true, modifier = Modifier.fillMaxWidth().padding(top = 14.dp),
             )

@@ -38,6 +38,8 @@ class HabitsTest {
         assertEquals(HabitCommand.Summary, p("мои привычки"))
         assertEquals(HabitCommand.Relax(RelaxKind.BREATHING, 2), p("давай подышим"))
         assertEquals(HabitCommand.Relax(RelaxKind.MEDITATION, 10), p("медитация на 10 минут"))
+        assertEquals(HabitCommand.Relax(RelaxKind.MEDITATION, 4), p("медитация на 3 с половиной минуты"))
+        assertEquals(HabitCommand.Relax(RelaxKind.BREATHING, 2), p("давай подышим полторы минуты"))
         assertEquals(HabitCommand.Relax(RelaxKind.BREATHING, 2), p("помоги успокоиться"))
         assertTrue(p("стоп медитация") is HabitCommand.Relax)
         assertNull(p("отметь в календаре встречу"))

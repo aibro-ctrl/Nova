@@ -26,7 +26,24 @@ class Audit24Test {
             assertEquals("Выпить таблетку", r.text, phrase)
             assertEquals(LocalDateTime.of(2026, 9, 25, 13, 0), r.triggerAt.atZone(zone).toLocalDateTime(), phrase)
             assertEquals(listOf(r.id), e.persistent, phrase)
+            assertEquals(10, e.persistentEvery[r.id], phrase)
             assertTrue(text.contains("каждые 10 минут"), text)
+        }
+    }
+
+    @Test fun nagReminderRemembersItsOwnInterval() = runTest {
+        for ((phrase, minutes, shown) in listOf(
+            Triple("напомни выпить таблетку через час каждые 5 минут пока не отмечу", 5, "каждые 5 минут"),
+            Triple("напомни выпить таблетку через час каждые полчаса настойчиво", 30, "каждые 30 минут"),
+            Triple("напоминай выпить таблетку через час каждые две минуты, пока не отмечу", 2, "каждые 2 минуты"),
+        )) {
+            val e = env()
+            val text = e.engine.handle(phrase).text
+            val r = e.store.reminders.all().single()
+            assertEquals("Выпить таблетку", r.text)
+            assertEquals(minutes, e.persistentEvery[r.id], phrase)
+            assertTrue(text.contains(shown), text)
+            assertTrue(!r.text.contains("каждые"), r.text)
         }
     }
 

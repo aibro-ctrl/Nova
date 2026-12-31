@@ -20,6 +20,9 @@ class Converter25Test {
     @Test fun temperatureOneWay() {
         assertEquals("72° F = 22,222° C.", ask("72 по фаренгейту"))
         assertEquals("20° C = 68° F.", ask("20 градусов по цельсию"))
+        assertEquals("20° C = 68° F.", ask("20 градусов цельсия в фаренгейты"))
+        assertEquals("68° F = 20° C.", ask("68 градусов фаренгейта в цельсии"))
+        assertNull(ask("20 градусов цельсия в цельсий"))
     }
 
     @Test fun unrelatedStaysUntouched() {

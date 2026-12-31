@@ -205,7 +205,7 @@ private fun WindowsVoices(c: DesktopContainer, s: DesktopSettings.Values, testin
     Text("Скорость речи", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 14.dp))
     Row(verticalAlignment = Alignment.CenterVertically) {
         Slider(
-            s.speechRate.toFloat(), { v -> c.settings.update { it.copy(speechRate = v.toInt()) } }, valueRange = -5f..5f, steps = 9,
+            s.speechRate.toFloat(), { v -> c.settings.update { it.copy(speechRate = v.toInt()) } }, valueRange = -10f..10f, steps = 19,
             modifier = Modifier.weight(1f),
             colors = SliderDefaults.colors(thumbColor = p.accent, activeTrackColor = p.accent, inactiveTrackColor = p.surfaceHover),
         )
